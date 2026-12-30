@@ -3,13 +3,21 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet} from './metrics';
 import type {Instance} from './metrics';
+
+type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
+interface JdkRow {version:string;major:number;default:boolean}
+interface AgentRow {id:string;name:string;version:string;edition:string;capabilities:string[]}
+interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean}
+interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
+interface Overview {product:string;storageEngine:string;bankingMode:boolean;discoveredJdks:number;registeredAgents:number;approvedAiProviders:number;sentinelKillSwitchActive:boolean;sentinelAuditIntegrityOk:boolean;shieldMode:string}
+
 @Component({
  selector:'ov-console',
  imports:[DatePipe],
  template:`
- <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Fleet</span></a><span class="connection" role="status">{{status()}}</span></header>
+ <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
- <section class="intro"><div><p class="eyebrow">Runtime monitoring</p><h1>JVM fleet</h1><p>Live measurements from your OpenVeyra collector.</p></div>
+ <section class="intro"><div><p class="eyebrow">Enterprise Java Platform</p><h1>OpenVeyra Studio</h1><p>Live local measurements and security status from your collector.</p></div>
  @if(connected()){<button class="secondary" (click)="logout()">Disconnect</button>}</section>
  @if(!connected()){
  <section class="login"><h2>Connect to collector</h2><p>Enter the read-only token for this collector. It is retained in memory, not stored in your browser.</p>
@@ -18,6 +26,16 @@ import type {Instance} from './metrics';
  </section>
  } @else {
  @if(error()){<div role="alert" class="error">{{error()}}</div>}
+ <nav role="tablist" aria-label="Studio sections" style="display:flex;flex-wrap:wrap;gap:8px;margin:16px 0">
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='fleet'" (click)="selectTab('fleet')">Fleet</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='jdks'" (click)="selectTab('jdks')">JDKs ({{jdks().length}})</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='agents'" (click)="selectTab('agents')">Agents ({{agents().length}})</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='ai'" (click)="selectTab('ai')">AI Providers ({{providers().length}})</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='security'" (click)="selectTab('security')">Shield &amp; Sentinel</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='audit'" (click)="selectTab('audit')">Audit ({{auditRows().length}})</button>
+ </nav>
+
+ @if(tab()==='fleet'){
  <section class="stats" aria-label="Fleet summary">
  <article><span>Active JVMs</span><strong>{{fleet().length}}</strong></article>
  <article><span>Heap used</span><strong>{{totalHeap()}}</strong></article>
@@ -46,37 +64,125 @@ import type {Instance} from './metrics';
  </div>
  </section>
  }
- </main><footer>OpenVeyra · Local monitoring · Advisory thresholds are not automated tuning.</footer>`
+
+ @if(tab()==='jdks'){
+ <section class="detail"><h2>Discovered Local JDKs</h2>
+ <div class="scroll"><table><thead><tr><th>Version</th><th>Major</th><th>Default</th></tr></thead><tbody>
+ @for(j of jdks();track j.version){<tr><td>{{j.version}}</td><td>{{j.major}}</td><td>{{j.default?'Yes':'No'}}</td></tr>}
+ @empty {<tr><td colspan="3">No local JDKs reported.</td></tr>}
+ </tbody></table></div></section>
+ }
+
+ @if(tab()==='agents'){
+ <section class="detail"><h2>Registered Agents (Community &amp; Enterprise)</h2>
+ <div class="scroll"><table><thead><tr><th>Name</th><th>Edition</th><th>Version</th><th>Capabilities</th></tr></thead><tbody>
+ @for(a of agents();track a.id){<tr><td>{{a.name}}</td><td>{{a.edition}}</td><td>{{a.version}}</td><td>{{a.capabilities.join(', ')}}</td></tr>}
+ @empty {<tr><td colspan="4">No agents loaded.</td></tr>}
+ </tbody></table></div></section>
+ }
+
+ @if(tab()==='ai'){
+ <section class="detail"><h2>Approved BYOAI Providers</h2>
+ <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Banking Mode</th></tr></thead><tbody>
+ @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked':'Allowed'}}</td></tr>}
+ @empty {<tr><td colspan="4">No providers loaded.</td></tr>}
+ </tbody></table></div></section>
+ }
+
+ @if(tab()==='security'){
+ <section class="detail"><h2>Shield &amp; Sentinel Status</h2>
+ @if(overview();as ov){
+ <dl>
+  <div><dt>Storage Engine</dt><dd>{{ov.storageEngine}}</dd></div>
+  <div><dt>Shield Mode</dt><dd>{{ov.shieldMode}}</dd></div>
+  <div><dt>Banking Mode</dt><dd>{{ov.bankingMode?'Enabled':'Disabled'}}</dd></div>
+  <div><dt>Sentinel Kill Switch</dt><dd>{{ov.sentinelKillSwitchActive?'ACTIVE':'Inactive'}}</dd></div>
+  <div><dt>Audit Chain Integrity</dt><dd>{{ov.sentinelAuditIntegrityOk?'Verified':'FAILED'}}</dd></div>
+  <div><dt>Sync LLM in Request Path</dt><dd>Disabled</dd></div>
+ </dl>
+ } @else {<p class="muted">Loading platform security status…</p>}
+ </section>
+ }
+
+ @if(tab()==='audit'){
+ <section class="detail"><h2>Recent Tenant Audit Events</h2>
+ <div class="scroll"><table><thead><tr><th>Time</th><th>Role</th><th>Action</th><th>Instance</th></tr></thead><tbody>
+ @for(row of auditRows();track $index){<tr><td>{{row.occurredMs | date:'mediumTime'}}</td><td>{{row.role}}</td><td>{{row.action}}</td><td>{{row.instanceId ?? '—'}}</td></tr>}
+ @empty {<tr><td colspan="4">No audit events recorded.</td></tr>}
+ </tbody></table></div></section>
+ }
+ }
+ </main><footer>OpenVeyra · Local-first monitoring · Advisory thresholds are not automated tuning.</footer>`
 })
 class ConsoleApp implements OnDestroy {
+ readonly tab=signal<StudioTab>('fleet');
  readonly fleet=signal<Instance[]>([]);readonly filter=signal('');readonly selection=signal('');
+ readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
+ readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
+ readonly overview=signal<Overview|null>(null);
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
  readonly filtered=computed(()=>this.fleet().filter(x=>x.latest.instanceId.includes(this.filter().toLowerCase().trim())));
  readonly selected=computed(()=>this.filtered().find(x=>x.latest.instanceId===this.selection())??this.filtered()[0]??null);
  readonly totalHeap=computed(()=>mib(this.fleet().reduce((sum,x)=>sum+x.latest.heapUsedBytes,0)));
  readonly threadCount=computed(()=>this.fleet().reduce((sum,x)=>sum+x.latest.liveThreads,0));
  readonly alertCount=computed(()=>this.fleet().reduce((sum,x)=>sum+alerts(x).length,0));
- readonly mib=mib; readonly heapPct=heapPct;readonly alerts=alerts;
+ readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;
  private token='';private generation=0;private timer:ReturnType<typeof setInterval>|undefined;private controller:AbortController|undefined;
+
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}
  connect(event:Event,token:string){event.preventDefault();if(this.busy())return;this.token=token;void this.refresh();}
+ selectTab(next:StudioTab){this.tab.set(next);if(this.connected())void this.loadPlatformData();}
+
+ private async fetchJson<T>(path:string,signal:AbortSignal):Promise<T>{
+  const r=await fetch(path,{headers:{Authorization:'Bearer '+this.token},cache:'no-store',credentials:'omit',redirect:'error',signal});
+  if(!r.ok)throw Error(r.status===401?'Invalid read token':'Collector request failed ('+path+')');
+  return r.json() as Promise<T>;
+ }
+
+ async loadPlatformData(){
+  if(!this.token)return;
+  const gen=this.generation;const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  try{
+   const [ov,jdkList,agentList,provList,aud]=await Promise.all([
+    this.fetchJson<Overview>('/api/v1/platform/overview',controller.signal),
+    this.fetchJson<JdkRow[]>('/api/v1/platform/jdks',controller.signal),
+    this.fetchJson<AgentRow[]>('/api/v1/platform/agents',controller.signal),
+    this.fetchJson<ProviderRow[]>('/api/v1/platform/ai/providers',controller.signal),
+    this.fetchJson<{events:AuditRow[]}>('/api/v1/audit',controller.signal),
+   ]);
+   if(gen!==this.generation)return;
+   this.overview.set(ov);this.jdks.set(jdkList);this.agents.set(agentList);
+   this.providers.set(provList);this.auditRows.set(aud.events??[]);
+  }catch{
+   // Keep fleet telemetry alive if optional platform endpoints are unavailable (e.g. MVP Collector).
+  }finally{clearTimeout(timeout);}
+ }
+
  async refresh(){
   if(this.busy()||!this.token)return;
   const gen=this.generation;this.busy.set(true);this.error.set('');this.status.set('Connecting…');
   this.controller=new AbortController();const controller=this.controller;
   const timeout=setTimeout(()=>controller.abort(),8000);
   try{
-   const response=await fetch('/api/v1/instances',{headers:{Authorization:'Bearer '+this.token},cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
-   if(!response.ok)throw Error(response.status===401?'Invalid read token':'Collector request failed');
-   const result=validateFleet(await response.json());if(gen!==this.generation)return;
+   const raw=await this.fetchJson<unknown>('/api/v1/instances',controller.signal);
+   const result=validateFleet(raw);if(gen!==this.generation)return;
    this.fleet.set(result);this.connected.set(true);this.status.set('Connected');
+   void this.loadPlatformData();
    if(!this.timer)this.timer=setInterval(()=>void this.refresh(),5000);
   }catch(e){
    if(gen!==this.generation)return;this.error.set(e instanceof Error?e.message:'Request failed');this.status.set('Connection error');
    if(!this.connected())this.token='';
   }finally{clearTimeout(timeout);if(gen===this.generation)this.busy.set(false);}
  }
- logout(){this.generation++;this.controller?.abort();if(this.timer)clearInterval(this.timer);this.timer=undefined;this.token='';this.fleet.set([]);this.selection.set('');this.filter.set('');this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');}
+
+ logout(){
+  this.generation++;this.controller?.abort();if(this.timer)clearInterval(this.timer);
+  this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
+  this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
+  this.selection.set('');this.filter.set('');this.tab.set('fleet');
+  this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');
+ }
  ngOnDestroy(){this.logout()}
 }
 bootstrapApplication(ConsoleApp,{providers:[provideZonelessChangeDetection()]}).catch(()=>console.error('Console initialization failed'));
