@@ -11,8 +11,8 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 21 |
-| `NOT STARTED` | 15 |
+| `IMPLEMENTED` | 24 |
+| `NOT STARTED` | 12 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -23,7 +23,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 10.6% |
-| `implementationOrHigherPct` | 55.3% |
+| `implementationOrHigherPct` | 61.7% |
+| `effortWeightedVerifiedPct` | 0.6% |
+| `effortWeightedImplOrHigherPct` | 48.7% |
 | `securityVerificationPct` | 10.0% |
 | `javaRuntimeVerificationPct` | 0.0% |
 | `communityVerificationPct` | 11.9% |
@@ -62,7 +64,7 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 
-## In Progress / Implemented / In Review (21)
+## In Progress / Implemented / In Review (24)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -84,7 +86,10 @@
 | `OV-SHIELD-001` | 5 | OpenVeyra Shield | Community | P0 | 12 | `IMPLEMENTED` | — | Java-native CycloneDX 1.5/SPDX SBOM supporting nested BOOT-INF/WEB-INF/APP-INF JARs and live periodic class-loading reachability (legacy OV-010). |
 | `OV-SHIELD-002` | 5 | OpenVeyra Shield | Community | P0 | 10 | `IMPLEMENTED` | OV-SHIELD-001, OV-UPDATE-001 | Java-native offline OSV matcher supporting ECOSYSTEM/SEMVER ranges, VEX export, expired/expiring review tracking, and read-only remediation (legacy OV-011). |
 | `OV-SHIELD-003` | 5 | OpenVeyra Shield | Community | P0 | 30 | `IMPLEMENTED` | OV-SENTINEL-001, OV-JVM-001 | Deterministic sink-level JVM protection engine (disabled/monitor/alert/protect/adaptive/enterprise-managed): JEP 290 deserialization, JNDI, ProcessBuilder, SSRF, path traversal, native lib load, weak crypto, attach/heap-dump lock. |
+| `OV-SHIELD-004` | 5 | OpenVeyra Shield | Community | P1 | 35 | `IMPLEMENTED` | OV-SHIELD-003 | Request interception before business logic for Tier-1 (Spring Boot/MVC, Tomcat, JDBC, Java HTTP Client) and Tier-2 (WebFlux, Jetty, Netty, Jakarta EE, Hibernate, Kafka, Apache HTTP Client). |
 | `OV-AI-001` | 6 | OpenVeyra Intelligence | Community | P1 | 18 | `IMPLEMENTED` | OV-SENTINEL-001, OV-VAULT-001 | Provider-independent BYOAI gateway (OpenAI, Anthropic, Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Azure OpenAI, AWS Bedrock, Ollama, LM Studio, llama.cpp, custom OpenAI-compatible) with typed DTOs, budgets, timeouts, no unauthorized cloud fallback (legacy OV-016). |
+| `OV-AGENT-001` | 7 | OpenVeyra Agents | Community | P1 | 28 | `IMPLEMENTED` | OV-SENTINEL-002, OV-AI-001, OV-OPT-001, OV-SHIELD-002 | Agent SDK, Custom Agent Studio, MCP/REST tool registration, and 9 Community built-in agents (unlimited local agents; resource limits only). |
+| `OV-FLOW-001` | 7 | OpenVeyra Flow | shared | P1 | 24 | `IMPLEMENTED` | OV-AGENT-001 | Visual & programmatic workflows: sequential/parallel/branching, retries, scheduling, persistence, pause/resume, human approval gates, compensation/rollback, authorized delegation (no superuser orchestrator). |
 | `OV-LICENSE-001` | 9 | Licensing | Enterprise | P1 | 8 | `IMPLEMENTED` | OV-UPDATE-001 | Modular Ed25519 signed offline enterprise entitlement verifier (Community needs zero license, zero phone-home, expiry never kills JVMs or disables security). |
 | `OV-FLEET-001` | 9 | OpenVeyra Fleet | Enterprise | P1 | 32 | `IMPLEMENTED` | OV-INSTALL-001, OV-UPDATE-001 | Expand Spring Boot/PostgreSQL collector to standalone HA fleet controller: remote discovery, mTLS, rolling/canary JDK upgrades, signed policy sync, scaling past single advisory lock. |
 
@@ -113,7 +118,7 @@ _None._
 | `OV-RESEARCH-001` | 13 | Research | shared | P3 | 40 | `RESEARCH REQUIRED` | OV-OPT-002, OV-OPT-004 | Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018). |
 | `OV-RESEARCH-002` | 13 | Research | shared | P3 | 30 | `RESEARCH REQUIRED` | OV-RELEASE-002 | macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation. |
 
-## Not Started (Queued / Dependent) (15)
+## Not Started (Queued / Dependent) (12)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -123,9 +128,6 @@ _None._
 | `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `NOT STARTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `NOT STARTED` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `NOT STARTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
-| `OV-SHIELD-004` | 5 | OpenVeyra Shield | Community | P1 | 35 | `NOT STARTED` | OV-SHIELD-003 | Request interception before business logic for Tier-1 (Spring Boot/MVC, Tomcat, JDBC, Java HTTP Client) and Tier-2 (WebFlux, Jetty, Netty, Jakarta EE, Hibernate, Kafka, Apache HTTP Client). |
-| `OV-AGENT-001` | 7 | OpenVeyra Agents | Community | P1 | 28 | `NOT STARTED` | OV-SENTINEL-002, OV-AI-001, OV-OPT-001, OV-SHIELD-002 | Agent SDK, Custom Agent Studio, MCP/REST tool registration, and 9 Community built-in agents (unlimited local agents; resource limits only). |
-| `OV-FLOW-001` | 7 | OpenVeyra Flow | shared | P1 | 24 | `NOT STARTED` | OV-AGENT-001 | Visual & programmatic workflows: sequential/parallel/branching, retries, scheduling, persistence, pause/resume, human approval gates, compensation/rollback, authorized delegation (no superuser orchestrator). |
 | `OV-STUDIO-002` | 8 | OpenVeyra Studio | shared | P1 | 40 | `NOT STARTED` | OV-STUDIO-001, OV-INSTALL-001, OV-JDK-004, OV-SHIELD-002, OV-SENTINEL-001 | Expand Angular 20 Studio with remaining 23 sections (JDKs, Inventory, Perf, GC, Memory, Threads, Observe, Shield, Incidents, Sentinel, AI, Agents, Flow, Exchange, Vault, Fleet, Governance, Audit, Compliance, Updates, Licensing, Settings). |
 | `OV-EXCHANGE-001` | 8 | OpenVeyra Exchange | shared | P2 | 18 | `NOT STARTED` | OV-SENTINEL-002, OV-UPDATE-001 | Extension/agent/skill/rule marketplace with signed packages, permission declarations, offline import, quarantine, revocation, public & private catalogs. |
 | `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `NOT STARTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |

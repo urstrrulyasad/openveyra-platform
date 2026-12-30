@@ -125,15 +125,21 @@ def compute_metrics(tasks):
     lin_pkg = [t for t in tasks if t["taskId"].startswith("OV-INSTALL") and ("deb" in t["description"].lower() or "linux" in t["description"].lower())]
     jdk_tasks = [t for t in tasks if t["taskId"].startswith("OV-JDK") or t["taskId"].startswith("OV-JVM")]
 
+    total_days = sum(float(t["estimatedDays"]) for t in tasks)
+    verified_days = sum(float(t["estimatedDays"]) for t in tasks if t["status"] in DONE_STATUSES)
+    impl_days = sum(float(t["estimatedDays"]) for t in tasks if t["status"] in DONE_STATUSES | {"IMPLEMENTED", "IN REVIEW"})
+
     return {
         "totalTasks": total,
-        "totalEstimatedDays": round(sum(float(t["estimatedDays"]) for t in tasks), 1),
+        "totalEstimatedDays": round(total_days, 1),
         "byStatus": dict(sorted(by_status.items())),
         "byPhaseDays": {int(k): round(v, 1) for k, v in sorted(by_phase_days.items())},
         "byModuleDays": {k: round(v, 1) for k, v in sorted(by_module_days.items())},
         "readiness": {
             "verifiedCompletionPct": pct(tasks),
             "implementationOrHigherPct": impl_pct(tasks),
+            "effortWeightedVerifiedPct": round((verified_days / total_days) * 100.0, 1) if total_days else 0.0,
+            "effortWeightedImplOrHigherPct": round((impl_days / total_days) * 100.0, 1) if total_days else 0.0,
             "securityVerificationPct": pct(security),
             "javaRuntimeVerificationPct": pct(jdk_tasks),
             "communityVerificationPct": pct(community),
