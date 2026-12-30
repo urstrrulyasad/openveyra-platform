@@ -1,50 +1,62 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="OpenVeyra Enterprise Java Platform"
+  <Package Name="OpenVeyra JDK $(var.JdkVersion) Enterprise Java Platform"
            Manufacturer="OpenVeyra Project"
            Version="$(var.ProductVersion)"
-           UpgradeCode="D4B2C9A0-5A18-4F6D-9B72-3C8C4E12A001"
+           UpgradeCode="$(var.UpgradeCode)"
            Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenVeyra is already installed."
+    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenVeyra JDK $(var.JdkVersion) is already installed."
                   AllowSameVersionUpgrades="no" />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Side-by-side safe paths keyed by JDK major version -->
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="OpenVeyra">
-        <Directory Id="BINDIR" Name="bin" />
-        <Directory Id="JDKDIR" Name="jdks" />
-        <Directory Id="DOCSDIR" Name="docs" />
+      <Directory Id="OVROOT" Name="OpenVeyra">
+        <Directory Id="INSTALLFOLDER" Name="jdk-$(var.JdkVersion)">
+          <Directory Id="BINDIR" Name="bin" />
+          <Directory Id="JDKDIR" Name="runtime" />
+          <Directory Id="MGMTDIR" Name="mgmt-runtime" />
+          <Directory Id="DOCSDIR" Name="docs" />
+        </Directory>
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="CommonAppDataFolder">
-      <Directory Id="DATAFOLDER" Name="OpenVeyra">
-        <Directory Id="DBDIR" Name="data" />
-        <Directory Id="LOGSDIR" Name="logs" />
+      <Directory Id="DATAROOT" Name="OpenVeyra">
+        <Directory Id="DATAFOLDER" Name="jdk-$(var.JdkVersion)">
+          <Directory Id="DBDIR" Name="data" />
+          <Directory Id="LOGSDIR" Name="logs" />
+        </Directory>
       </Directory>
     </StandardDirectory>
 
     <ComponentGroup Id="CoreBinaries" Directory="BINDIR">
-      <Component Id="AgentJava17" Guid="7E31A102-9B11-4F9E-A550-001122334401">
+      <Component Id="AgentJarComp" Guid="*">
         <File Id="AgentJar" Source="$(var.StageDir)\bin\openveyra-agent.jar" KeyPath="yes" />
       </Component>
-      <Component Id="AgentJava8" Guid="7E31A102-9B11-4F9E-A550-001122334402">
-        <File Id="Agent8Jar" Source="$(var.StageDir)\bin\openveyra-agent-java8.jar" KeyPath="yes" />
-      </Component>
-      <Component Id="CollectorJar" Guid="7E31A102-9B11-4F9E-A550-001122334403">
+      <Component Id="CollectorJarComp" Guid="*">
         <File Id="CollectorFile" Source="$(var.StageDir)\bin\openveyra-collector.jar" KeyPath="yes" />
       </Component>
-      <Component Id="EnterpriseJar" Guid="7E31A102-9B11-4F9E-A550-001122334404">
+      <Component Id="EnterpriseJarComp" Guid="*">
         <File Id="EnterpriseFile" Source="$(var.StageDir)\bin\openveyra-enterprise.jar" KeyPath="yes" />
       </Component>
-      <Component Id="CliJar" Guid="7E31A102-9B11-4F9E-A550-001122334405">
+      <Component Id="CliJarComp" Guid="*">
         <File Id="CliFile" Source="$(var.StageDir)\bin\openveyra-cli.jar" KeyPath="yes" />
       </Component>
-      <Component Id="SecurityCoreJar" Guid="7E31A102-9B11-4F9E-A550-001122334406">
+      <Component Id="SecurityCoreJarComp" Guid="*">
         <File Id="SecurityFile" Source="$(var.StageDir)\bin\openveyra-security-core.jar" KeyPath="yes" />
+      </Component>
+      <Component Id="ShieldCoreJarComp" Guid="*">
+        <File Id="ShieldFile" Source="$(var.StageDir)\bin\openveyra-shield-core.jar" KeyPath="yes" />
+      </Component>
+      <Component Id="AiGatewayJarComp" Guid="*">
+        <File Id="AiFile" Source="$(var.StageDir)\bin\openveyra-ai-gateway.jar" KeyPath="yes" />
+      </Component>
+      <Component Id="AgentFlowJarComp" Guid="*">
+        <File Id="FlowFile" Source="$(var.StageDir)\bin\openveyra-agent-flow.jar" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
-    <Feature Id="CoreFeature" Title="OpenVeyra Core Platform" Level="1">
+    <Feature Id="CoreFeature" Title="OpenVeyra JDK $(var.JdkVersion) Platform" Level="1">
       <ComponentGroupRef Id="CoreBinaries" />
     </Feature>
   </Package>

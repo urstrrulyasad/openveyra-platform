@@ -1,16 +1,31 @@
-name: Multi-JDK compatibility, installers, and tracker gates
+name: Parameterized JDK distributions, installers, and registry gates
 on:
   push:
     branches: [main, 'feature/**']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      jdk_version:
+        description: 'Target JDK major (8, 11, 17, 21, 25, or all)'
+        required: true
+        default: '21'
+      mode:
+        description: 'Build mode (dev, package-only, source, release)'
+        required: true
+        default: 'dev'
+      platform_version:
+        description: 'OpenVeyra release version'
+        required: false
+        default: '0.1.0-SNAPSHOT'
 permissions:
   contents: read
 jobs:
-  tracker-gate:
+  gates:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/validate_tracker.py --check-only
+      - run: python3 scripts/validate_build_registry.py
 
   agent-java8-compat:
     runs-on: ubuntu-24.04
@@ -32,8 +47,11 @@ jobs:
           jar cfm out/agent8.jar out/m.mf -C out .
           java -javaagent:out/agent8.jar -version
 
-  deb-package:
+  deb-packages:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        jdk: ['8', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,21 +60,24 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B clean verify
-      - run: bash packaging/linux/build-deb.sh 0.1.0 standard
+      - run: bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven
       - name: Clean Ubuntu DEB install/verify/purge smoke test
         run: |
-          sudo dpkg -i target/installers/openveyra_0.1.0_amd64.deb
-          /usr/local/bin/openveyra --help
-          /usr/local/bin/openveyra jdk discover
-          sudo dpkg --purge openveyra
+          sudo dpkg -i "target/dist/jdk${{ matrix.jdk }}/openveyra-${{ matrix.jdk }}_"*_amd64.deb
+          "/usr/local/bin/openveyra-${{ matrix.jdk }}" --help
+          "/usr/local/bin/openveyra-${{ matrix.jdk }}" doctor
+          sudo dpkg --purge "openveyra-${{ matrix.jdk }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: openveyra-linux-amd64-deb
-          path: target/installers/*.deb
+          name: openveyra-${{ matrix.jdk }}-linux-amd64-deb
+          path: target/dist/jdk${{ matrix.jdk }}/*.deb
           if-no-files-found: error
 
-  windows-msi-package:
+  windows-msi-packages:
     runs-on: windows-2022
+    strategy:
+      matrix:
+        jdk: ['8', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -69,9 +90,9 @@ jobs:
           dotnet-version: '8.0.x'
       - run: dotnet tool install --global wix --version 5.0.2
       - run: mvn -B clean verify
-      - run: powershell -ExecutionPolicy Bypass -File packaging/windows/build-windows.ps1 -Version 0.1.0
+      - run: powershell -ExecutionPolicy Bypass -File build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format msi -SkipMaven
       - uses: actions/upload-artifact@v4
         with:
-          name: openveyra-windows-x64-msi
-          path: target/installers/*.msi
+          name: openveyra-jdk${{ matrix.jdk }}-windows-x64-msi
+          path: target/dist/jdk${{ matrix.jdk }}/*.msi
           if-no-files-found: error
