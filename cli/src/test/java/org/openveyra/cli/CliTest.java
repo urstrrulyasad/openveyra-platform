@@ -47,12 +47,12 @@ class CliTest {
     }
 
     @Test
-    void jdkManagerDiscoversLocalInstalledJdk17() throws Exception {
+    void jdkManagerDiscoversCurrentInstalledJdk() throws Exception {
         JdkManager mgr = new JdkManager(temp.resolve("state"));
         Path currentHome = Path.of(System.getProperty("java.home"));
         List<JdkManager.JdkInstallation> found = mgr.discover(List.of(currentHome));
         assertFalse(found.isEmpty());
-        assertEquals(17, found.get(0).major());
+        assertEquals(Runtime.version().feature(), found.get(0).major());
     }
 
     @Test
@@ -117,10 +117,11 @@ class CliTest {
             // Now point appJdkDir at the real current java.home and verify live binary probe
             String realHome = System.getProperty("java.home").replace("\\", "/");
             Files.writeString(fakeBase.resolve("openveyra-runtime.properties"),
-                    "selectedJdkMajor=17\nbuildMode=dev\nappJdkDir=" + realHome + "\n", StandardCharsets.UTF_8);
+                    "selectedJdkMajor=" + Runtime.version().feature() + "\nbuildMode=dev\nappJdkDir=" + realHome + "\n", StandardCharsets.UTF_8);
             RuntimeIdentity.Info present = RuntimeIdentity.detect("0.1.0-SNAPSHOT");
             assertTrue(present.appJdkPresent());
-            assertTrue(present.appJdkVersion().startsWith("17"));
+            assertEquals(Runtime.version().feature(), JdkManager.parseMajor(present.appJdkVersion()));
+            assertEquals(System.getProperty("java.version"), present.appJdkVersion());
             assertEquals("DEV-FIXTURE-NOT-FOR-RELEASE", present.qualificationStatus());
         } finally {
             if (prevHome == null) System.clearProperty("openveyra.home");
