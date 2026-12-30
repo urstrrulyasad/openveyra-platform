@@ -123,4 +123,36 @@ class CliTest {
         // Unknown command returns non-zero exit code
         assertEquals(1, OpenVeyraCli.run(new String[]{"nonexistent"}, out, err));
     }
+
+    @Test
+    void recoveryAndLicenseCommandsWorkEndToEnd() throws Exception {
+        Path cfg = temp.resolve("policy.conf");
+        Files.writeString(cfg, "shield.mode=PROTECT\n", StandardCharsets.UTF_8);
+        Path snap = temp.resolve("snap");
+        Path restored = temp.resolve("restored");
+
+        java.io.ByteArrayOutputStream outBuf = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream errBuf = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream out = new java.io.PrintStream(outBuf, true, StandardCharsets.UTF_8);
+        java.io.PrintStream err = new java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8);
+
+        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "snapshot", "--dir", snap.toString(), "--files", cfg.toString(), "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"files\":1"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"verified\":true"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "restore", "--dir", snap.toString(), "--target", restored.toString(), "--json"}, out, err));
+        assertEquals("shield.mode=PROTECT\n", Files.readString(restored.resolve("policy.conf"), StandardCharsets.UTF_8));
+
+        // Tamper snapshot file and confirm verify exits 2
+        Files.writeString(snap.resolve("policy.conf"), "shield.mode=DISABLED\n", StandardCharsets.UTF_8);
+        assertEquals(2, OpenVeyraCli.run(new String[]{"recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"license", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"essentialSecurityAllowed\":true"));
+    }
 }

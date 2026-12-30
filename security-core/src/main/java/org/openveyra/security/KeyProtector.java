@@ -48,4 +48,24 @@ public interface KeyProtector {
             throw new GeneralSecurityException("DPAPI unlock requires configured native binding");
         }
     }
+
+    /** Explicit Linux Secret Service adapter boundary — fails closed until libsecret/dbus binding is configured. */
+    final class LinuxSecretServiceKeyProtector implements KeyProtector {
+        private final boolean secretServiceAvailable;
+
+        public LinuxSecretServiceKeyProtector(boolean secretServiceAvailable) {
+            this.secretServiceAvailable = secretServiceAvailable;
+        }
+
+        @Override public String name() { return "linux-secret-service"; }
+        @Override public boolean isAvailable() {
+            return secretServiceAvailable && System.getProperty("os.name", "").toLowerCase().contains("linux");
+        }
+        @Override public SecretKey unlock() throws GeneralSecurityException {
+            if (!isAvailable()) {
+                throw new GeneralSecurityException("Linux Secret Service unavailable (fail-closed)");
+            }
+            throw new GeneralSecurityException("Linux Secret Service unlock requires configured D-Bus/libsecret binding");
+        }
+    }
 }
