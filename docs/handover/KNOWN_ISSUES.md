@@ -15,7 +15,7 @@ All known issues are listed truthfully as of `a357c89` (+ handover commit).
 9. **Linux Secret Service & HSM Vault adapters are fail-closed stubs.** Only PBKDF2 passphrase and Windows DPAPI `CurrentUser` are concretely implemented and tested.
 10. **Angular compiler warnings (non-fatal):** Two `NG8107` unnecessary optional-chaining warnings in `console/src/main.ts:49` during `ng build`.
 11. **`agent/` and `collector/` lack dedicated JUnit test classes** under `src/test/java` (covered by integration/CI scripts instead).
-12. **`console/` `npm audit --omit=dev` reports 4 high-severity vulnerabilities** in pinned `@angular/common`, `@angular/compiler`, `@angular/core`, and `@angular/platform-browser` (`20.3.0`, GHSA advisories fixed in `>=20.3.36`), plus transitive dev deprecation warnings (`tar@6.2.1`, `glob@10.5.0`). Upgrade `@angular/*` in a dedicated PR (not force-upgraded during handover to preserve tested baseline).
+12. **Resolved in dependency update (local evidence):** Angular framework, compiler and build tooling are pinned to 20.3.36. The regenerated lockfile resolves exclusively to registry.npmjs.org with integrity fields. `npm audit --omit=dev --audit-level=high` reported zero advisories on 2026-12-30; the Angular acceptance workflow now gates high/critical production advisories. Development-tool dependencies and future advisories remain subject to ongoing review.
 13. **24 agents / 14 AI providers are cataloged with interfaces/guards, not live end-to-end tool/model qualification.** `ai-gateway` tests use mock loopback HTTP servers only.
 14. **`H2BackupService` is tested via JUnit** (`H2BackupServiceTest`) but not yet wired to a CLI/HTTP management endpoint.
 
@@ -26,3 +26,4 @@ All known issues are listed truthfully as of `a357c89` (+ handover commit).
 - **`winget install WiXToolset.WiXToolset`** fails locally without administrator privileges and `NetFx3`.
 - **GitHub push** could not authenticate non-interactively in this environment (SSH `Permission denied (publickey)`; no HTTPS credential cached).
 - **Local Python path:** `python` on PATH may resolve to the Windows Store stub unless Python 3.13 is placed ahead on PATH (handled automatically by `build.ps1`).
+

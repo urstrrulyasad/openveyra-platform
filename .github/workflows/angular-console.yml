@@ -36,6 +36,9 @@ jobs:
           java-version: '21'
           cache: maven
       - run: bash scripts/build-console.sh
+      - name: Gate high and critical production dependency advisories
+        run: cd console && npm audit --omit=dev --audit-level=high
       - run: mvn -B clean verify
       - run: cd console && npx playwright install --with-deps chromium
       - run: cd console && npm run test:e2e
+
