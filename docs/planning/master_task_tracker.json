@@ -812,7 +812,7 @@
       "acceptanceCriteria": "Works 100% offline; Banking Mode blocks external providers; zero raw secrets/dumps leave gateway; all responses schema-validated.",
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
-      "performanceImpact": "Async only \u2014 zero sync request-path impact.",
+      "performanceImpact": "Async only — zero sync request-path impact.",
       "evidence": "ai-gateway/ AiGateway + ProviderCatalog (14 approved providers) + HttpAiTransport (no redirects, 64 KiB cap, timeouts): AiGatewayTest + HttpAiTransportAndCatalogTest PASS (mock loopback HTTP). Live commercial/Ollama qualification pending.",
       "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
       "contributionReadiness": "blocked_by_deps"
@@ -1245,7 +1245,7 @@
       "testRequirements": "python scripts/validate_build_registry.py --jdk-version <v> --require-pinned exits 0 for all 5 versions.",
       "securityImpact": "Prevents unverified HEAD builds and supply-chain drift.",
       "performanceImpact": "None",
-      "evidence": "build/config/jdk-versions.yaml & runtime/sources.tsv pinned to GA tags jdk8u514-ga, jdk-11.0.33.1-ga, jdk-17.0.21.1-ga, jdk-21.0.13.1-ga, jdk-25.0.5.1-ga.",
+      "evidence": "build/config/jdk-versions.yaml & runtime/sources.tsv pinned to GA tags jdk8u514-ga, jdk-11.0.33.1-ga, jdk-17.0.21.1-ga, jdk-21.0.13.1-ga, jdk-25.0.5.1-ga. GitHub run 52755639186 exposed GA tag rejection by legacy regex. Resolver accepts checked-in GA tag forms and still requires exact pinned commit. Offline resolver regression suite passed; real upstream resolution pending CI.",
       "blockers": "None (note: source pinning does NOT mark native compilation complete).",
       "contributionReadiness": "complete"
     },
@@ -1270,7 +1270,7 @@
       "securityImpact": "Establishes authentic independently compiled runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
       "evidence": "Workflow ready; no compiled binary produced yet.",
-      "blockers": "Requires GitHub Actions push auth or Linux amd64 build host.",
+      "blockers": "Native source build and qualification pending CI; handover GitHub access restored. Source resolver GA-tag guard corrected; no binary evidence yet.",
       "contributionReadiness": "blocked_by_infra"
     },
     {
@@ -1465,7 +1465,7 @@
       "testRequirements": "CliTest 6/6 PASS.",
       "securityImpact": "Zero Python/AI dependency; fail-closed diagnostics.",
       "performanceImpact": "Fast CLI startup.",
-      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java.",
+      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally).",
       "blockers": "Full end-to-end external PID test on running Spring Boot app pending.",
       "contributionReadiness": "in_progress"
     },
