@@ -8,11 +8,13 @@ param(
 
     [string]$PlatformVersion = "0.1.0-SNAPSHOT",
 
-    [ValidateSet("bundle", "msi", "exe")]
+    # Explicitly separate dev portable bundle / dev app-image launcher from real Windows MSI/EXE installers.
+    [ValidateSet("bundle", "app-image", "msi", "exe")]
     [string]$Format = "bundle",
 
     [string]$OutputDir = "",
     [string]$JdkArtifact = "",
+    [string]$AppJdkHome = "",
     [string]$OpenJdkSourceDir = "",
     [switch]$SkipMaven,
     [switch]$Offline
@@ -36,6 +38,17 @@ function Resolve-Python {
     throw "Python 3 required to validate build/config/jdk-versions.yaml"
 }
 
+function Copy-PlatformJars([string]$DestDir, [string]$AgentPath, [string]$PlatVer) {
+    Copy-Item $AgentPath "$DestDir\openveyra-agent.jar" -Force
+    Copy-Item (Join-Path $Root "cli\target\openveyra-cli-$PlatVer.jar") "$DestDir\openveyra-cli.jar" -Force
+    Copy-Item (Join-Path $Root "security-core\target\openveyra-security-core-$PlatVer.jar") "$DestDir\openveyra-security-core.jar" -Force
+    Copy-Item (Join-Path $Root "shield-core\target\openveyra-shield-core-$PlatVer.jar") "$DestDir\openveyra-shield-core.jar" -Force
+    Copy-Item (Join-Path $Root "ai-gateway\target\openveyra-ai-gateway-$PlatVer.jar") "$DestDir\openveyra-ai-gateway.jar" -Force
+    Copy-Item (Join-Path $Root "agent-flow\target\openveyra-agent-flow-$PlatVer.jar") "$DestDir\openveyra-agent-flow.jar" -Force
+    Copy-Item (Join-Path $Root "collector\target\openveyra-collector-$PlatVer.jar") "$DestDir\openveyra-collector.jar" -Force
+    Copy-Item (Join-Path $Root "enterprise\target\openveyra-enterprise-$PlatVer.jar") "$DestDir\openveyra-enterprise.jar" -Force
+}
+
 $Py = Resolve-Python
 $RequirePin = @()
 if ($Mode -eq "release" -or $Mode -eq "source") {
@@ -54,9 +67,12 @@ Write-Host "  Role 3 - Mgmt Runtime : Private JDK 17+ jlink runtime [isolated; n
 Write-Host "  Agent artifact        : $($Cfg.agentArtifact)"
 Write-Host "  Default service port  : $($Cfg.defaultPort) (side-by-side safe)"
 Write-Host "  WiX UpgradeCode       : $($Cfg.windowsUpgradeCode)"
-Write-Host "  Output format         : $Format"
+Write-Host "  Artifact format       : $Format"
 
 if ($Mode -eq "release") {
+    if ($Format -eq "app-image" -or $Format -eq "bundle") {
+        throw "Release mode requires a real installer format (-Format msi or -Format exe), not '$Format'."
+    }
     if ([string]::IsNullOrWhiteSpace($JdkArtifact) -or -not (Test-Path $JdkArtifact)) {
         throw "Release mode requires -JdkArtifact pointing to an independently compiled, verified OpenVeyra JDK $($Cfg.major) archive."
     }
@@ -68,6 +84,24 @@ if ($Mode -eq "package-only") {
 }
 if ($Mode -eq "source") {
     throw "Full native Windows OpenJDK source build requires VS Build Tools + Cygwin/MSYS2 + boot JDK $($Cfg.bootJdkMajor)/$($Cfg.altBootJdkMajor). Use GitHub Actions workflow 'installers-and-jdk.yml' or a configured Windows build runner."
+}
+
+# Validate explicit -AppJdkHome if provided (never infer from folder name/registry).
+$VerifiedAppJdkHome = ""
+$ProbedAppJdkVersion = "MISSING"
+if (-not [string]::IsNullOrWhiteSpace($AppJdkHome)) {
+    $JavaExe = Join-Path $AppJdkHome "bin\java.exe"
+    if (-not (Test-Path $JavaExe)) {
+        throw "-AppJdkHome '$AppJdkHome' does not contain bin\java.exe"
+    }
+    $VerOut = (& $JavaExe -version 2>&1) -join " "
+    if ($VerOut -match 'version "([^"]+)"') {
+        $ProbedAppJdkVersion = $matches[1]
+    }
+    $VerifiedAppJdkHome = (Resolve-Path $AppJdkHome).Path
+    Write-Host "  Bundled App JDK probe : $ProbedAppJdkVersion ($VerifiedAppJdkHome)" -ForegroundColor Green
+} else {
+    Write-Host "  Bundled App JDK probe : NONE PROVIDED (artifact will be marked INCOMPLETE_DEV_PACKAGE)" -ForegroundColor Yellow
 }
 
 if (-not $SkipMaven) {
@@ -82,17 +116,27 @@ if (-not (Test-Path $AgentPath)) {
     throw "Expected agent artifact missing: $AgentPath"
 }
 
-$Label = if ($Mode -eq "dev") { "DEV-FIXTURE-NOT-FOR-RELEASE" } else { "QUALIFIED-CANDIDATE" }
+$AppJdkBundled = -not [string]::IsNullOrWhiteSpace($VerifiedAppJdkHome)
+$Label = if (-not $AppJdkBundled) {
+    "INCOMPLETE_DEV_PACKAGE"
+} elseif ($Mode -eq "dev") {
+    "DEV-FIXTURE-NOT-FOR-RELEASE"
+} else {
+    "QUALIFIED-CANDIDATE"
+}
+
 $Manifest = [ordered]@{
     product = "OpenVeyra"
+    artifactKind = $Format
     label = $Label
     mode = $Mode
     platformVersion = $PlatformVersion
     applicationJdkMajor = [int]$Cfg.major
+    applicationJdkBundled = $AppJdkBundled
+    applicationJdkProbedVersion = $ProbedAppJdkVersion
     securityUpdate = $Cfg.securityUpdate
     upstreamRepository = $Cfg.repository
     pinnedCommit = $Cfg.pinnedCommit
-    managementRuntimeMajor = 17
     os = "windows"
     arch = "x64"
     agentArtifact = $Cfg.agentArtifact
@@ -102,92 +146,95 @@ $Manifest = [ordered]@{
     limitations = $Cfg.limitations
     offline = [bool]$Offline
 }
-$ManifestPath = Join-Path $OutputDir "openveyra-$PlatformVersion-jdk$($Cfg.major)-windows-x64.manifest.json"
+$ManifestPath = Join-Path $OutputDir "openveyra-$PlatformVersion-jdk$($Cfg.major)-$Format-windows-x64.manifest.json"
 $Manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $ManifestPath
 
 if ($Format -eq "msi" -or $Format -eq "exe") {
+    # NEVER silently substitute an app-image for a real Windows installer!
     $WixCmd = Get-Command wix -ErrorAction SilentlyContinue
-    if ($WixCmd) {
-        $MsiArgs = @{
-            Version = ($PlatformVersion -replace "-SNAPSHOT$", "")
-            JdkVersion = $Cfg.major
-            JdkUpdate = $Cfg.securityUpdate
-            UpgradeCode = $Cfg.windowsUpgradeCode
-            DefaultPort = $Cfg.defaultPort
-            AgentJar = $AgentPath
-            OutputDir = $OutputDir
-        }
-        if ($Offline) { $MsiArgs["Offline"] = $true }
-        & (Join-Path $Root "packaging\windows\build-windows.ps1") @MsiArgs
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } elseif ($Format -eq "exe" -and $Mode -ne "release") {
-        Write-Host "WiX Toolset not found; building DEV app-image EXE + ZIP using jlink + jpackage (DEV-FIXTURE-NOT-FOR-RELEASE)..." -ForegroundColor Yellow
-        $Jlink = Get-Command jlink -ErrorAction SilentlyContinue
-        $Jpackage = Get-Command jpackage -ErrorAction SilentlyContinue
-        if (-not $Jlink) {
-            $Cand = Get-ChildItem "C:\Program Files\Java\jdk-*\bin\jlink.exe" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-            if ($Cand) { $Jlink = $Cand }
-        }
-        if (-not $Jpackage) {
-            $Cand = Get-ChildItem "C:\Program Files\Java\jdk-*\bin\jpackage.exe" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-            if ($Cand) { $Jpackage = $Cand }
-        }
-        if (-not $Jlink -or -not $Jpackage) {
-            throw "jlink.exe and jpackage.exe (JDK 17+) are required to build the Windows app-image EXE."
-        }
-        $JlinkExe = if ($Jlink.Source) { $Jlink.Source } else { $Jlink.FullName }
-        $JpackageExe = if ($Jpackage.Source) { $Jpackage.Source } else { $Jpackage.FullName }
-        $MgmtRuntime = Join-Path $Root "target\mgmt-runtime"
-        if (-not (Test-Path (Join-Path $MgmtRuntime "bin\java.exe"))) {
-            Write-Host "Creating trimmed private JDK 17+ management runtime with jlink..."
-            & $JlinkExe --add-modules java.base,java.logging,java.xml,java.sql,java.naming,java.management,java.instrument,java.net.http,java.security.jgss,java.desktop,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported `
-                --strip-debug --no-man-pages --no-header-files --compress=2 --output $MgmtRuntime
-            if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
-        }
-        $AppInput = Join-Path $OutputDir "app-input"
-        $InstallerOut = Join-Path $OutputDir "installer"
-        $AppName = "OpenVeyra-jdk$($Cfg.major)"
-        $CleanVer = ($PlatformVersion -replace "-SNAPSHOT$", "")
-        if (Test-Path $AppInput) { Remove-Item -Recurse -Force $AppInput }
-        if (Test-Path (Join-Path $InstallerOut $AppName)) { Remove-Item -Recurse -Force (Join-Path $InstallerOut $AppName) }
-        New-Item -ItemType Directory -Force -Path $AppInput, $InstallerOut | Out-Null
-        Copy-Item $AgentPath "$AppInput\openveyra-agent.jar"
-        Copy-Item (Join-Path $Root "cli\target\openveyra-cli-$PlatformVersion.jar") "$AppInput\openveyra-cli.jar"
-        Copy-Item (Join-Path $Root "security-core\target\openveyra-security-core-$PlatformVersion.jar") "$AppInput\openveyra-security-core.jar"
-        Copy-Item (Join-Path $Root "shield-core\target\openveyra-shield-core-$PlatformVersion.jar") "$AppInput\openveyra-shield-core.jar"
-        Copy-Item (Join-Path $Root "ai-gateway\target\openveyra-ai-gateway-$PlatformVersion.jar") "$AppInput\openveyra-ai-gateway.jar"
-        Copy-Item (Join-Path $Root "agent-flow\target\openveyra-agent-flow-$PlatformVersion.jar") "$AppInput\openveyra-agent-flow.jar"
-        Copy-Item (Join-Path $Root "collector\target\openveyra-collector-$PlatformVersion.jar") "$AppInput\openveyra-collector.jar"
-        Copy-Item (Join-Path $Root "enterprise\target\openveyra-enterprise-$PlatformVersion.jar") "$AppInput\openveyra-enterprise.jar"
-        Copy-Item $ManifestPath "$AppInput\manifest.json"
-        Copy-Item (Join-Path $Root "LICENSE") "$AppInput\LICENSE"
-        & $JpackageExe --type app-image --name $AppName --app-version $CleanVer --vendor "OpenVeyra Project" `
-            --input $AppInput --main-jar openveyra-cli.jar --main-class org.openveyra.cli.OpenVeyraCli `
-            --runtime-image $MgmtRuntime --dest $InstallerOut --win-console
-        if ($LASTEXITCODE -ne 0) { throw "jpackage failed" }
-        $ZipPath = Join-Path $InstallerOut "$AppName-$CleanVer-dev-windows-x64.zip"
-        if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-        Compress-Archive -Path (Join-Path $InstallerOut $AppName) -DestinationPath $ZipPath -Force
-        $Hash = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
-        "$Hash  $(Split-Path -Leaf $ZipPath)" | Set-Content -Encoding ASCII "$ZipPath.sha256"
-        Write-Host "PASS: Built $AppName.exe app-image + ZIP ($ZipPath, sha256=$Hash)" -ForegroundColor Green
-    } else {
-        throw "WiX Toolset CLI ('wix') is required for format '$Format' in mode '$Mode'."
+    if (-not $WixCmd) {
+        throw "Real Windows '$Format' installer requires WiX Toolset CLI ('wix'). No silent fallback to app-image is allowed. Use '-Format app-image' explicitly for a development launcher."
     }
+    $MsiArgs = @{
+        Version = ($PlatformVersion -replace "-SNAPSHOT$", "")
+        JdkVersion = $Cfg.major
+        JdkUpdate = $Cfg.securityUpdate
+        UpgradeCode = $Cfg.windowsUpgradeCode
+        DefaultPort = $Cfg.defaultPort
+        AgentJar = $AgentPath
+        OutputDir = $OutputDir
+    }
+    if ($Offline) { $MsiArgs["Offline"] = $true }
+    & (Join-Path $Root "packaging\windows\build-windows.ps1") @MsiArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} elseif ($Format -eq "app-image") {
+    $Jlink = Get-Command jlink -ErrorAction SilentlyContinue
+    $Jpackage = Get-Command jpackage -ErrorAction SilentlyContinue
+    if (-not $Jlink) { $Jlink = Get-ChildItem "C:\Program Files\Java\jdk-*\bin\jlink.exe" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 }
+    if (-not $Jpackage) { $Jpackage = Get-ChildItem "C:\Program Files\Java\jdk-*\bin\jpackage.exe" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 }
+    if (-not $Jlink -or -not $Jpackage) {
+        throw "jlink.exe and jpackage.exe (JDK 17+) are required for -Format app-image."
+    }
+    $JlinkExe = if ($Jlink.Source) { $Jlink.Source } else { $Jlink.FullName }
+    $JpackageExe = if ($Jpackage.Source) { $Jpackage.Source } else { $Jpackage.FullName }
+    $MgmtRuntime = Join-Path $Root "target\mgmt-runtime"
+    if (-not (Test-Path (Join-Path $MgmtRuntime "bin\java.exe"))) {
+        Write-Host "Creating trimmed private JDK 17+ management runtime with jlink..."
+        & $JlinkExe --add-modules java.base,java.logging,java.xml,java.sql,java.naming,java.management,java.instrument,java.net.http,java.security.jgss,java.desktop,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported `
+            --strip-debug --no-man-pages --no-header-files --compress=2 --output $MgmtRuntime
+        if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
+    }
+    $AppInput = Join-Path $OutputDir "app-input"
+    $OutBase = Join-Path $OutputDir "app-image"
+    $AppName = "OpenVeyra-jdk$($Cfg.major)-dev-launcher"
+    $CleanVer = ($PlatformVersion -replace "-SNAPSHOT$", "")
+    if (Test-Path $AppInput) { Remove-Item -Recurse -Force $AppInput }
+    if (Test-Path (Join-Path $OutBase $AppName)) { Remove-Item -Recurse -Force (Join-Path $OutBase $AppName) }
+    New-Item -ItemType Directory -Force -Path $AppInput, $OutBase | Out-Null
+    Copy-PlatformJars -DestDir $AppInput -AgentPath $AgentPath -PlatVer $PlatformVersion
+    Copy-Item $ManifestPath "$AppInput\manifest.json"
+    Copy-Item (Join-Path $Root "LICENSE") "$AppInput\LICENSE"
+    & $JpackageExe --type app-image --name $AppName --app-version $CleanVer --vendor "OpenVeyra Project" `
+        --input $AppInput --main-jar openveyra-cli.jar --main-class org.openveyra.cli.OpenVeyraCli `
+        --runtime-image $MgmtRuntime --dest $OutBase --win-console
+    if ($LASTEXITCODE -ne 0) { throw "jpackage failed" }
+
+    $AppRoot = Join-Path $OutBase $AppName
+    if ($AppJdkBundled) {
+        Write-Host "Physically bundling application JDK into $AppRoot\app-jdk ..."
+        Copy-Item -Recurse -Force $VerifiedAppJdkHome (Join-Path $AppRoot "app-jdk")
+    }
+    $RuntimeProps = @(
+        "selectedJdkMajor=$($Cfg.major)"
+        "buildMode=$Mode"
+        "appJdkDir=app-jdk"
+        "qualificationStatus=$Label"
+    )
+    $RuntimeProps | Set-Content -Encoding ASCII (Join-Path $AppRoot "openveyra-runtime.properties")
+
+    $ZipPath = Join-Path $OutBase "$AppName-$CleanVer-windows-x64.zip"
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+    Compress-Archive -Path $AppRoot -DestinationPath $ZipPath -Force
+    $Hash = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
+    "$Hash  $(Split-Path -Leaf $ZipPath)" | Set-Content -Encoding ASCII "$ZipPath.sha256"
+    Write-Host "PASS: Built DEV app-image launcher (NOT an installer!): $AppRoot ($Label)" -ForegroundColor Green
+    Write-Host "Portable ZIP: $ZipPath (sha256=$Hash)"
 } else {
-    $Stage = Join-Path $OutputDir "stage"
+    $Stage = Join-Path $OutputDir "portable-bundle"
     if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
     New-Item -ItemType Directory -Force -Path "$Stage\bin", "$Stage\docs" | Out-Null
-    Copy-Item $AgentPath "$Stage\bin\openveyra-agent.jar"
-    Copy-Item (Join-Path $Root "cli\target\openveyra-cli-$PlatformVersion.jar") "$Stage\bin\openveyra-cli.jar"
-    Copy-Item (Join-Path $Root "security-core\target\openveyra-security-core-$PlatformVersion.jar") "$Stage\bin\openveyra-security-core.jar"
-    Copy-Item (Join-Path $Root "shield-core\target\openveyra-shield-core-$PlatformVersion.jar") "$Stage\bin\openveyra-shield-core.jar"
-    Copy-Item (Join-Path $Root "ai-gateway\target\openveyra-ai-gateway-$PlatformVersion.jar") "$Stage\bin\openveyra-ai-gateway.jar"
-    Copy-Item (Join-Path $Root "agent-flow\target\openveyra-agent-flow-$PlatformVersion.jar") "$Stage\bin\openveyra-agent-flow.jar"
-    Copy-Item (Join-Path $Root "collector\target\openveyra-collector-$PlatformVersion.jar") "$Stage\bin\openveyra-collector.jar"
-    Copy-Item (Join-Path $Root "enterprise\target\openveyra-enterprise-$PlatformVersion.jar") "$Stage\bin\openveyra-enterprise.jar"
+    Copy-PlatformJars -DestDir "$Stage\bin" -AgentPath $AgentPath -PlatVer $PlatformVersion
     Copy-Item $ManifestPath "$Stage\manifest.json"
     Copy-Item (Join-Path $Root "LICENSE") "$Stage\LICENSE"
-    Write-Host "PASS: Staged $Label bundle at $Stage" -ForegroundColor Green
+    if ($AppJdkBundled) {
+        Copy-Item -Recurse -Force $VerifiedAppJdkHome "$Stage\app-jdk"
+    }
+    @(
+        "selectedJdkMajor=$($Cfg.major)"
+        "buildMode=$Mode"
+        "appJdkDir=app-jdk"
+        "qualificationStatus=$Label"
+    ) | Set-Content -Encoding ASCII "$Stage\openveyra-runtime.properties"
+    Write-Host "PASS: Staged portable dev bundle (NOT an installer!) at $Stage ($Label)" -ForegroundColor Green
 }
 Write-Host "Manifest: $ManifestPath"

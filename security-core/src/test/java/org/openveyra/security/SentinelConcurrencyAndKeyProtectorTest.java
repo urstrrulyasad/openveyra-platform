@@ -56,8 +56,14 @@ class SentinelConcurrencyAndKeyProtectorTest {
         assertTrue(pbkdf2.isAvailable());
         assertEquals(32, pbkdf2.unlock().getEncoded().length);
 
-        KeyProtector.WindowsDpapiKeyProtector dpapi = new KeyProtector.WindowsDpapiKeyProtector(false);
-        assertFalse(dpapi.isAvailable());
+        // Windows DPAPI is now genuinely implemented on Windows and fails closed when the key blob is absent.
+        KeyProtector.WindowsDpapiKeyProtector dpapi = new KeyProtector.WindowsDpapiKeyProtector(
+                java.nio.file.Path.of("nonexistent-dpapi-dir", "missing.dpapi"));
         assertThrows(java.security.GeneralSecurityException.class, dpapi::unlock);
+
+        // Linux Secret Service remains fail-closed until libsecret/dbus binding is configured.
+        KeyProtector.LinuxSecretServiceKeyProtector secretService = new KeyProtector.LinuxSecretServiceKeyProtector(false);
+        assertFalse(secretService.isAvailable());
+        assertThrows(java.security.GeneralSecurityException.class, secretService::unlock);
     }
 }

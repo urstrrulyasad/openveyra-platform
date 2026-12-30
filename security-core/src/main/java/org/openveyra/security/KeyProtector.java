@@ -29,23 +29,103 @@ public interface KeyProtector {
         }
     }
 
-    /** Explicit Windows DPAPI adapter boundary — fails closed until native DPAPI binding is configured. */
+    /**
+     * Real Windows DPAPI (CurrentUser scope) master-key protector backed by
+     * {@code System.Security.Cryptography.ProtectedData}. Stores ONLY the DPAPI-wrapped
+     * 32-byte AES master key blob on disk with owner-only ACLs. Never stores plaintext keys.
+     */
     final class WindowsDpapiKeyProtector implements KeyProtector {
-        private final boolean nativeBindingPresent;
+        private final java.nio.file.Path keyBlobPath;
 
-        public WindowsDpapiKeyProtector(boolean nativeBindingPresent) {
-            this.nativeBindingPresent = nativeBindingPresent;
+        public WindowsDpapiKeyProtector(boolean ignoredLegacyFlag) {
+            this(java.nio.file.Path.of(System.getProperty("user.home"), ".openveyra", "vault-master.dpapi"));
+        }
+
+        public WindowsDpapiKeyProtector(java.nio.file.Path keyBlobPath) {
+            this.keyBlobPath = keyBlobPath.toAbsolutePath().normalize();
         }
 
         @Override public String name() { return "windows-dpapi"; }
+
         @Override public boolean isAvailable() {
-            return nativeBindingPresent && System.getProperty("os.name", "").toLowerCase().contains("win");
+            return System.getProperty("os.name", "").toLowerCase().contains("win");
         }
+
         @Override public SecretKey unlock() throws GeneralSecurityException {
+            return unlockOrCreate(false);
+        }
+
+        public SecretKey unlockOrCreate(boolean createIfMissing) throws GeneralSecurityException {
             if (!isAvailable()) {
-                throw new GeneralSecurityException("Windows DPAPI native binding unavailable (fail-closed)");
+                throw new GeneralSecurityException("Windows DPAPI is only available on Windows (fail-closed)");
             }
-            throw new GeneralSecurityException("DPAPI unlock requires configured native binding");
+            try {
+                if (java.nio.file.Files.exists(keyBlobPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    if (java.nio.file.Files.isSymbolicLink(keyBlobPath)) {
+                        throw new GeneralSecurityException("Refusing DPAPI key blob symlink");
+                    }
+                    String protectedB64 = java.nio.file.Files.readString(keyBlobPath, java.nio.charset.StandardCharsets.UTF_8).trim();
+                    byte[] raw = runDpapi("unprotect", protectedB64);
+                    if (raw.length != 32) {
+                        throw new GeneralSecurityException("Unwrapped DPAPI master key must be 32 bytes");
+                    }
+                    try {
+                        return new javax.crypto.spec.SecretKeySpec(raw, "AES");
+                    } finally {
+                        java.util.Arrays.fill(raw, (byte) 0);
+                    }
+                }
+                if (!createIfMissing) {
+                    throw new GeneralSecurityException("DPAPI key blob missing: " + keyBlobPath.getFileName());
+                }
+                byte[] fresh = new byte[32];
+                new java.security.SecureRandom().nextBytes(fresh);
+                try {
+                    String b64Plain = java.util.Base64.getEncoder().encodeToString(fresh);
+                    String protectedB64 = new String(runDpapi("protect", b64Plain), java.nio.charset.StandardCharsets.UTF_8);
+                    java.nio.file.Path parent = keyBlobPath.getParent();
+                    if (parent != null) java.nio.file.Files.createDirectories(parent);
+                    java.nio.file.Files.writeString(keyBlobPath, protectedB64, java.nio.charset.StandardCharsets.UTF_8);
+                    FileVaultStore.restrictOwnerOnly(keyBlobPath);
+                    return new javax.crypto.spec.SecretKeySpec(fresh, "AES");
+                } finally {
+                    java.util.Arrays.fill(fresh, (byte) 0);
+                }
+            } catch (java.io.IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                throw new GeneralSecurityException("Windows DPAPI operation failed", e);
+            }
+        }
+
+        private static byte[] runDpapi(String op, String inputB64) throws GeneralSecurityException, java.io.IOException, InterruptedException {
+            if (!"protect".equals(op) && !"unprotect".equals(op)) {
+                throw new IllegalArgumentException("Invalid DPAPI operation");
+            }
+            String script = "Add-Type -AssemblyName System.Security; "
+                    + "$in=[Console]::In.ReadToEnd().Trim(); "
+                    + "$bytes=[Convert]::FromBase64String($in); "
+                    + "$entropy=[Text.Encoding]::UTF8.GetBytes('openveyra-vault-v1'); "
+                    + ("protect".equals(op)
+                        ? "$out=[System.Security.Cryptography.ProtectedData]::Protect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"
+                        : "$out=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))");
+            Process proc = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+                    .redirectErrorStream(false)
+                    .start();
+            try (java.io.OutputStream stdin = proc.getOutputStream()) {
+                stdin.write(inputB64.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            boolean finished = proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                throw new GeneralSecurityException("Windows DPAPI helper timed out");
+            }
+            String stdout = new String(proc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (proc.exitValue() != 0 || stdout.isEmpty()) {
+                throw new GeneralSecurityException("Windows DPAPI " + op + " failed (exit=" + proc.exitValue() + ")");
+            }
+            return "protect".equals(op)
+                    ? stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    : java.util.Base64.getDecoder().decode(stdout);
         }
     }
 

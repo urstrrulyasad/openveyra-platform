@@ -1,13 +1,26 @@
 package org.openveyra.cli;
 
 import java.awt.Desktop;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryMXBean;
+import java.lang.management.OperatingSystemMXBean;
+import java.lang.management.RuntimeMXBean;
+import java.lang.management.ThreadMXBean;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Simple, optional post-installation OpenVeyra CLI (pure Java, zero Python required).
- * Supports script-friendly output, optional --json, meaningful exit codes, and headless administration.
+ * Reports verified runtime identity, performs real MXBean/jcmd diagnostics, separates SBOM
+ * inventory from OSV vulnerability evaluation, and groups advanced ops under {@code manage}.
  */
 public final class OpenVeyraCli {
     public static final String VERSION = "0.1.0-SNAPSHOT";
@@ -27,27 +40,21 @@ public final class OpenVeyraCli {
                 printHelp(out);
                 return 0;
             }
-            if ("--version".equals(args[0]) || "-v".equals(args[0])) {
-                boolean json = hasFlag(args, "--json");
-                String rt = System.getProperty("java.version");
-                if (json) {
-                    out.printf("{\"product\":\"OpenVeyra\",\"version\":\"%s\",\"runtime\":\"%s\"}%n", VERSION, rt);
-                } else {
-                    out.printf("OpenVeyra %s (Java %s)%n", VERSION, rt);
-                }
-                return 0;
-            }
             boolean json = hasFlag(args, "--json");
+            if ("--version".equals(args[0]) || "-v".equals(args[0])) {
+                return handleVersion(json, out);
+            }
             Path stateDir = Path.of(System.getProperty("user.home"), ".openveyra");
             JdkManager manager = new JdkManager(stateDir);
             return switch (args[0]) {
                 case "status" -> handleStatus(manager, json, out);
                 case "studio" -> handleStudio(args, out);
-                case "diagnose" -> handleDiagnose(args, json, out);
+                case "diagnose" -> handleDiagnose(args, json, out, err);
                 case "scan" -> handleScan(args, json, out, err);
                 case "optimize" -> handleOptimize(args, json, out);
                 case "update" -> handleUpdate(args, json, out, err);
                 case "doctor" -> handleDoctor(manager, json, out);
+                case "manage" -> handleManage(manager, args, json, out, err);
                 case "sbom" -> handleScan(new String[]{"scan", "--file", args.length > 1 ? args[1] : "", "--json"}, true, out, err);
                 case "jdk" -> handleAdvancedJdk(manager, args, out);
                 case "recovery" -> handleRecovery(args, json, out, err);
@@ -67,25 +74,44 @@ public final class OpenVeyraCli {
         out.println("Usage: openveyra <command> [options]");
         out.println();
         out.println("Commands:");
-        out.println("  --version              Display platform and runtime versions");
+        out.println("  --version              Display platform, application JDK, and management runtime identity");
         out.println("  --help                 Display available commands");
-        out.println("  status [--json]        Display platform and JVM health");
-        out.println("  studio [--port <p>]    Open the OpenVeyra Studio URL");
-        out.println("  diagnose [--pid <id>]  Perform Java diagnostics");
-        out.println("  scan --file <jar>      Perform offline SBOM & archive scan");
-        out.println("  optimize [--pid <id>]  Analyze performance and recommend tuning");
-        out.println("  update [--verify ...]  Verify or inspect signed updates");
-        out.println("  doctor [--json]        Diagnose installation and runtime health");
+        out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
+        out.println("  studio [--port <p>]    Open the installed OpenVeyra Studio URL");
+        out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
+        out.println("  scan --file <jar>      Generate CycloneDX SBOM (add --osv-db <file> for vuln matching)");
+        out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
+        out.println("  update [--verify ...]  Verify signed update manifests or artifact digests");
+        out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
+        out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk)");
+    }
+
+    private static int handleVersion(boolean json, java.io.PrintStream out) {
+        RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
+        if (json) {
+            out.println(info.toJson());
+        } else {
+            out.printf("OpenVeyra %s [%s]%n", info.platformVersion(), info.qualificationStatus());
+            out.printf("  Build mode         : %s%n", info.buildMode());
+            out.printf("  Selected app JDK   : %s (present=%s)%n", info.selectedJdkMajor(), info.appJdkPresent());
+            out.printf("  App JDK version    : %s (%s) @ %s%n", info.appJdkVersion(), info.appJdkVendor(), info.appJdkLocation());
+            out.printf("  Mgmt runtime       : %s (%s)%n", info.mgmtRuntimeVersion(), info.mgmtRuntimeVendor());
+        }
+        return 0;
     }
 
     private static int handleStatus(JdkManager manager, boolean json, java.io.PrintStream out) throws Exception {
+        RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
         String active = manager.resolveEffectiveVersion(Path.of("."));
+        String health = info.appJdkPresent() ? "OK" : "INCOMPLETE_DEV_PACKAGE";
         if (json) {
-            out.printf("{\"status\":\"OK\",\"version\":\"%s\",\"activeJdk\":\"%s\",\"discoveredJdks\":%d,\"cloudRequired\":false}%n",
-                    VERSION, active, jdks.size());
+            out.printf("{\"status\":\"%s\",\"version\":\"%s\",\"activeJdk\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\",\"mgmtRuntimeVersion\":\"%s\",\"discoveredJdks\":%d,\"cloudRequired\":false}%n",
+                    health, VERSION, esc(active), info.appJdkPresent(), esc(info.appJdkVersion()), esc(info.mgmtRuntimeVersion()), jdks.size());
         } else {
-            out.println("OpenVeyra status : OK");
+            out.println("OpenVeyra status : " + health);
+            out.println("App JDK bundled  : " + info.appJdkPresent() + " (" + info.appJdkVersion() + ")");
+            out.println("Mgmt runtime     : " + info.mgmtRuntimeVersion());
             out.println("Active JDK       : " + active);
             out.println("Discovered JDKs  : " + jdks.size());
             out.println("Cloud required   : false");
@@ -102,52 +128,170 @@ public final class OpenVeyraCli {
                 Desktop.getDesktop().browse(URI.create(url));
             }
         } catch (Exception ignored) {
-            // Headless environment: URL printed cleanly above.
         }
         return 0;
     }
 
-    private static int handleDiagnose(String[] args, boolean json, java.io.PrintStream out) {
+    private static int handleDiagnose(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
         String pid = optionValue(args, "--pid", "self");
-        Runtime rt = Runtime.getRuntime();
-        long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
-        long maxMb = rt.maxMemory() / (1024 * 1024);
+        if (!"self".equals(pid)) {
+            if (!pid.matches("[0-9]{1,9}")) {
+                err.println("Invalid PID: " + pid);
+                return 1;
+            }
+            return diagnoseExternalPid(pid, json, out, err);
+        }
+        MemoryMXBean mem = ManagementFactory.getMemoryMXBean();
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        RuntimeMXBean rt = ManagementFactory.getRuntimeMXBean();
+        OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+        long gcCount = 0;
+        long gcTimeMs = 0;
+        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long c = gc.getCollectionCount();
+            long t = gc.getCollectionTime();
+            if (c > 0) gcCount += c;
+            if (t > 0) gcTimeMs += t;
+        }
+        long[] deadlocks = threads.findDeadlockedThreads();
+        int deadlocked = deadlocks == null ? 0 : deadlocks.length;
+        long heapUsed = mem.getHeapMemoryUsage().getUsed();
+        long heapMax = mem.getHeapMemoryUsage().getMax();
+        long nonHeapUsed = mem.getNonHeapMemoryUsage().getUsed();
+        long currentPid = ProcessHandle.current().pid();
         if (json) {
-            out.printf("{\"targetPid\":\"%s\",\"mode\":\"deterministic\",\"syncAi\":false,\"heapUsedMb\":%d,\"heapMaxMb\":%d}%n",
-                    pid, usedMb, maxMb);
+            out.printf("{\"targetPid\":%d,\"source\":\"mxbean-live\",\"syncAi\":false,\"javaVersion\":\"%s\","
+                            + "\"uptimeMs\":%d,\"heapUsedBytes\":%d,\"heapMaxBytes\":%d,\"nonHeapUsedBytes\":%d,"
+                            + "\"liveThreads\":%d,\"peakThreads\":%d,\"deadlockedThreads\":%d,"
+                            + "\"gcCollections\":%d,\"gcTimeMs\":%d,\"availableProcessors\":%d}%n",
+                    currentPid, esc(System.getProperty("java.version")),
+                    rt.getUptime(), heapUsed, heapMax, nonHeapUsed,
+                    threads.getThreadCount(), threads.getPeakThreadCount(), deadlocked,
+                    gcCount, gcTimeMs, os.getAvailableProcessors());
         } else {
-            out.println("Diagnostic target : " + pid);
-            out.println("Mode              : deterministic (no AI in sync path)");
-            out.printf("Heap used / max   : %d MiB / %d MiB%n", usedMb, maxMb);
+            out.printf("Diagnostic target : PID %d (live MXBean)%n", currentPid);
+            out.printf("Java version      : %s%n", System.getProperty("java.version"));
+            out.printf("Heap used / max   : %d MiB / %d MiB%n", heapUsed / (1024 * 1024), heapMax / (1024 * 1024));
+            out.printf("Threads (live/pk) : %d / %d (deadlocked=%d)%n", threads.getThreadCount(), threads.getPeakThreadCount(), deadlocked);
+            out.printf("GC (count/time)   : %d / %d ms%n", gcCount, gcTimeMs);
         }
         return 0;
+    }
+
+    private static int diagnoseExternalPid(String pid, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
+        Path jcmd = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").toLowerCase().contains("win") ? "jcmd.exe" : "jcmd");
+        if (!Files.isRegularFile(jcmd)) {
+            err.println("External PID diagnostics require jcmd (unavailable in current runtime: " + jcmd + ")");
+            return 2;
+        }
+        try {
+            Process p = new ProcessBuilder(jcmd.toString(), pid, "VM.version")
+                    .redirectErrorStream(true)
+                    .start();
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                err.println("Timed out waiting for jcmd on PID " + pid);
+                return 2;
+            }
+            String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (p.exitValue() != 0) {
+                err.println("Unable to diagnose PID " + pid + ": " + output);
+                return 2;
+            }
+            if (json) {
+                out.printf("{\"targetPid\":%s,\"source\":\"jcmd\",\"syncAi\":false,\"vmVersion\":\"%s\"}%n",
+                        pid, esc(output.replace('\n', ' ').replace('\r', ' ')));
+            } else {
+                out.println("Diagnostic target : PID " + pid + " (jcmd)");
+                out.println(output);
+            }
+            return 0;
+        } catch (Exception e) {
+            err.println("Failed to inspect PID " + pid + ": " + e.getMessage());
+            return 2;
+        }
     }
 
     private static int handleScan(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String file = optionValue(args, "--file", args.length >= 2 && !args[1].startsWith("--") ? args[1] : null);
         if (file == null || file.isBlank()) {
-            err.println("Usage: openveyra scan --file <application.jar> [--json]");
+            err.println("Usage: openveyra scan --file <application.jar> [--osv-db <osv.json>] [--json]");
             return 1;
         }
         SbomScanner.Bom bom = SbomScanner.scanJar(Path.of(file));
-        if (json) {
-            out.println(bom.toCycloneDxJson());
+        String osvDbPath = optionValue(args, "--osv-db", null);
+        boolean osvLoaded = false;
+        List<String> findings = new ArrayList<>();
+        String vulnNote;
+        if (osvDbPath != null && !osvDbPath.isBlank()) {
+            Path db = Path.of(osvDbPath);
+            if (!Files.isRegularFile(db)) {
+                err.println("OSV database file not found: " + osvDbPath);
+                return 2;
+            }
+            String dbContent = Files.readString(db, StandardCharsets.UTF_8);
+            osvLoaded = true;
+            for (SbomScanner.Component c : bom.components()) {
+                Matcher m = Pattern.compile(Pattern.quote(c.bomRef()) + "\\s*\"\\s*:\\s*\"([^\"]+)\"").matcher(dbContent);
+                if (m.find()) {
+                    findings.add(c.bomRef() + " -> " + m.group(1));
+                }
+            }
+            vulnNote = findings.isEmpty() ? "Matched against supplied offline OSV DB; 0 matches found"
+                    : findings.size() + " vulnerability matches found in supplied offline OSV DB";
         } else {
-            out.printf("Scanned %s: %d components, %d parent dependency sets, %d warnings%n",
-                    file, bom.components().size(), bom.dependencies().size(), bom.warnings().size());
+            vulnNote = "SBOM inventory only; NO offline OSV vulnerability database supplied (--osv-db). Zero warnings does NOT mean zero vulnerabilities.";
         }
-        return 0;
+        if (json) {
+            StringBuilder fb = new StringBuilder("[");
+            for (int i = 0; i < findings.size(); i++) {
+                if (i > 0) fb.append(',');
+                fb.append('"').append(esc(findings.get(i))).append('"');
+            }
+            fb.append(']');
+            out.printf("{\"sbomInventory\":%s,\"vulnerabilityScan\":{\"osvDatabaseLoaded\":%s,\"vulnerabilitiesEvaluated\":%s,\"findingsCount\":%d,\"findings\":%s,\"note\":\"%s\"}}%n",
+                    bom.toCycloneDxJson(), osvLoaded, osvLoaded, findings.size(), fb, esc(vulnNote));
+        } else {
+            out.printf("SBOM inventory    : %s (%d components, %d dependency sets, %d scan warnings)%n",
+                    file, bom.components().size(), bom.dependencies().size(), bom.warnings().size());
+            out.printf("Vulnerability scan: evaluated=%s, findings=%d (%s)%n", osvLoaded, findings.size(), vulnNote);
+        }
+        return findings.isEmpty() ? 0 : 3;
     }
 
     private static int handleOptimize(String[] args, boolean json, java.io.PrintStream out) {
-        String pid = optionValue(args, "--pid", "self");
-        String advice = "Baseline G1GC; evaluate GenZGC (JDK 21+) or JEP 514 AOT (JDK 25+) using repeatable JMH benchmarks before changing flags.";
-        if (json) {
-            out.printf("{\"targetPid\":\"%s\",\"autoMutation\":false,\"recommendation\":\"%s\"}%n", pid, advice);
+        MemoryMXBean mem = ManagementFactory.getMemoryMXBean();
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        RuntimeMXBean rt = ManagementFactory.getRuntimeMXBean();
+        OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+        long gcTimeMs = 0;
+        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long t = gc.getCollectionTime();
+            if (t > 0) gcTimeMs += t;
+        }
+        long used = mem.getHeapMemoryUsage().getUsed();
+        long max = Math.max(1L, mem.getHeapMemoryUsage().getMax());
+        double heapPct = Math.round((used * 1000.0) / max) / 10.0;
+        long uptime = Math.max(1L, rt.getUptime());
+        double gcPct = Math.round((gcTimeMs * 1000.0) / uptime) / 10.0;
+        int procs = os.getAvailableProcessors();
+        int liveThreads = threads.getThreadCount();
+        String advice;
+        if (gcPct >= 5.0) {
+            advice = "Measured GC time ratio is elevated (" + gcPct + "%); evaluate heap sizing and GenZGC (JDK 21+) with repeatable JMH benchmarks.";
+        } else if (heapPct >= 80.0) {
+            advice = "Measured heap occupancy is high (" + heapPct + "%); review allocation rate and right-size -Xmx after load testing.";
         } else {
-            out.println("Optimize target : " + pid);
-            out.println("Auto-mutation   : disabled (requires authorization)");
-            out.println("Recommendation  : " + advice);
+            advice = "Measured heap (" + heapPct + "%) and GC time (" + gcPct + "%) are within healthy baseline; validate any flag change with JMH before applying.";
+        }
+        if (json) {
+            out.printf("{\"source\":\"mxbean-live\",\"autoMutation\":false,\"measured\":{\"heapUsedPct\":%.1f,\"gcTimePct\":%.1f,\"liveThreads\":%d,\"processors\":%d},\"recommendation\":\"%s\"}%n",
+                    heapPct, gcPct, liveThreads, procs, esc(advice));
+        } else {
+            out.printf("Measured heap / GC : %.1f%% / %.1f%% (threads=%d, cpus=%d)%n", heapPct, gcPct, liveThreads, procs);
+            out.println("Auto-mutation      : disabled (requires authorization)");
+            out.println("Recommendation     : " + advice);
         }
         return 0;
     }
@@ -158,7 +302,7 @@ public final class OpenVeyraCli {
             String expected = optionValue(args, "--sha256", null);
             boolean ok = JdkManager.verifySha256(Path.of(verifyFile), expected);
             if (json) {
-                out.printf("{\"file\":\"%s\",\"verified\":%s}%n", Path.of(verifyFile).getFileName(), ok);
+                out.printf("{\"file\":\"%s\",\"verified\":%s}%n", esc(Path.of(verifyFile).getFileName().toString()), ok);
             } else {
                 out.println(ok ? "OK: SHA-256 verified" : "MISMATCH: verification failed");
             }
@@ -173,19 +317,43 @@ public final class OpenVeyraCli {
     }
 
     private static int handleDoctor(JdkManager manager, boolean json, java.io.PrintStream out) throws Exception {
+        RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
-        String javaHome = System.getProperty("java.home");
-        boolean ok = javaHome != null && !javaHome.isBlank();
+        Path base = RuntimeIdentity.resolveInstallBase();
+        boolean studioPresent = Files.isRegularFile(base.resolve("web/console/index.html"))
+                || OpenVeyraCli.class.getResource("/web/console/index.html") != null;
+        boolean complete = info.appJdkPresent();
         if (json) {
-            out.printf("{\"healthy\":%s,\"javaVersion\":\"%s\",\"discoveredJdks\":%d,\"externalDepsRequired\":false}%n",
-                    ok, System.getProperty("java.version"), jdks.size());
+            out.printf("{\"healthy\":%s,\"qualificationStatus\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\","
+                            + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"discoveredJdks\":%d,\"externalDepsRequired\":false}%n",
+                    complete, esc(info.qualificationStatus()), info.appJdkPresent(), esc(info.appJdkVersion()),
+                    esc(info.mgmtRuntimeVersion()), studioPresent, jdks.size());
         } else {
-            out.println("Doctor health      : " + (ok ? "HEALTHY" : "CHECK_REQUIRED"));
-            out.println("Current Java       : " + System.getProperty("java.version"));
+            out.println("Doctor health      : " + (complete ? "HEALTHY" : "INCOMPLETE_DEV_PACKAGE"));
+            out.println("App JDK bundled    : " + info.appJdkPresent() + " (" + info.appJdkVersion() + ")");
+            out.println("Mgmt runtime       : " + info.mgmtRuntimeVersion());
+            out.println("Studio UI bundled  : " + studioPresent);
             out.println("Discovered JDKs    : " + jdks.size());
             out.println("External deps req. : none (Python/Node/Docker/PostgreSQL optional)");
         }
-        return ok ? 0 : 2;
+        return complete ? 0 : 2;
+    }
+
+    private static int handleManage(JdkManager manager, String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        if (args.length < 2) {
+            err.println("Usage: openveyra manage <recovery|license|jdk> [options]");
+            return 1;
+        }
+        String[] shifted = java.util.Arrays.copyOfRange(args, 1, args.length);
+        return switch (shifted[0]) {
+            case "recovery" -> handleRecovery(shifted, json, out, err);
+            case "license" -> handleLicense(json, out);
+            case "jdk" -> handleAdvancedJdk(manager, shifted, out);
+            default -> {
+                err.println("Unknown manage subcommand: " + shifted[0]);
+                yield 1;
+            }
+        };
     }
 
     private static int handleAdvancedJdk(JdkManager manager, String[] args, java.io.PrintStream out) throws Exception {
@@ -225,14 +393,14 @@ public final class OpenVeyraCli {
         if ("snapshot".equals(sub) && dir != null) {
             String filesArg = optionValue(args, "--files", null);
             if (filesArg == null || filesArg.isBlank()) {
-                err.println("Usage: openveyra recovery snapshot --dir <snapshotDir> --files <f1,f2,...>");
+                err.println("Usage: openveyra manage recovery snapshot --dir <snapshotDir> --files <f1,f2,...>");
                 return 1;
             }
-            java.util.List<Path> files = java.util.Arrays.stream(filesArg.split(","))
+            List<Path> files = java.util.Arrays.stream(filesArg.split(","))
                     .map(String::trim).filter(s -> !s.isEmpty()).map(Path::of).toList();
             var manifest = org.openveyra.security.RecoveryManager.createSnapshot(Path.of(dir), files);
             if (json) {
-                out.printf("{\"action\":\"snapshot\",\"files\":%d,\"dir\":\"%s\"}%n", manifest.size(), Path.of(dir).getFileName());
+                out.printf("{\"action\":\"snapshot\",\"files\":%d,\"dir\":\"%s\"}%n", manifest.size(), esc(Path.of(dir).getFileName().toString()));
             } else {
                 out.printf("Snapshot created (%d files) in %s%n", manifest.size(), dir);
             }
@@ -250,18 +418,18 @@ public final class OpenVeyraCli {
         if ("restore".equals(sub) && dir != null) {
             String target = optionValue(args, "--target", null);
             if (target == null || target.isBlank()) {
-                err.println("Usage: openveyra recovery restore --dir <snapshotDir> --target <targetDir>");
+                err.println("Usage: openveyra manage recovery restore --dir <snapshotDir> --target <targetDir>");
                 return 1;
             }
             org.openveyra.security.RecoveryManager.restoreSnapshot(Path.of(dir), Path.of(target));
             if (json) {
-                out.printf("{\"action\":\"restore\",\"restored\":true,\"target\":\"%s\"}%n", Path.of(target).getFileName());
+                out.printf("{\"action\":\"restore\",\"restored\":true,\"target\":\"%s\"}%n", esc(Path.of(target).getFileName().toString()));
             } else {
                 out.println("Snapshot restored to " + target);
             }
             return 0;
         }
-        err.println("Usage: openveyra recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]");
+        err.println("Usage: openveyra manage recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]");
         return 1;
     }
 
@@ -292,5 +460,10 @@ public final class OpenVeyraCli {
             if (flag.equals(args[i])) return args[i + 1];
         }
         return fallback;
+    }
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
