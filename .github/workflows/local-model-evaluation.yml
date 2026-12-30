@@ -1,0 +1,31 @@
+name: Actual local model fixture evaluation
+on:
+  pull_request:
+    paths: ['tools/local_ai.py','tests/evaluate_local_model.py','.github/workflows/local-model-evaluation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker pull ollama/ollama:latest
+          image=$(docker image inspect ollama/ollama:latest --format '{{.Id}}')
+          docker run -d --name openveyra-ollama -p 127.0.0.1:11434:11434 "$image"
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:11434/api/tags; then break; fi
+            sleep 1
+          done
+          docker exec openveyra-ollama ollama pull qwen2.5:0.5b
+      - run: python3 tests/test_local_ai.py && python3 tests/evaluate_local_model.py
+      - run: docker image inspect ollama/ollama:latest --format '{{json .RepoDigests}}' > target/local-ai-evaluation/runtime-image-digest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-model-fixture-evidence
+          path: target/local-ai-evaluation/
+          if-no-files-found: error
+      - if: always()
+        run: docker rm -f openveyra-ollama || true
