@@ -28,13 +28,30 @@ public final class RuntimeIdentity {
             String buildMode,
             String qualificationStatus
     ) {
+        /** Runtime health is based on a successful executable probe, never release-file metadata. */
+        public String appJdkHealth() {
+            if (!appJdkPresent) return "INCOMPLETE_DEV_PACKAGE";
+            if ("UNKNOWN".equals(appJdkVersion)) return "APP_JDK_PROBE_FAILED";
+            if (!selectedJdkMajor.matches("8|11|17|21|25")) return "APP_JDK_SELECTION_INVALID";
+            try {
+                return JdkManager.parseMajor(appJdkVersion) == Integer.parseInt(selectedJdkMajor)
+                        ? "OK" : "APP_JDK_VERSION_MISMATCH";
+            } catch (NumberFormatException e) {
+                return "APP_JDK_PROBE_FAILED";
+            }
+        }
+
+        public boolean appJdkUsable() {
+            return "OK".equals(appJdkHealth());
+        }
+
         public String toJson() {
             return String.format(
                     "{\"product\":\"OpenVeyra\",\"platformVersion\":\"%s\",\"selectedJdkMajor\":\"%s\","
-                            + "\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\",\"appJdkVendor\":\"%s\","
+                            + "\"appJdkPresent\":%s,\"appJdkUsable\":%s,\"appJdkHealth\":\"%s\",\"appJdkVersion\":\"%s\",\"appJdkVendor\":\"%s\","
                             + "\"appJdkLocation\":\"%s\",\"mgmtRuntimeVersion\":\"%s\",\"mgmtRuntimeVendor\":\"%s\","
                             + "\"buildMode\":\"%s\",\"qualificationStatus\":\"%s\"}",
-                    esc(platformVersion), esc(selectedJdkMajor), appJdkPresent,
+                    esc(platformVersion), esc(selectedJdkMajor), appJdkPresent, appJdkUsable(), appJdkHealth(),
                     esc(appJdkVersion), esc(appJdkVendor), esc(appJdkLocation),
                     esc(mgmtRuntimeVersion), esc(mgmtRuntimeVendor),
                     esc(buildMode), esc(qualificationStatus)
@@ -80,7 +97,7 @@ public final class RuntimeIdentity {
             if (!probed.isBlank()) {
                 appJdkVersion = probed;
             } else {
-                appJdkVersion = rel.getProperty("JAVA_VERSION", "UNKNOWN").replace("\"", "").trim();
+                appJdkVersion = "UNKNOWN";
             }
             if (appJdkVendor.isBlank()) {
                 appJdkVendor = "UNKNOWN";
@@ -95,14 +112,16 @@ public final class RuntimeIdentity {
         } else if ("release".equalsIgnoreCase(buildMode) && props.getProperty("qualificationStatus") != null) {
             qual = props.getProperty("qualificationStatus");
         } else {
-            qual = props.getProperty("qualificationStatus", "DEV-FIXTURE-NOT-FOR-RELEASE");
+            qual = "DEV-FIXTURE-NOT-FOR-RELEASE";
         }
 
-        return new Info(
-                platformVersion, selectedMajor, appJdkPresent,
-                appJdkVersion, appJdkVendor, appJdkLocation,
-                mgmtVersion, mgmtVendor, buildMode, qual
-        );
+        Info info = new Info(platformVersion, selectedMajor, appJdkPresent,
+                appJdkVersion, appJdkVendor, appJdkLocation, mgmtVersion, mgmtVendor, buildMode, qual);
+        if (!info.appJdkUsable()) {
+            return new Info(platformVersion, selectedMajor, appJdkPresent, appJdkVersion,
+                    appJdkVendor, appJdkLocation, mgmtVersion, mgmtVendor, buildMode, info.appJdkHealth());
+        }
+        return info;
     }
 
     static Path resolveInstallBase() {
@@ -144,17 +163,27 @@ public final class RuntimeIdentity {
 
     private static String probeJavaVersion(Path javaBin) {
         try {
-            Process p = new ProcessBuilder(javaBin.toString(), "-version")
-                    .redirectErrorStream(true)
-                    .start();
+            ProcessBuilder builder = new ProcessBuilder(javaBin.toString(), "-version").redirectErrorStream(true);
+            // Identity probes must not inherit application-specific JVM options.
+            builder.environment().remove("JAVA_TOOL_OPTIONS");
+            builder.environment().remove("JDK_JAVA_OPTIONS");
+            builder.environment().remove("_JAVA_OPTIONS");
+            Process p = builder.start();
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 return "";
             }
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (p.exitValue() != 0) return "";
+            String out;
+            try (InputStream input = p.getInputStream()) {
+                out = new String(input.readNBytes(8192), StandardCharsets.UTF_8);
+            }
             Matcher m = VERSION_PATTERN.matcher(out);
             return m.find() ? m.group(1) : "";
-        } catch (Exception ignored) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (IOException | SecurityException ignored) {
             return "";
         }
     }
