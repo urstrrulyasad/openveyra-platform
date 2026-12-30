@@ -7,6 +7,8 @@ PLATFORM_VERSION="0.1.0-SNAPSHOT"
 FORMAT="bundle"
 OUTPUT_DIR=""
 JDK_ARTIFACT=""
+APP_JDK_HOME=""
+MGMT_RUNTIME_HOME=""
 SKIP_MAVEN=0
 
 while [[ $# -gt 0 ]]; do
@@ -16,13 +18,15 @@ while [[ $# -gt 0 ]]; do
     --platform-version) PLATFORM_VERSION="${2:-}"; shift 2 ;;
     --format) FORMAT="${2:-}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:-}"; shift 2 ;;
+    --app-jdk-home) APP_JDK_HOME="${2:-}"; shift 2 ;;
+    --mgmt-runtime-home) MGMT_RUNTIME_HOME="${2:-}"; shift 2 ;;
     --jdk-artifact) JDK_ARTIFACT="${2:-}"; shift 2 ;;
     --skip-maven) SKIP_MAVEN=1; shift ;;
     *) echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
 done
 
-[[ -n "$JDK_VERSION" ]] || { echo "Usage: ./build.sh --jdk-version <8|11|17|21|25> [--mode dev|package-only|source|release] [--format bundle|deb]" >&2; exit 2; }
+[[ -n "$JDK_VERSION" ]] || { echo "Usage: ./build.sh --jdk-version <8|11|17|21|25> [--mode dev|package-only|source|release] [--format bundle|deb] [--app-jdk-home <dir> --mgmt-runtime-home <dir>]" >&2; exit 2; }
 [[ -n "$OUTPUT_DIR" ]] || OUTPUT_DIR="$ROOT/target/dist/jdk${JDK_VERSION}"
 case "$MODE" in dev|package-only|source|release) ;; *) echo "ERROR: unsupported mode: $MODE" >&2; exit 2;; esac
 case "$FORMAT" in bundle|deb) ;; *) echo "ERROR: unsupported format: $FORMAT" >&2; exit 2;; esac
@@ -54,6 +58,12 @@ if [[ -n "$JDK_ARTIFACT" ]]; then
   echo "ERROR: --jdk-artifact is not consumed by the current development/source build; refusing to ignore it." >&2
   exit 3
 fi
+if [[ -n "$APP_JDK_HOME" || -n "$MGMT_RUNTIME_HOME" ]]; then
+  if [[ -z "$APP_JDK_HOME" || -z "$MGMT_RUNTIME_HOME" || "$MODE" != "dev" || "$FORMAT" != "deb" ]]; then
+    echo "ERROR: both runtime homes are required together for a DEV DEB; no other mode/format may consume them." >&2
+    exit 3
+  fi
+fi
 if [[ "$MODE" == "source" ]]; then
   bash "$ROOT/runtime/build-openjdk.sh" "$MAJOR" build "$OUTPUT_DIR/jdk-runtime" "$PINNEDCOMMIT"
   echo "Source build only; no installer produced."
@@ -66,7 +76,7 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 if [[ "$FORMAT" == "deb" ]]; then
-  bash "$ROOT/packaging/linux/build-deb.sh" "${PLATFORM_VERSION%-SNAPSHOT}" "$MAJOR" "$DEFAULTPORT" "$ROOT/$AGENTARTIFACT" "$OUTPUT_DIR"
+  bash "$ROOT/packaging/linux/build-deb.sh" "${PLATFORM_VERSION%-SNAPSHOT}" "$MAJOR" "$DEFAULTPORT" "$ROOT/$AGENTARTIFACT" "$OUTPUT_DIR" "$APP_JDK_HOME" "$MGMT_RUNTIME_HOME"
 else
   STAGE="$OUTPUT_DIR/stage"
   rm -rf "$STAGE"

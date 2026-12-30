@@ -1,0 +1,99 @@
+name: Linux physically bundled development package
+on:
+  pull_request:
+    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'scripts/fetch_dev_jdk.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundled-deb:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        jdk: ['8', '11', '17', '21', '25']
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_dev_runtime_packaging.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Download pristine development JDK archives (not runner truststore symlinks)
+        env:
+          OV_GITHUB_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/fetch_dev_jdk.py "${{ matrix.jdk }}" "$RUNNER_TEMP/ov-app"
+          echo "APP_JDK_HOME=$RUNNER_TEMP/ov-app" >> "$GITHUB_ENV"
+          if [[ "${{ matrix.jdk }}" == 21 ]]; then
+            echo "OV_MGMT_JDK=$RUNNER_TEMP/ov-app" >> "$GITHUB_ENV"
+          else
+            python3 scripts/fetch_dev_jdk.py 21 "$RUNNER_TEMP/ov-jdk21"
+            echo "OV_MGMT_JDK=$RUNNER_TEMP/ov-jdk21" >> "$GITHUB_ENV"
+          fi
+      - name: Create separate relocatable management runtime
+        run: |
+          "$OV_MGMT_JDK/bin/jlink" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata \
+            --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/ov-management"
+          echo "OV_MGMT_RUNTIME=$RUNNER_TEMP/ov-management" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Build Studio with locked dependencies
+        run: |
+          (cd console && npm ci --no-audit --no-fund && npm run test:unit && npm run build)
+          test -s console/dist/browser/index.html
+          mkdir -p enterprise/src/main/resources/web/console
+          cp -R console/dist/browser/. enterprise/src/main/resources/web/console/
+      - run: mvn -B clean verify
+      - name: Build real DEB with physical development runtimes
+        run: |
+          bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven \
+            --app-jdk-home "$APP_JDK_HOME" --mgmt-runtime-home "$OV_MGMT_RUNTIME"
+      - name: Install, verify private runtime and live Studio, purge
+        shell: bash
+        run: |
+          major="${{ matrix.jdk }}"
+          install="/opt/openveyra/jdk-$major"
+          package="openveyra-$major"
+          launch="/usr/local/bin/$package"
+          port="$(python3 scripts/validate_build_registry.py --jdk-version "$major" | python3 -c 'import json,sys; print(json.load(sys.stdin)["defaultPort"])')"
+          server_pid=""
+          cleanup() {
+            rc=$?
+            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+            if [[ "$rc" != 0 && -f "$RUNNER_TEMP/ov-server.log" ]]; then tail -80 "$RUNNER_TEMP/ov-server.log"; fi
+            sudo dpkg --purge "$package"
+          }
+          trap cleanup EXIT
+          sudo dpkg -i "target/dist/jdk$major/${package}_"*_amd64.deb
+          "$install/app-jdk/bin/java" -version
+          "$install/app-jdk/bin/javac" -version
+          "$install/mgmt-runtime/bin/java" -version
+          env -u JAVA_HOME "$launch" doctor --json > "$RUNNER_TEMP/ov-doctor.json"
+          cat "$RUNNER_TEMP/ov-doctor.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["healthy"] and d["appJdkBundled"] and d["managementRuntimeBundled"] and d["studioBundled"] and not d["externalDepsRequired"] and d["qualificationStatus"]=="DEV-FIXTURE-NOT-FOR-RELEASE"' "$RUNNER_TEMP/ov-doctor.json"
+          mkdir "$RUNNER_TEMP/ov-data"
+          (
+            cd "$RUNNER_TEMP/ov-data"
+            exec env OPENVEYRA_PORT="$port" OPENVEYRA_INGEST_TOKEN=synthetic-ci-only-ingest-token OPENVEYRA_READ_TOKEN=synthetic-ci-only-read-token \
+              "$install/mgmt-runtime/bin/java" -jar "$install/bin/openveyra-enterprise.jar"
+          ) > "$RUNNER_TEMP/ov-server.log" 2>&1 &
+          server_pid=$!
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent "http://127.0.0.1:$port/health" > /dev/null; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          curl --fail --silent "http://127.0.0.1:$port/health"
+          curl --fail --silent "http://127.0.0.1:$port/console/index.html" > "$RUNNER_TEMP/ov-studio.html"
+          test -s "$RUNNER_TEMP/ov-studio.html"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk${{ matrix.jdk }}-linux-amd64
+          path: target/dist/jdk${{ matrix.jdk }}/*.deb
+          if-no-files-found: error
+          retention-days: 7
