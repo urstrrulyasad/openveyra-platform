@@ -82,4 +82,45 @@ class CliTest {
         assertTrue(SbomScanner.compareVersions("1.0.0-alpha1", "1.0.0") < 0);
         assertTrue(SbomScanner.compareVersions("1.0.0-sp1", "1.0.0") > 0);
     }
+
+    @Test
+    void minimalCliSurfaceSupportsAllApprovedCommandsAndJsonAndExitCodes() throws Exception {
+        java.io.ByteArrayOutputStream outBuf = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream errBuf = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream out = new java.io.PrintStream(outBuf, true, StandardCharsets.UTF_8);
+        java.io.PrintStream err = new java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8);
+
+        assertEquals(0, OpenVeyraCli.run(new String[]{"--version", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"product\":\"OpenVeyra\""));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"--help"}, out, err));
+        String help = outBuf.toString(StandardCharsets.UTF_8);
+        for (String cmd : List.of("status", "studio", "diagnose", "scan", "optimize", "update", "doctor")) {
+            assertTrue(help.contains(cmd), "help missing command: " + cmd);
+        }
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"status", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"cloudRequired\":false"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"doctor", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"externalDepsRequired\":false"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"diagnose", "--pid", "1234", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"syncAi\":false"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"optimize", "--pid", "1234", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"autoMutation\":false"));
+
+        outBuf.reset();
+        assertEquals(0, OpenVeyraCli.run(new String[]{"update", "--json"}, out, err));
+        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"unsignedUpdatesRejected\":true"));
+
+        // Unknown command returns non-zero exit code
+        assertEquals(1, OpenVeyraCli.run(new String[]{"nonexistent"}, out, err));
+    }
 }

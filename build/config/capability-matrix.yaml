@@ -1,0 +1,17 @@
+# Honest per-JDK capability matrix (never claim unsupported features)
+schemaVersion: 1
+
+capabilities:
+  jmx-v1: 8,11,17,21,25
+  jfr-basic: 11,17,21,25
+  jfr-profile: 17,21,25
+  appcds: 17,21,25
+  jep514-aot: 25
+  virtual-threads: 21,25
+  gen-zgc: 21,25
+  shield-policy: 8,11,17,21,25
+  sentinel: 8,11,17,21,25
+  vault: 8,11,17,21,25
+  ai-gateway: 8,11,17,21,25
+  cli: 8,11,17,21,25
+  studio: 8,11,17,21,25

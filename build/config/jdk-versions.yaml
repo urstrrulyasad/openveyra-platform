@@ -1,0 +1,102 @@
+# OpenVeyra centralized JDK build registry
+# Explicitly distinguishes: (1) bootJdk, (2) applicationJdk (selected here), (3) private management runtime (jlink JDK 17+).
+# Release builds require pinnedCommit != "UNPINNED" verified against upstream before building.
+
+schemaVersion: 1
+defaultManagementRuntimeMajor: 17
+
+jdks:
+  - major: 8
+    repository: https://github.com/openjdk/jdk8u.git
+    tag: jdk8u-pin-required
+    pinnedCommit: UNPINNED
+    securityUpdate: pending-upstream-pin
+    bootJdkMajor: 7
+    altBootJdkMajor: 8
+    compilerToolchainLinux: gcc-system
+    compilerToolchainWindows: vs2019-cygwin
+    supportedOs: linux-amd64,windows-x64
+    patchDir: build/patches/jdk8
+    agentArtifact: agent-java8/target/openveyra-agent-java8-0.1.0-SNAPSHOT.jar
+    debPackageName: openveyra-8
+    windowsUpgradeCode: D4B2C9A0-5A18-4F6D-9B72-3C8C4E120008
+    defaultPort: 18088
+    lifecycle: legacy-lts
+    capabilities: jmx-v1,shield-policy,sentinel,vault,ai-gateway,cli,studio
+    limitations: No java.net.http.HttpClient; no JEP 514 AOT cache; no virtual threads; JDK 8u191 dev fixture only for compat testing.
+
+  - major: 11
+    repository: https://github.com/openjdk/jdk11u.git
+    tag: jdk-11-pin-required
+    pinnedCommit: UNPINNED
+    securityUpdate: pending-upstream-pin
+    bootJdkMajor: 10
+    altBootJdkMajor: 11
+    compilerToolchainLinux: gcc-system
+    compilerToolchainWindows: vs2019-cygwin
+    supportedOs: linux-amd64,windows-x64
+    patchDir: build/patches/jdk11
+    agentArtifact: agent-java8/target/openveyra-agent-java8-0.1.0-SNAPSHOT.jar
+    debPackageName: openveyra-11
+    windowsUpgradeCode: D4B2C9A0-5A18-4F6D-9B72-3C8C4E120011
+    defaultPort: 18011
+    lifecycle: lts
+    capabilities: jmx-v1,jfr-basic,shield-policy,sentinel,vault,ai-gateway,cli,studio
+    limitations: No JEP 514 AOT cache; no virtual threads; uses Java 8-compatible agent.
+
+  - major: 17
+    repository: https://github.com/openjdk/jdk17u.git
+    tag: jdk-17-pin-required
+    pinnedCommit: UNPINNED
+    securityUpdate: pending-upstream-pin
+    bootJdkMajor: 16
+    altBootJdkMajor: 17
+    compilerToolchainLinux: gcc-system
+    compilerToolchainWindows: vs2022-cygwin
+    supportedOs: linux-amd64,windows-x64
+    patchDir: build/patches/jdk17
+    agentArtifact: agent/target/openveyra-agent-0.1.0-SNAPSHOT.jar
+    debPackageName: openveyra-17
+    windowsUpgradeCode: D4B2C9A0-5A18-4F6D-9B72-3C8C4E120017
+    defaultPort: 18017
+    lifecycle: lts
+    capabilities: jmx-v1,jfr-profile,appcds,shield-policy,sentinel,vault,ai-gateway,cli,studio
+    limitations: No JEP 514 AOT cache; no virtual threads.
+
+  - major: 21
+    repository: https://github.com/openjdk/jdk21u.git
+    tag: jdk-21.0.13+9
+    pinnedCommit: ba94eace682733f66e623c089bcafcf4a1b8e39c
+    securityUpdate: 21.0.13+9
+    bootJdkMajor: 20
+    altBootJdkMajor: 21
+    compilerToolchainLinux: gcc-system
+    compilerToolchainWindows: vs2022-cygwin
+    supportedOs: linux-amd64,windows-x64
+    patchDir: build/patches/jdk21
+    agentArtifact: agent/target/openveyra-agent-0.1.0-SNAPSHOT.jar
+    debPackageName: openveyra-21
+    windowsUpgradeCode: D4B2C9A0-5A18-4F6D-9B72-3C8C4E120021
+    defaultPort: 18021
+    lifecycle: default-lts
+    capabilities: jmx-v1,jfr-profile,appcds,virtual-threads,gen-zgc,shield-policy,sentinel,vault,ai-gateway,cli,studio
+    limitations: No JEP 514 AOT cache (JDK 25+); unsigned experimental source pipeline.
+
+  - major: 25
+    repository: https://github.com/openjdk/jdk25u.git
+    tag: jdk-25.0.5.1+2
+    pinnedCommit: d748fac9683a445a8d76c40f132a83604df82efb
+    securityUpdate: 25.0.5.1+2
+    bootJdkMajor: 24
+    altBootJdkMajor: 25
+    compilerToolchainLinux: gcc-system
+    compilerToolchainWindows: vs2022-cygwin
+    supportedOs: linux-amd64,windows-x64
+    patchDir: build/patches/jdk25
+    agentArtifact: agent/target/openveyra-agent-0.1.0-SNAPSHOT.jar
+    debPackageName: openveyra-25
+    windowsUpgradeCode: D4B2C9A0-5A18-4F6D-9B72-3C8C4E120025
+    defaultPort: 18025
+    lifecycle: latest-lts
+    capabilities: jmx-v1,jfr-profile,appcds,jep514-aot,virtual-threads,gen-zgc,shield-policy,sentinel,vault,ai-gateway,cli,studio
+    limitations: Unsigned experimental source pipeline; jtreg/AQAvit qualification pending.

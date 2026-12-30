@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JDK_VERSION=""
+MODE="dev"
+PLATFORM_VERSION="0.1.0-SNAPSHOT"
+FORMAT="bundle"
+OUTPUT_DIR=""
+JDK_ARTIFACT=""
+SKIP_MAVEN=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --jdk-version) JDK_VERSION="${2:-}"; shift 2 ;;
+    --mode) MODE="${2:-}"; shift 2 ;;
+    --platform-version) PLATFORM_VERSION="${2:-}"; shift 2 ;;
+    --format) FORMAT="${2:-}"; shift 2 ;;
+    --output-dir) OUTPUT_DIR="${2:-}"; shift 2 ;;
+    --jdk-artifact) JDK_ARTIFACT="${2:-}"; shift 2 ;;
+    --skip-maven) SKIP_MAVEN=1; shift ;;
+    *) echo "Unknown flag: $1" >&2; exit 2 ;;
+  esac
+done
+
+[[ -n "$JDK_VERSION" ]] || { echo "Usage: ./build.sh --jdk-version <8|11|17|21|25> [--mode dev|package-only|source|release] [--format bundle|deb]" >&2; exit 2; }
+[[ -n "$OUTPUT_DIR" ]] || OUTPUT_DIR="$ROOT/target/dist/jdk${JDK_VERSION}"
+
+REQ_FLAG=()
+[[ "$MODE" == "release" || "$MODE" == "source" ]] && REQ_FLAG=(--require-pinned)
+CFG_JSON="$(python3 "$ROOT/scripts/validate_build_registry.py" --jdk-version "$JDK_VERSION" "${REQ_FLAG[@]}")"
+eval "$(python3 -c '
+import json, shlex, sys
+d=json.loads(sys.stdin.read())
+for k in ("major","securityUpdate","pinnedCommit","bootJdkMajor","altBootJdkMajor","agentArtifact","debPackageName","defaultPort"):
+    print(f"{k.upper()}={shlex.quote(str(d[k]))}")
+' <<<"$CFG_JSON")"
+
+echo "=== OpenVeyra Parameterized Build ==="
+echo "  Mode                  : $MODE"
+echo "  Platform version      : $PLATFORM_VERSION"
+echo "  Role 1 - Boot JDK     : JDK $BOOTJDKMAJOR (or $ALTBOOTJDKMAJOR)"
+echo "  Role 2 - App JDK      : JDK $MAJOR ($SECURITYUPDATE, commit=$PINNEDCOMMIT)"
+echo "  Role 3 - Mgmt Runtime : Private JDK 17+ jlink runtime (never overrides JAVA_HOME)"
+echo "  DEB package name      : $DEBPACKAGENAME"
+echo "  Default service port  : $DEFAULTPORT"
+
+if [[ "$MODE" == "release" || "$MODE" == "package-only" ]]; then
+  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in $MODE mode" >&2; exit 1; }
+fi
+if [[ "$MODE" == "source" ]]; then
+  bash "$ROOT/runtime/build-openjdk.sh" "$MAJOR" build "$OUTPUT_DIR/jdk-runtime" "$PINNEDCOMMIT"
+fi
+
+if [[ "$SKIP_MAVEN" != "1" ]]; then
+  mvn -f "$ROOT/pom.xml" -B package -DskipTests
+fi
+
+mkdir -p "$OUTPUT_DIR"
+if [[ "$FORMAT" == "deb" ]]; then
+  bash "$ROOT/packaging/linux/build-deb.sh" "${PLATFORM_VERSION%-SNAPSHOT}" "$MAJOR" "$DEFAULTPORT" "$ROOT/$AGENTARTIFACT" "$OUTPUT_DIR"
+else
+  STAGE="$OUTPUT_DIR/stage"
+  rm -rf "$STAGE"
+  mkdir -p "$STAGE/bin"
+  cp "$ROOT/$AGENTARTIFACT" "$STAGE/bin/openveyra-agent.jar"
+  cp "$ROOT/cli/target/openveyra-cli-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-cli.jar"
+  cp "$ROOT/security-core/target/openveyra-security-core-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-security-core.jar"
+  cp "$ROOT/shield-core/target/openveyra-shield-core-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-shield-core.jar"
+  cp "$ROOT/ai-gateway/target/openveyra-ai-gateway-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-ai-gateway.jar"
+  cp "$ROOT/agent-flow/target/openveyra-agent-flow-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-agent-flow.jar"
+  cp "$ROOT/collector/target/openveyra-collector-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-collector.jar"
+  cp "$ROOT/enterprise/target/openveyra-enterprise-${PLATFORM_VERSION}.jar" "$STAGE/bin/openveyra-enterprise.jar"
+  printf '%s\n' "$CFG_JSON" > "$STAGE/manifest.json"
+  echo "PASS: Staged bundle at $STAGE"
+fi

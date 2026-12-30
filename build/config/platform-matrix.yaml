@@ -1,0 +1,38 @@
+# Supported and future target OS/architecture matrix
+schemaVersion: 1
+
+platforms:
+  - id: windows-x64
+    os: windows
+    arch: x64
+    status: initial-target
+    installerFormats: exe,msi
+    nativeBuildHost: windows-2022
+
+  - id: linux-amd64
+    os: linux
+    arch: amd64
+    status: initial-target
+    installerFormats: deb
+    nativeBuildHost: ubuntu-24.04
+
+  - id: linux-arm64
+    os: linux
+    arch: arm64
+    status: future
+    installerFormats: deb,rpm
+    nativeBuildHost: ubuntu-24.04-arm
+
+  - id: windows-arm64
+    os: windows
+    arch: arm64
+    status: future
+    installerFormats: exe,msi
+    nativeBuildHost: windows-arm64
+
+  - id: macos-arm64
+    os: macos
+    arch: arm64
+    status: future
+    installerFormats: dmg,pkg
+    nativeBuildHost: macos-14
