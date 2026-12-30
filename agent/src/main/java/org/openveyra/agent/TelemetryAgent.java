@@ -5,7 +5,11 @@ import java.lang.management.*;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
-import java.util.UUID;
+import java.util.*;
+import java.nio.file.*;
+import java.nio.file.attribute.*;
+import java.security.MessageDigest;
+import java.io.InputStream;
 import java.util.concurrent.*;
 
 public final class TelemetryAgent {
@@ -14,6 +18,7 @@ public final class TelemetryAgent {
     public static void premain(String args, Instrumentation instrumentation) {
         // Fail open: instrumentation must never prevent the host JVM from starting.
         try {
+            installRuntimeInventory(instrumentation);
             String endpoint = System.getenv("OPENVEYRA_ENDPOINT");
             if (endpoint == null || endpoint.isBlank()) return;
             URI uri = URI.create(endpoint);
@@ -51,6 +56,57 @@ public final class TelemetryAgent {
         } catch (Exception e) {
             System.err.println("[openveyra] disabled: initialization failed");
         }
+    }
+
+    // Optional local-only shutdown snapshot, with a strict byte/file/class budget.
+    static void installRuntimeInventory(Instrumentation instrumentation) {
+        String setting=System.getenv("OPENVEYRA_RUNTIME_INVENTORY_DIR");
+        if(setting==null||setting.isBlank()||instrumentation==null)return;
+        try {
+            Path folder=Path.of(setting).toAbsolutePath().normalize();
+            if(!Files.isDirectory(folder,LinkOption.NOFOLLOW_LINKS))throw new IllegalArgumentException();
+            Set<PosixFilePermission> permissions=Files.getPosixFilePermissions(folder,LinkOption.NOFOLLOW_LINKS);
+            if(permissions.stream().anyMatch(x->x.name().startsWith("GROUP_")||x.name().startsWith("OTHERS_")))throw new IllegalArgumentException();
+            Runtime.getRuntime().addShutdownHook(new Thread(()->{
+                try { writeRuntimeInventory(instrumentation,folder); }
+                catch(Exception e){System.err.println("[openveyra] local inventory unavailable");}
+            },"openveyra-runtime-inventory"));
+        } catch(Exception e) {System.err.println("[openveyra] local inventory disabled: private POSIX directory required");}
+    }
+    static void writeRuntimeInventory(Instrumentation instrumentation,Path folder) throws Exception {
+        Class<?>[] classes=instrumentation.getAllLoadedClasses();
+        Map<Path,Integer> counts=new HashMap<>();
+        int observed=0,unknown=0;
+        for(Class<?> type:classes){
+            if(observed>=100_000)break;
+            observed++;
+            try {
+                var source=type.getProtectionDomain().getCodeSource();
+                if(source==null||!"file".equals(source.getLocation().getProtocol())){unknown++;continue;}
+                Path path=Path.of(source.getLocation().toURI()).toAbsolutePath().normalize();
+                if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)||!path.toString().endsWith(".jar")||(!counts.containsKey(path)&&counts.size()>=256)){unknown++;continue;}
+                counts.merge(path,1,Integer::sum);
+            }catch(Exception e){unknown++;}
+        }
+        long bytesLeft=64L*1024*1024;
+        StringJoiner entries=new StringJoiner(",","[","]");
+        for(var item:counts.entrySet()){
+            try{
+                long size=Files.size(item.getKey());
+                if(size>16L*1024*1024||size>bytesLeft){unknown+=item.getValue();continue;}
+                bytesLeft-=size;
+                MessageDigest digest=MessageDigest.getInstance("SHA-256");
+                long seen=0;
+                try(InputStream input=Files.newInputStream(item.getKey(),LinkOption.NOFOLLOW_LINKS)){
+                    byte[] buffer=new byte[16384];int n;
+                    while((n=input.read(buffer))!=-1){seen+=n;if(seen>size)throw new IllegalArgumentException();digest.update(buffer,0,n);}
+                }
+                if(seen!=size)throw new IllegalArgumentException();
+                entries.add("{\"sha256\":\""+HexFormat.of().formatHex(digest.digest())+"\",\"loadedClassCount\":"+item.getValue()+"}");
+            }catch(Exception e){unknown+=item.getValue();}
+        }
+        Path file=Files.createTempFile(folder,"openveyra-loaded-",".json",PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(file,"{\"observedClasses\":"+observed+",\"unknownOriginClasses\":"+unknown+",\"truncated\":"+(classes.length>observed)+",\"archives\":"+entries+"}");
     }
 
     static boolean validEndpoint(URI uri) {
