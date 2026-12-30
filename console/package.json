@@ -4,6 +4,7 @@
   "private":true,
   "type":"module",
   "scripts":{"build":"ng build","test:unit":"node --experimental-strip-types --test tests/metrics.test.ts","test:e2e":"node tests/browser.mjs"},
-  "dependencies":{"@angular/common":"20.3.0","@angular/compiler":"20.3.0","@angular/core":"20.3.0","@angular/platform-browser":"20.3.0","rxjs":"7.8.2","tslib":"2.8.1"},
-  "devDependencies":{"@angular/build":"20.3.0","@angular/cli":"20.3.0","@angular/compiler-cli":"20.3.0","typescript":"5.9.2","playwright":"1.56.1","axe-core":"4.10.3"}
+  "dependencies":{"@angular/common":"20.3.36","@angular/compiler":"20.3.36","@angular/core":"20.3.36","@angular/platform-browser":"20.3.36","rxjs":"7.8.2","tslib":"2.8.1"},
+  "devDependencies":{"@angular/build":"20.3.36","@angular/cli":"20.3.36","@angular/compiler-cli":"20.3.36","typescript":"5.9.2","playwright":"1.56.1","axe-core":"4.10.3"}
 }
+
