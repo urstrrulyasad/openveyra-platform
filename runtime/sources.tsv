@@ -1,3 +1,6 @@
 # major	repository	tag	pinned_commit
-21	https://github.com/openjdk/jdk21u.git	jdk-21.0.13+9	ba94eace682733f66e623c089bcafcf4a1b8e39c
-25	https://github.com/openjdk/jdk25u.git	jdk-25.0.5.1+2	d748fac9683a445a8d76c40f132a83604df82efb
+8	https://github.com/openjdk/jdk8u.git	jdk8u514-ga	4a152652d752aa0221cc5a5c3438a51a5160e870
+11	https://github.com/openjdk/jdk11u.git	jdk-11.0.33.1-ga	8404542c8c9d0df7eedb7e511f2a02c17585a8b2
+17	https://github.com/openjdk/jdk17u.git	jdk-17.0.21.1-ga	10ebaa9a96d18973cfd08ec6828965886945f14f
+21	https://github.com/openjdk/jdk21u.git	jdk-21.0.13.1-ga	7a7090bd432d6e8b4e6106593957513a84e7add4
+25	https://github.com/openjdk/jdk25u.git	jdk-25.0.5.1-ga	d748fac9683a445a8d76c40f132a83604df82efb

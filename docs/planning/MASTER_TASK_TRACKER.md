@@ -11,8 +11,8 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 28 |
-| `NOT STARTED` | 8 |
+| `IMPLEMENTED` | 30 |
+| `NOT STARTED` | 6 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -23,9 +23,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 10.6% |
-| `implementationOrHigherPct` | 70.2% |
+| `implementationOrHigherPct` | 74.5% |
 | `effortWeightedVerifiedPct` | 0.6% |
-| `effortWeightedImplOrHigherPct` | 65.7% |
+| `effortWeightedImplOrHigherPct` | 70.5% |
 | `securityVerificationPct` | 10.0% |
 | `javaRuntimeVerificationPct` | 0.0% |
 | `communityVerificationPct` | 11.9% |
@@ -64,15 +64,17 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 
-## In Progress / Implemented / In Review (28)
+## In Progress / Implemented / In Review (30)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
 | `OV-JDK-001` | 1 | OpenVeyra Runtime | Community | P0 | 12 | `IMPLEMENTED` | — | Pinned OpenJDK 21 and 25 Linux amd64 source-build pipeline with OpenVeyra vendor branding flags and jtreg tier1 smoke verification. |
+| `OV-JDK-002` | 1 | OpenVeyra Runtime | Community | P0 | 20 | `IMPLEMENTED` | OV-JDK-001 | Pinned upstream OpenJDK 8, 11, and 17 Linux amd64 source builds with version-specific runtime/patches/<major>/ queues. |
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `IMPLEMENTED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
 | `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
 | `OV-RELEASE-001` | 1 | Release Engineering | shared | P0 | 4 | `IMPLEMENTED` | — | Maven multi-module build & GitHub Actions CI across JDK 8/11/17/21/25, unit tests, PostgreSQL, Angular, and optional Kind (legacy OV-002). |
 | `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `IMPLEMENTED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
+| `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `IMPLEMENTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |
 | `OV-OBS-001` | 3 | OpenVeyra Observe | Community | P0 | 12 | `IMPLEMENTED` | — | Expand Java 17+ TelemetryAgent with atomic health counters, metaspace/non-heap/direct-buffer metrics, OpenTelemetry OTLP export, and Prometheus endpoint. |
 | `OV-OPT-002` | 3 | OpenVeyra Optimize | Community | P1 | 12 | `IMPLEMENTED` | OV-JDK-002 | Multi-workload JMH synthetic banking benchmarks, regression analyzer, and dedicated-hardware baselines (legacy OV-012). |
@@ -122,14 +124,12 @@ _None._
 | `OV-RESEARCH-001` | 13 | Research | shared | P3 | 40 | `RESEARCH REQUIRED` | OV-OPT-002, OV-OPT-004 | Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018). |
 | `OV-RESEARCH-002` | 13 | Research | shared | P3 | 30 | `RESEARCH REQUIRED` | OV-RELEASE-002 | macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation. |
 
-## Not Started (Queued / Dependent) (8)
+## Not Started (Queued / Dependent) (6)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
-| `OV-JDK-002` | 1 | OpenVeyra Runtime | Community | P0 | 20 | `NOT STARTED` | OV-JDK-001 | Pinned upstream OpenJDK 8, 11, and 17 Linux amd64 source builds with version-specific runtime/patches/<major>/ queues. |
 | `OV-JDK-003` | 1 | OpenVeyra Runtime | Community | P0 | 25 | `NOT STARTED` | OV-JDK-001 | Native Windows x64 OpenJDK source builds (VS Build Tools + Cygwin/MSYS2) for LTS 8, 11, 17, 21, and 25. |
 | `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `NOT STARTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
-| `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `NOT STARTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `NOT STARTED` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `NOT STARTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
 | `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `NOT STARTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |
