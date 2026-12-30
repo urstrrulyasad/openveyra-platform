@@ -53,3 +53,24 @@ jobs:
       - run: mvn -B clean verify
       - run: bash scripts/build-local.sh
       - run: python3 tests/enterprise_e2e.py
+  runtime-diagnostics-benchmark:
+    runs-on: ubuntu-latest
+    env:
+      OPENVEYRA_SKIP_ATTACH: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B clean verify
+      - run: bash scripts/build-local.sh
+      - run: python3 tests/test_runtime_capture.py
+      - run: python3 tools/service_load.py
+      - run: python3 tools/benchmark.py --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-smoke-evidence
+          path: target/benchmarks/
+          if-no-files-found: error
