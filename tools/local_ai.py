@@ -25,10 +25,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def local_model(model,items):
     if not re.fullmatch(r"[a-zA-Z0-9_./:-]{1,100}",model):raise ValueError("Invalid local model name")
     # No arbitrary prompts, hostnames, identifiers, secrets, dumps or external endpoints.
-    payload={"model":model,"stream":False,"format":"json","options":{"temperature":0,"num_predict":512},"messages":[{"role":"system","content":"Order all provided observation IDs by suggested triage priority. Return exactly JSON with orderedObservationIds, no claims or explanations. Do not invent IDs."},{"role":"user","content":json.dumps(items)}]}
+    payload={"model":model,"stream":False,"format":{"type":"object","properties":{"orderedObservationIds":{"type":"array","items":{"type":"integer","enum":[x["id"] for x in items]},"minItems":len(items),"maxItems":len(items)}},"required":["orderedObservationIds"],"additionalProperties":False},"options":{"temperature":0,"num_predict":512},"messages":[{"role":"system","content":"Order all provided observation IDs by suggested triage priority. Return exactly JSON with orderedObservationIds, no claims or explanations. Do not invent IDs."},{"role":"user","content":json.dumps(items)}]}
     req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-    with opener.open(req,timeout=30) as response:
+    with opener.open(req,timeout=60) as response:
         raw=response.read(65537)
     if len(raw)>65536:raise ValueError("Oversized local model response")
     return json.loads(json.loads(raw)["message"]["content"])
