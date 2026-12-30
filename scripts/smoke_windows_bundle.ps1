@@ -1,0 +1,76 @@
+param(
+    [Parameter(Mandatory)][ValidateSet('8','11','17','21','25')][string]$JdkVersion,
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][ValidateSet('msi','exe')][string]$Format
+)
+# Disposable CI machines only; never automatically remove a customer installation.
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$Install = Join-Path $env:ProgramFiles "OpenVeyra\jdk-$JdkVersion"
+if (Test-Path -LiteralPath $Install) { throw 'Preexisting installation; refusing smoke test.' }
+$Installer = (Resolve-Path $Installer).Path
+$Temp = Join-Path $env:RUNNER_TEMP ("ov-win-smoke-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $Temp | Out-Null
+$Server = $null
+$InstallAttempted = $false
+function Invoke-Installer([switch]$Uninstall) {
+    if ($Format -eq 'msi') {
+        $Verb = if ($Uninstall) { '/x' } else { '/i' }
+        $Path = 'msiexec.exe'
+        $Args = @($Verb, ('"{0}"' -f $Installer), '/qn', '/norestart', '/l*v', ('"{0}"' -f (Join-Path $Temp 'msi.log')))
+    } else {
+        $Verb = if ($Uninstall) { '/uninstall' } else { '/install' }
+        $Path = $Installer
+        $Args = @($Verb, '/quiet', '/norestart', '/log', ('"{0}"' -f (Join-Path $Temp 'bundle.log')))
+    }
+    $P = Start-Process -FilePath $Path -ArgumentList $Args -Wait -PassThru
+    if ($P.ExitCode -ne 0) { throw "Installer returned $($P.ExitCode)" }
+}
+try {
+    $InstallAttempted = $true
+    Invoke-Installer
+    Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue
+    $Java = Join-Path $Install 'app-jdk\bin\java.exe'
+    $Javac = Join-Path $Install 'app-jdk\bin\javac.exe'
+    @'
+class Smoke {
+    public static void main(String[] args) {
+        String v = System.getProperty("java.specification.version");
+        int major = Integer.parseInt(v.startsWith("1.") ? v.substring(2) : v);
+        if (major != Integer.parseInt(args[0])) throw new AssertionError("Wrong JDK");
+    }
+}
+'@ | Set-Content -Encoding ascii -LiteralPath "$Temp\Smoke.java"
+    & $Javac "$Temp\Smoke.java"
+    if ($LASTEXITCODE -ne 0) { throw 'Installed compiler failed.' }
+    & $Java -cp $Temp Smoke $JdkVersion
+    if ($LASTEXITCODE -ne 0) { throw 'Installed application JVM failed.' }
+    $Doctor = & "$Install\openveyra.cmd" doctor --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not ($Doctor.healthy -and $Doctor.appJdkBundled -and $Doctor.managementRuntimeBundled -and $Doctor.studioBundled) -or $Doctor.externalDepsRequired -or $Doctor.qualificationStatus -ne 'DEV-FIXTURE-NOT-FOR-RELEASE') { throw 'Installed doctor checks failed.' }
+    $Cfg = python "$Root\scripts\validate_build_registry.py" --jdk-version $JdkVersion | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Registry validation failed.' }
+    $env:OPENVEYRA_PORT = $Cfg.defaultPort
+    $env:OPENVEYRA_INGEST_TOKEN = 'synthetic-ci-only-ingest-token'
+    $env:OPENVEYRA_READ_TOKEN = 'synthetic-ci-only-read-token'
+    $MgmtJava = Join-Path $Install 'mgmt-runtime\bin\java.exe'
+    $Jar = Join-Path $Install 'bin\openveyra-enterprise.jar'
+    $Server = Start-Process -FilePath $MgmtJava -ArgumentList @('-jar', ('"{0}"' -f $Jar)) -WorkingDirectory $Temp -RedirectStandardOutput "$Temp\server.out" -RedirectStandardError "$Temp\server.err" -PassThru
+    $Base = "http://127.0.0.1:$($Cfg.defaultPort)"
+    $Ready = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($Server.HasExited) { throw 'Private management runtime exited.' }
+        try { $Health = Invoke-WebRequest "$Base/health" -TimeoutSec 2; if ($Health.StatusCode -eq 200) { $Ready = $true; break } } catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $Ready) { throw 'Private management service did not start.' }
+    $Studio = Invoke-WebRequest "$Base/console/index.html" -TimeoutSec 10
+    if ($Studio.StatusCode -ne 200 -or -not $Studio.Content) { throw 'Missing installed Studio.' }
+    Write-Host "Installed $Format development fixture: Java $JdkVersion, compiler, doctor and live Studio passed."
+} catch {
+    Get-ChildItem -LiteralPath $Temp -File | Where-Object { $_.Extension -in @('.log','.out','.err') } | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 40 }
+    throw
+} finally {
+    if ($Server -and -not $Server.HasExited) { Stop-Process -Id $Server.Id; $Server.WaitForExit() }
+    if ($InstallAttempted -and (Test-Path -LiteralPath $Install)) { Invoke-Installer -Uninstall }
+    if (Test-Path -LiteralPath $Install) { throw 'Installed files remained after uninstall.' }
+    Remove-Item -LiteralPath $Temp -Recurse -Force
+}

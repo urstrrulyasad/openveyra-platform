@@ -1,0 +1,79 @@
+name: Windows physically bundled development installers
+on:
+  pull_request:
+    paths: ['build.ps1','packaging/windows/**','scripts/smoke_windows_bundle.ps1','cli/**','enterprise/**','console/**','.github/workflows/windows-bundled-dev.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        jdk: ['8','11','17','21','25']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+      - run: '"OV_APP_JDK=$env:JAVA_HOME" >> $env:GITHUB_ENV'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Prepare the WiX 5 toolchain
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX install failed.' }
+          wix extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX Burn extension install failed.' }
+      - name: Build private management runtime and embedded Studio
+        run: |
+          $Mgmt = Join-Path $env:RUNNER_TEMP 'ov-management'
+          & "$env:JAVA_HOME\bin\jlink.exe" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata --strip-debug --no-header-files --no-man-pages --compress=2 --output $Mgmt
+          if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
+          "OV_MGMT_RUNTIME=$Mgmt" >> $env:GITHUB_ENV
+          Push-Location console
+          try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+            npm run test:unit
+            if ($LASTEXITCODE -ne 0) { throw 'Studio unit tests failed.' }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { throw 'Studio build failed.' }
+          } finally { Pop-Location }
+          if (-not (Test-Path console/dist/browser/index.html)) { throw 'Studio build missing.' }
+          New-Item -ItemType Directory -Force enterprise/src/main/resources/web/console | Out-Null
+          Copy-Item console/dist/browser/* enterprise/src/main/resources/web/console/ -Recurse -Force
+      - run: mvn -B clean verify
+      - name: Build physical MSI and offline EXE fixtures
+        run: |
+          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME
+      - name: Install and uninstall both actual installer formats
+        run: |
+          $Dir = "target/dist/jdk${{ matrix.jdk }}"
+          foreach ($Format in @('msi','exe')) {
+            $File = @(Get-ChildItem "$Dir/DEV-BUNDLED-NOT-FOR-RELEASE-*.$Format")
+            if ($File.Count -ne 1) { throw "Missing unique $Format installer." }
+            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk${{ matrix.jdk }}-windows-x64
+          path: |
+            target/dist/jdk${{ matrix.jdk }}/DEV-BUNDLED-NOT-FOR-RELEASE-*.msi
+            target/dist/jdk${{ matrix.jdk }}/DEV-BUNDLED-NOT-FOR-RELEASE-*.exe
+          if-no-files-found: error
+          retention-days: 7
