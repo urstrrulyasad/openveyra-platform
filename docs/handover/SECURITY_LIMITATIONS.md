@@ -1,0 +1,37 @@
+# OpenVeyra — Security Limitations & Honest Boundaries
+
+Do **NOT** claim security properties beyond what is listed and verified below.
+
+## 1. Fundamental Scope Limitations (By Design)
+
+- OpenVeyra cybersecurity is strictly scoped to the **JDK, JVM, and supported Java application execution environments**.
+- OpenVeyra is **NOT** an operating system firewall, kernel packet filter, endpoint antivirus, or volumetric DDoS protection appliance.
+- Java-layer controls **cannot** stop:
+  - Malicious native/JNI code running inside the JVM process
+  - Compromised operating system administrators / root users
+  - Hardware/microarchitectural attacks or compromised host OS kernels
+
+## 2. Current Control-by-Control Enforcement Reality
+
+| Control | Current Mechanism | Verified? | Remaining Limitation |
+|---|---|---|---|
+| Deserialization (JEP 290) | `ShieldAgent` (`-javaagent:`) global `ObjectInputFilter` + `ShieldRuntimeGuards.deserializeSafely` | Live JVM probe verified (`URI` rejected, `String` allowed) | Java 17+ only; does not overwrite an existing app-configured filter; custom serializers/non-JDK formats need separate coverage |
+| SQL Injection | `ShieldJdbcDriver` (`jdbc:openveyra:`) proxy + `ShieldHttpFilter` | Unit tests verify blocking **before** delegate execution | Requires opt-in JDBC URL prefix or manual `wrap()`; does NOT automatically intercept unmodified drivers; heuristic regex fallback on non-parameterized SQL is NOT a replacement for parameterized queries |
+| HTTP Request Guard | `ShieldHttpFilter` (`OncePerRequestFilter`) | Unit tests + live Spring Boot counter verified | Only protects OpenVeyra's own management app today; third-party Tomcat/MVC/WebFlux/Netty adapters pending |
+| JNDI / Process / SSRF / Path / Crypto / RateLimit | `ShieldEngine` + `ShieldRuntimeGuards` | Unit tests PASS | Sink interception inside unmodified third-party apps requires bytecode/container instrumentation (`OV-SHIELD-004`) |
+| Dynamic Attach / Heap Dump | Policy flags + `ShieldAgent.agentmain` rejection message | Unit-tested | Does not replace OS-level user permissions or `-XX:+DisableAttachMechanism` |
+| Untrusted Agent Isolation | `AgentSandbox` (fail-closed `UNAVAILABLE` default) + `packaging/sandbox/{linux-isolate.sh,windows-isolate.ps1}` | Negative fail-closed test verified | Job Objects alone are NOT a full FS/network sandbox; working Windows AppContainer & Linux namespace/seccomp escape test suites (`OV-SENTINEL-003`) are NOT yet complete |
+| Credential Storage | `LocalVault` (AES-256-GCM, `v1:` envelopes, scopes, rotation, audit) + `FileVaultStore` (owner-only POSIX `0600` / Windows ACLs) + real Windows DPAPI `CurrentUser` | Live Windows DPAPI round-trip & tamper-reject verified | Linux Secret Service, headless Linux keyfile, and Enterprise HSM bindings remain fail-closed stubs; Windows DPAPI is tied to OS user profile (not hardware TPM unless configured) |
+| Audit Integrity | `AuditLedger` length-prefixed SHA-256 chain + truncation anchor | Unit tests PASS | Local memory/file ledger only; external immutable anchoring (SIEM/WORM/HSM) pending for high-assurance Banking deployments |
+| Updates & Licensing | `UpdateVerifier` (Ed25519 + SHA-256 + anti-rollback + product binding) + `OfflineLicenseVerifier` | Unit tests PASS | Production signing keys / HSM / Authenticode / GPG / TUF root key compromise drills pending (`OV-RELEASE-002`) |
+| Database Backup & Recovery | `H2BackupService` (online `BACKUP TO`) + `RecoveryManager` (HMAC-SHA256 authenticated manifest + atomic restore + symlink guard) | Live H2 point-in-time & wrong-HMAC tests PASS | Crash-termination test, policy anti-downgrade on restore, and HTTP/CLI wiring pending |
+| AI Safety (`ai-gateway`) | `HttpAiTransport` SSRF/DNS/redirect/size/timeout/budget/Banking Mode guards; zero LLM in sync request path | Mock loopback HTTP unit tests PASS | Live Ollama/cloud adversarial prompt-injection evaluation (`OV-AI-002`) pending |
+
+## 3. Certification & Compliance Disclaimer
+
+OpenVeyra currently holds **ZERO** official certifications. Do NOT claim:
+- Official Java SE **TCK/JCK** compatibility
+- **PCI-DSS**, **SOC 2**, **ISO 27001**, **NIST**, or banking regulatory certification
+- Independent **VAPT** sign-off
+- **SLSA Level 3** provenance or production Authenticode/GPG signing
+- Competitive benchmark superiority over Azul or Oracle without independently reproducible third-party evidence
