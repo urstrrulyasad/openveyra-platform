@@ -104,13 +104,13 @@ public final class OpenVeyraCli {
         RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
         String active = manager.resolveEffectiveVersion(Path.of("."));
-        String health = info.appJdkPresent() ? "OK" : "INCOMPLETE_DEV_PACKAGE";
+        String health = packageHealth(info, RuntimeIdentity.resolveInstallBase());
         if (json) {
             out.printf("{\"status\":\"%s\",\"version\":\"%s\",\"activeJdk\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\",\"mgmtRuntimeVersion\":\"%s\",\"discoveredJdks\":%d,\"cloudRequired\":false}%n",
                     health, VERSION, esc(active), info.appJdkPresent(), esc(info.appJdkVersion()), esc(info.mgmtRuntimeVersion()), jdks.size());
         } else {
             out.println("OpenVeyra status : " + health);
-            out.println("App JDK bundled  : " + info.appJdkPresent() + " (" + info.appJdkVersion() + ")");
+            out.println("App JDK bundled  : " + appJdkBundled(info, RuntimeIdentity.resolveInstallBase()) + " (" + info.appJdkVersion() + ")");
             out.println("Mgmt runtime     : " + info.mgmtRuntimeVersion());
             out.println("Active JDK       : " + active);
             out.println("Discovered JDKs  : " + jdks.size());
@@ -320,23 +320,78 @@ public final class OpenVeyraCli {
         RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
         Path base = RuntimeIdentity.resolveInstallBase();
-        boolean studioPresent = Files.isRegularFile(base.resolve("web/console/index.html"))
-                || OpenVeyraCli.class.getResource("/web/console/index.html") != null;
-        boolean complete = info.appJdkPresent();
+        boolean studioPresent = studioBundled(base);
+        boolean appBundled = appJdkBundled(info, base);
+        boolean managementBundled = managementRuntimeBundled(base);
+        String health = packageHealth(info, base);
+        boolean complete = "OK".equals(health);
         if (json) {
             out.printf("{\"healthy\":%s,\"qualificationStatus\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\","
-                            + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"discoveredJdks\":%d,\"externalDepsRequired\":false}%n",
+                            + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"appJdkBundled\":%s,"
+                            + "\"managementRuntimeBundled\":%s,\"healthReason\":\"%s\",\"discoveredJdks\":%d,\"externalDepsRequired\":%s}%n",
                     complete, esc(info.qualificationStatus()), info.appJdkPresent(), esc(info.appJdkVersion()),
-                    esc(info.mgmtRuntimeVersion()), studioPresent, jdks.size());
+                    esc(info.mgmtRuntimeVersion()), studioPresent, appBundled, managementBundled, health, jdks.size(), !managementBundled);
         } else {
-            out.println("Doctor health      : " + (complete ? "HEALTHY" : "INCOMPLETE_DEV_PACKAGE"));
-            out.println("App JDK bundled    : " + info.appJdkPresent() + " (" + info.appJdkVersion() + ")");
-            out.println("Mgmt runtime       : " + info.mgmtRuntimeVersion());
+            out.println("Doctor health      : " + health);
+            out.println("App JDK bundled    : " + appBundled + " (" + info.appJdkVersion() + ")");
+            out.println("Mgmt runtime       : " + info.mgmtRuntimeVersion() + " (bundled=" + managementBundled + ")");
             out.println("Studio UI bundled  : " + studioPresent);
             out.println("Discovered JDKs    : " + jdks.size());
-            out.println("External deps req. : none (Python/Node/Docker/PostgreSQL optional)");
+            out.println("External Java runtime required: " + !managementBundled);
         }
         return complete ? 0 : 2;
+    }
+
+    static boolean studioBundled(Path base) {
+        if (Files.isRegularFile(base.resolve("web/console/index.html"))) return true;
+        for (String jar : List.of("bin/openveyra-enterprise.jar", "app/openveyra-enterprise.jar", "openveyra-enterprise.jar")) {
+            Path path = base.resolve(jar);
+            if (!Files.isRegularFile(path)) continue;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(path.toFile())) {
+                var entry = zip.getEntry("BOOT-INF/classes/web/console/index.html");
+                if (entry != null && !entry.isDirectory() && entry.getSize() > 0) return true;
+                entry = zip.getEntry("web/console/index.html");
+                if (entry != null && !entry.isDirectory() && entry.getSize() > 0) return true;
+            } catch (java.io.IOException ignored) {
+                // Missing or unreadable UI archive is not a healthy installation.
+            }
+        }
+        return false;
+    }
+
+    static boolean appJdkBundled(RuntimeIdentity.Info info, Path base) {
+        if (!info.appJdkPresent()) return false;
+        try {
+            Path root = base.toRealPath();
+            Path home = Path.of(info.appJdkLocation()).toRealPath();
+            Path binary = home.resolve("bin").resolve(System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+                    .contains("win") ? "java.exe" : "java").toRealPath();
+            return !home.equals(root) && home.startsWith(root) && binary.startsWith(home);
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    static boolean managementRuntimeBundled(Path base) {
+        try {
+            Path root = base.toRealPath();
+            Path actual = Path.of(System.getProperty("java.home")).toRealPath();
+            for (String directory : List.of("runtime", "mgmt-runtime")) {
+                Path expected = base.resolve(directory);
+                if (Files.isDirectory(expected) && actual.equals(expected.toRealPath())
+                        && actual.startsWith(root) && !actual.equals(root) && Runtime.version().feature() >= 17) return true;
+            }
+        } catch (java.io.IOException | RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    static String packageHealth(RuntimeIdentity.Info info, Path base) {
+        if (!info.appJdkUsable()) return info.appJdkHealth();
+        if (!appJdkBundled(info, base)) return "APP_JDK_NOT_BUNDLED";
+        if (!managementRuntimeBundled(base)) return "MANAGEMENT_RUNTIME_NOT_BUNDLED";
+        if (!studioBundled(base)) return "STUDIO_NOT_BUNDLED";
+        return "OK";
     }
 
     private static int handleManage(JdkManager manager, String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
