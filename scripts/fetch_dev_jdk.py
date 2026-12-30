@@ -14,19 +14,28 @@ MAJORS = {8, 11, 17, 21, 25}
 MAX_BYTES = 600 * 1024 * 1024
 
 
-def select_package(records, major):
+def select_package(release, major):
     prefix = f"https://github.com/adoptium/temurin{major}-binaries/releases/download/"
-    if not isinstance(records, list) or not records:
-        raise ValueError("no matching Temurin release")
-    for row in records:
-        binary = row.get("binary", {})
-        package = binary.get("package", {})
-        link, checksum = package.get("link", ""), package.get("checksum", "")
-        if (binary.get("os") == "linux" and binary.get("architecture") == "x64"
-                and binary.get("image_type") == "jdk" and link.startswith(prefix)
-                and re.fullmatch(r"[0-9a-fA-F]{64}", checksum)):
-            return link, checksum.lower()
-    raise ValueError("no matching official archive with checksum")
+    assets = release.get("assets", [])
+    pattern = re.compile(rf"OpenJDK{major}U-jdk_x64_linux_hotspot_[A-Za-z0-9._+~-]+\.tar\.gz")
+    matching = [a for a in assets if pattern.fullmatch(a.get("name", ""))]
+    if len(matching) != 1:
+        raise ValueError("no unique official Linux x64 JDK archive")
+    asset = matching[0]
+    link = asset.get("browser_download_url", "")
+    companion = [a for a in assets if a.get("name") == asset["name"] + ".sha256.txt"]
+    if not link.startswith(prefix) or len(companion) != 1:
+        raise ValueError("vendor archive or checksum asset missing")
+    checksum_link = companion[0].get("browser_download_url", "")
+    if not checksum_link.startswith(prefix):
+        raise ValueError("unexpected checksum origin")
+    return link, checksum_link
+
+
+def open_url(url, timeout):
+    request = urllib.request.Request(url, headers={"User-Agent": "OpenVeyra-development-CI/1.0",
+                                                  "Accept": "application/octet-stream"})
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def fetch(major, destination):
@@ -34,18 +43,22 @@ def fetch(major, destination):
         raise ValueError("unsupported JDK")
     if destination.exists():
         raise ValueError("destination must not exist")
-    api = (f"https://api.adoptium.net/v3/assets/latest/{major}/hotspot"
-           "?architecture=x64&image_type=jdk&os=linux&vendor=eclipse")
-    with urllib.request.urlopen(api, timeout=60) as response:
-        metadata = response.read(2 * 1024 * 1024 + 1)
-    if len(metadata) > 2 * 1024 * 1024:
+    api = f"https://api.github.com/repos/adoptium/temurin{major}-binaries/releases/latest"
+    with open_url(api, timeout=60) as response:
+        metadata = response.read(8 * 1024 * 1024 + 1)
+    if len(metadata) > 8 * 1024 * 1024:
         raise ValueError("metadata too large")
-    link, expected = select_package(json.loads(metadata), major)
+    link, checksum_link = select_package(json.loads(metadata), major)
+    with open_url(checksum_link, timeout=60) as response:
+        checksum_text = response.read(4096).decode("ascii")
+    expected = checksum_text.split()[0].lower() if checksum_text.split() else ""
+    if not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise ValueError("invalid vendor SHA256 file")
     with tempfile.TemporaryDirectory() as temporary:
         archive = pathlib.Path(temporary) / "jdk.tar.gz"
         sha = hashlib.sha256()
         size = 0
-        with urllib.request.urlopen(link, timeout=120) as source, archive.open("wb") as target:
+        with open_url(link, timeout=120) as source, archive.open("wb") as target:
             while chunk := source.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_BYTES:

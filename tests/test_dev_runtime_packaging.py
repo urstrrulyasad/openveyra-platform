@@ -40,15 +40,16 @@ class StageTest(unittest.TestCase):
             path.chmod(0o755)
 
     def test_pristine_archive_metadata_is_origin_and_checksum_constrained(self):
-        row = {"binary": {"os": "linux", "architecture": "x64", "image_type": "jdk",
-                          "package": {"link": "https://github.com/adoptium/temurin21-binaries/releases/download/test/test.tar.gz",
-                                      "checksum": "a" * 64}}}
-        self.assertEqual(select_package([row], 21)[1], "a" * 64)
+        name = "OpenJDK21U-jdk_x64_linux_hotspot_21.0.1_1.tar.gz"
+        prefix = "https://github.com/adoptium/temurin21-binaries/releases/download/test/"
+        release = {"assets": [{"name": name, "browser_download_url": prefix + name},
+                              {"name": name + ".sha256.txt", "browser_download_url": prefix + name + ".sha256.txt"}]}
+        self.assertEqual(select_package(release, 21)[1], prefix + name + ".sha256.txt")
         with self.assertRaises(ValueError):
-            select_package([row], 8)
-        row["binary"]["package"]["checksum"] = "not-a-checksum"
+            select_package(release, 8)
+        release["assets"][1]["browser_download_url"] = "https://untrusted.example/checksum"
         with self.assertRaises(ValueError):
-            select_package([row], 21)
+            select_package(release, 21)
 
     def test_selected_jdk_majors(self):
         for value in MAJORS:
