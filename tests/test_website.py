@@ -34,7 +34,7 @@ class Document(HTMLParser):
 class WebsiteTest(unittest.TestCase):
     def test_navigation_and_internal_links(self):
         documents = {p: Document(p) for p in ROOT.glob("*.html")}
-        self.assertEqual(len(documents), 5)
+        self.assertEqual(len(documents), 7)
         for path, doc in documents.items():
             self.assertEqual(doc.h1, 1, path)
             self.assertEqual(doc.nav_current, 1, path)
@@ -51,6 +51,14 @@ class WebsiteTest(unittest.TestCase):
                 self.assertTrue(target.is_file(), (path, href))
                 if parts.fragment and target in documents:
                     self.assertIn(parts.fragment, documents[target].ids, (path, href))
+
+    def test_branding_homepage(self):
+        html = (ROOT / "index.html").read_text()
+        self.assertIn("Java, built", html)
+        self.assertIn("assets/runtime-infrastructure.webp", html)
+        self.assertNotIn("MASTER_TASK_TRACKER", html)
+        self.assertIn("products.html", html)
+        self.assertIn("editions.html", html)
 
     def test_download_matrix_and_qualification(self):
         html = (ROOT / "downloads.html").read_text()
