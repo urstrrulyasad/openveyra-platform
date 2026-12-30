@@ -69,18 +69,17 @@ Write-Host "  Default service port  : $($Cfg.defaultPort) (side-by-side safe)"
 Write-Host "  WiX UpgradeCode       : $($Cfg.windowsUpgradeCode)"
 Write-Host "  Artifact format       : $Format"
 
-if ($Mode -eq "release") {
-    if ($Format -eq "app-image" -or $Format -eq "bundle") {
-        throw "Release mode requires a real installer format (-Format msi or -Format exe), not '$Format'."
-    }
-    if ([string]::IsNullOrWhiteSpace($JdkArtifact) -or -not (Test-Path $JdkArtifact)) {
-        throw "Release mode requires -JdkArtifact pointing to an independently compiled, verified OpenVeyra JDK $($Cfg.major) archive."
-    }
+if ($Mode -eq "release" -or $Mode -eq "package-only") {
+    throw "Verified app-JDK archive and private management-runtime installer packaging is not yet implemented on Windows; refusing to generate a release or package-only artifact."
 }
-if ($Mode -eq "package-only") {
-    if ([string]::IsNullOrWhiteSpace($JdkArtifact) -or -not (Test-Path $JdkArtifact)) {
-        throw "Package-only mode requires -JdkArtifact <path>."
-    }
+if (-not [string]::IsNullOrWhiteSpace($JdkArtifact)) {
+    throw "-JdkArtifact is not consumed by the current development/source build; refusing to ignore it."
+}
+if ($Format -eq "exe") {
+    throw "WiX Burn EXE bootstrapper is not implemented. Build an explicitly incomplete dev MSI or a dev app-image instead."
+}
+if ($Format -eq "msi" -and -not [string]::IsNullOrWhiteSpace($AppJdkHome)) {
+    throw "Current MSI builder does not bundle -AppJdkHome. Use app-image for a development launcher, or omit -AppJdkHome for an incomplete MSI fixture."
 }
 if ($Mode -eq "source") {
     throw "Full native Windows OpenJDK source build requires VS Build Tools + Cygwin/MSYS2 + boot JDK $($Cfg.bootJdkMajor)/$($Cfg.altBootJdkMajor). Use GitHub Actions workflow 'installers-and-jdk.yml' or a configured Windows build runner."
@@ -97,6 +96,14 @@ if (-not [string]::IsNullOrWhiteSpace($AppJdkHome)) {
     $VerOut = (& $JavaExe -version 2>&1) -join " "
     if ($VerOut -match 'version "([^"]+)"') {
         $ProbedAppJdkVersion = $matches[1]
+    }
+    if ($LASTEXITCODE -ne 0 -or $ProbedAppJdkVersion -eq "MISSING") {
+        throw "App JDK executable version probe failed."
+    }
+    $versionParts = $ProbedAppJdkVersion -split '[._+-]'
+    $actualMajor = if ($versionParts[0] -eq "1" -and $versionParts.Length -gt 1) { $versionParts[1] } else { $versionParts[0] }
+    if ($actualMajor -ne [string]$Cfg.major) {
+        throw "App JDK major mismatch: selected $($Cfg.major), actual $ProbedAppJdkVersion."
     }
     $VerifiedAppJdkHome = (Resolve-Path $AppJdkHome).Path
     Write-Host "  Bundled App JDK probe : $ProbedAppJdkVersion ($VerifiedAppJdkHome)" -ForegroundColor Green
