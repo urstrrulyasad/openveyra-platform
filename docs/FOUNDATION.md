@@ -1,5 +1,7 @@
 # Foundation implementation (OV-001/002/003)
 
+**Update:** the local collector and static console are now merged; see [Quickstart](QUICKSTART.md). The Spring Boot and Angular enterprise implementations remain planned.
+
 ## First increment
 
 An original, dependency-free Java instrumentation agent samples JVM management beans and sends JSON metrics to an explicitly configured HTTP endpoint. It is not a JVM replacement or production collector. No external endpoint is configured by default.
