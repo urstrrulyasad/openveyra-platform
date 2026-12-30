@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths: ['runtime/**', 'tests/test_openjdk_source.py', '.github/workflows/openjdk-source.yml']
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -28,14 +29,18 @@ jobs:
           path: pins/
           if-no-files-found: error
   build:
-    if: github.event_name != 'pull_request'
     needs: resolve
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        java: ['21', '25']
+        include:
+          - {java: '8', os: ubuntu-22.04}
+          - {java: '11', os: ubuntu-22.04}
+          - {java: '17', os: ubuntu-24.04}
+          - {java: '21', os: ubuntu-24.04}
+          - {java: '25', os: ubuntu-24.04}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -46,7 +51,7 @@ jobs:
         with:
           name: upstream-pin-${{ matrix.java }}
           path: pins
-      - run: sudo apt-get update && sudo apt-get install -y build-essential autoconf zip unzip libasound2-dev libcups2-dev libfontconfig1-dev libfreetype6-dev libx11-dev libxext-dev libxrender-dev libxtst-dev libxt-dev libxrandr-dev libxinerama-dev libffi-dev
+      - run: sudo apt-get update && sudo apt-get install -y build-essential autoconf zip unzip libasound2-dev libcups2-dev libfontconfig1-dev libfreetype6-dev libx11-dev libxext-dev libxrender-dev libxtst-dev libxt-dev libxrandr-dev libxinerama-dev libffi-dev libelf-dev pkg-config
       - run: bash runtime/build-openjdk.sh "${{ matrix.java }}" build "target/runtime-${{ matrix.java }}" "$(cat pins/jdk-${{ matrix.java }}.sha)"
         env:
           OPENVEYRA_BUILD_JOBS: '2'
