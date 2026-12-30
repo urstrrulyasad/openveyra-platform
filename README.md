@@ -2,7 +2,7 @@
 
 **Open-source enterprise Java, without a mandatory subscription.**
 
-> **Status: runnable local and database-backed monitoring / pre-alpha.** [PR #21](https://github.com/urstrrulyasad/openveyra-platform/pull/21) and [PR #22](https://github.com/urstrrulyasad/openveyra-platform/pull/22) are merged into main. [Latest PR CI](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52717509104) passed Java 17, 21, 25 and real PostgreSQL integration. This is not a production-ready JVM. OpenVeyra is a provisional name pending final brand clearance.
+> **Status: runnable pre-alpha enterprise monitoring.** Merged PRs include PostgreSQL telemetry, local JFR diagnostics and benchmarks, Angular fleet console, OIDC/TLS tenant-scoped collector, and pinned experimental OpenJDK source pipeline. Follow [status tracker](STATUS.md) for exact CI and release readiness. Not a production-certified JVM; name provisional pending trademark clearance.
 
 ## Start here
 
@@ -20,7 +20,7 @@ Requires a full JDK 17+ and Python 3. On Bash (Linux/macOS/WSL):
 bash scripts/run-demo.sh
 ```
 
-Open the displayed local URL, enter the generated read token, and inspect real JVM metrics. See [Quickstart](docs/QUICKSTART.md). The demo collector is loopback-only and memory-backed. A second Spring Boot/PostgreSQL collector supports durable bounded telemetry, separate read/ingest tokens, and an audit trail; [enterprise setup and offline inventory, OSV matching and diagnostics](docs/ENTERPRISE.md). Angular, customized JDK, OIDC, full vulnerability remediation and AI remain planned.
+Open the displayed local URL, enter the generated read token, and inspect real JVM metrics. See [Quickstart](docs/QUICKSTART.md). The demo collector is loopback-only and memory-backed. A second Spring Boot/PostgreSQL collector supports durable bounded telemetry, separate read/ingest tokens, and an audit trail; [enterprise setup and offline inventory, OSV matching and diagnostics](docs/ENTERPRISE.md). The optional [Angular console](docs/ANGULAR_CONSOLE.md), [OIDC/TLS tenant configuration](docs/OIDC_TLS.md), [runtime diagnostics and benchmarks](docs/RUNTIME_DIAGNOSTICS.md), and [OpenJDK source build](docs/OPENJDK_BUILD.md) are available. Full vulnerability remediation, runtime qualification and AI remain planned.
 
 ## Planned capabilities
 
