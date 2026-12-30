@@ -1,4 +1,4 @@
-name: Agent foundation CI
+name: OpenVeyra foundation and local MVP CI
 on:
   push:
     branches: [main, 'feature/**']
@@ -21,3 +21,6 @@ jobs:
           cache: maven
       - run: mvn -B clean verify
       - run: bash scripts/test-agent.sh
+      - run: bash scripts/build-local.sh
+      - run: python3 tests/e2e.py
+      - run: node --check collector/src/main/resources/web/app.js
