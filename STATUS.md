@@ -1,11 +1,12 @@
 # Implementation tracker
 
-**Initial snapshot — 30 Dec 2026:** 0 of 20 implementation work items completed. This is a planning repository, not a working JVM release. The repository setup and planning are complete; runtime development has not begun.
+**Snapshot — 30 Dec 2026:** 0 of 20 implementation work items completed; 3 in progress. First agent proof of concept is on [draft PR #21](https://github.com/urstrrulyasad/openveyra-platform/pull/21). Java 21 integration test passed locally; Maven, CI matrix and release gates remain unverified.
 
 GitHub Issues are the single source of truth. The links below display the current issue state, owner, comments, and linked PR. No duplicated status fields need manual maintenance.
 
 - [All work items](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue)
-- [Available work: open, unassigned](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee)
+- [Available work: open, unassigned](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-label%3A%22in+progress%22)
+- [In progress](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22)
 - [Claimed work](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+-no%3Aassignee)
 - [Completed work](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
 - [Pull requests under review](https://github.com/urstrrulyasad/openveyra-platform/pulls?q=is%3Apr+is%3Aopen)
@@ -38,9 +39,9 @@ GitHub Issues are the single source of truth. The links below display the curren
 
 ## State policy
 
-- **Backlog:** open, unassigned. Check dependency readiness before claiming.
+- **Backlog:** open, unassigned, without the `in progress` label. Check dependency readiness before claiming.
 - **Claimed:** open, assigned to a contributor; add a comment with planned approach.
-- **In progress:** claimed with a linked draft PR or progress comment.
+- **In progress:** labeled `in progress`, with a linked draft PR or progress comment. The label also reserves assistant-led work without assigning it personally to the maintainer.
 - **Blocked:** comment with dependency/decision and next step; do not close.
 - **Review:** ready-for-review linked PR and acceptance checklist.
 - **Done:** close as completed only after merged code and verified acceptance evidence (or reviewed documentation for documentation-only tasks).
