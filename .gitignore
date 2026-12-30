@@ -6,3 +6,7 @@ target/
 .env
 *.jfr
 *.hprof
+console/node_modules/
+console/dist/
+console/.angular/
+enterprise/src/main/resources/web/console/
