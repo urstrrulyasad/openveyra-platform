@@ -40,6 +40,15 @@ def main():
             server=launch(p,log)
             result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
             expect(any(x["latest"]["instanceId"]==identifier for x in result),"telemetry persists across restart")
-            print("10 enterprise integration checks passed",flush=True)
+            # Persistence and capacity are verified with durable per-instance history.
+            for _ in range(65):
+                expect(request(p,"/api/v1/metrics",INGEST,json.dumps(payload).encode())[0]==204,"bounded history ingest")
+            result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
+            expect(len(next(x for x in result if x["latest"]["instanceId"]==identifier)["history"])==60,"PostgreSQL retention by instance")
+            for _ in range(64-len(result)):
+                assert request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())[0]==204
+            expect(len(json.loads(request(p,"/api/v1/instances",READ)[1])["instances"])==64,"bounded PostgreSQL fleet")
+            expect(request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())[0]==429,"reject new instance above capacity")
+            print("Enterprise integration checks including bounded history and fleet passed",flush=True)
         finally: stop(child);stop(server)
 if __name__=="__main__":main()
