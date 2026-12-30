@@ -1,0 +1,16 @@
+image: {repository: openveyra, tag: test, pullPolicy: Never}
+existingSecret: openveyra-fixture
+publicOrigin: https://localhost:8443
+hostHeader: localhost:8443
+oidc:
+  issuer: https://issuer.invalid
+  jwksUri: https://issuer.invalid/jwks
+  audience: openveyra-ci
+  tenants: ci
+network:
+  ingressNamespace: default
+  ingressPodLabels: {app: synthetic-client}
+  databaseNamespace: default
+  databasePodLabels: {app: postgres}
+  oidcNamespace: default
+  oidcPodLabels: {app: synthetic-issuer}
