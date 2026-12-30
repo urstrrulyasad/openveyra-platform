@@ -1,0 +1,6 @@
+apiVersion: v2
+name: openveyra
+description: Experimental OpenVeyra enterprise collector and Angular console
+type: application
+version: 0.1.0
+appVersion: "0.1.0-SNAPSHOT"
