@@ -120,7 +120,7 @@ public final class OpenVeyraCli {
     }
 
     private static int handleStudio(String[] args, java.io.PrintStream out) {
-        String port = optionValue(args, "--port", "8080");
+        String port = optionValue(args, "--port", System.getProperty("openveyra.port", "8080"));
         String url = "http://127.0.0.1:" + port + "/console/index.html";
         out.println("OpenVeyra Studio URL: " + url);
         try {
