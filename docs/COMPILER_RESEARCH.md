@@ -1,0 +1,7 @@
+# Advanced compiler research feasibility
+
+Keep upstream HotSpot as baseline. The first available experiments use JMH, JFR, GC, CDS and JDK 25 Leyden caching. Evaluate upstream C1/C2 compilation behavior and, separately, publicly licensed Graal/JVMCI support only if target JDK/architecture and license are reviewed. Measure compilation time, warm-up, startup, steady-state throughput, CPU, memory and p99 with representative workloads; compare to stock HotSpot and confidence intervals across independent repetitions.
+
+Distributed compilation is not an implementation commitment. Remote compilation adds classpath/version compatibility, network latency, compiler-server capacity, cache invalidation, trust of generated code, isolation and confidentiality risks. A feasibility spike must use synthetic bytecode, authenticated transport, version/CPU-feature pinning, sandboxed compilation and explicit rollback to local compilation. First quantify whether compilation CPU is a meaningful bottleneck and whether upstream facilities address it. Do not import or reproduce Azul's proprietary C4/Falcon/ReadyNow/Prime compiler systems. No claim of equivalence or performance gain.
+
+Resources required: separate research maintainer, compatible JDK builds, reproducible representative benchmark, isolated compiler server/client test environment, security threat review and license review. No estimate of staffing, cost or schedule is defensible before a measured baseline; prioritize upstream contribution over a hard fork.
