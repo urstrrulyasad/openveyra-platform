@@ -1,10 +1,10 @@
 name: OpenJDK source provenance and experimental builds
 on:
   pull_request:
-    paths: ['runtime/**', '.github/workflows/openjdk-source.yml']
+    paths: ['runtime/**', 'tests/test_openjdk_source.py', '.github/workflows/openjdk-source.yml']
   push:
     branches: [main]
-    paths: ['runtime/**', '.github/workflows/openjdk-source.yml']
+    paths: ['runtime/**', 'tests/test_openjdk_source.py', '.github/workflows/openjdk-source.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        java: ['21', '25']
+        java: ['8', '11', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - run: bash -n runtime/build-openjdk.sh
