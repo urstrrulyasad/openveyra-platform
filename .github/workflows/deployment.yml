@@ -1,0 +1,17 @@
+name: Container and Kubernetes deployment acceptance
+on:
+  pull_request:
+    paths: ['deploy/**','.dockerignore','.github/workflows/deployment.yml']
+  push:
+    branches: [main]
+    paths: ['deploy/**','.dockerignore','.github/workflows/deployment.yml']
+permissions:
+  contents: read
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: kind version && helm version && kubectl version --client && docker version
+      - run: bash deploy/cluster-smoke.sh
