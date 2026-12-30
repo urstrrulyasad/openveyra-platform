@@ -2,7 +2,7 @@
 
 **Open-source enterprise Java, without a mandatory subscription.**
 
-> **Status: planning / pre-alpha.** Development has started in [draft PR #21](https://github.com/urstrrulyasad/openveyra-platform/pull/21), with a locally tested telemetry agent proof of concept. This is not a production-ready JVM. OpenVeyra is a provisional name pending final brand clearance.
+> **Status: runnable local monitoring MVP / pre-alpha.** [PR #21](https://github.com/urstrrulyasad/openveyra-platform/pull/21) is merged into main. [CI run #22](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52713200734) passed Java 17, 21, and 25. This is not a production-ready JVM. OpenVeyra is a provisional name pending final brand clearance.
 
 ## Start here
 
@@ -11,6 +11,16 @@
 - [Contribution guide](CONTRIBUTING.md) — how to claim, build, test and submit work
 - [Proposed architecture](docs/ARCHITECTURE.md)
 - [Available tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-label%3A%22in+progress%22) | [Completed tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
+
+## Run it locally
+
+Requires a full JDK 17+ and Python 3. On Bash (Linux/macOS/WSL):
+
+```sh
+bash scripts/run-demo.sh
+```
+
+Open the displayed local URL, enter the generated read token, and inspect real JVM metrics. See [Quickstart](docs/QUICKSTART.md). The collector is loopback-only and memory-backed; enterprise Spring Boot, Angular, PostgreSQL, customized JDK, runtime security and AI remain planned.
 
 ## Planned capabilities
 
