@@ -1,0 +1,23 @@
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+replicaCount: 1
+existingSecret: ""
+publicOrigin: ""
+hostHeader: ""
+oidc:
+  issuer: ""
+  jwksUri: ""
+  audience: ""
+  tenants: ""
+network:
+  ingressNamespace: ""
+  ingressPodLabels: {}
+  databaseNamespace: ""
+  databasePodLabels: {}
+  oidcNamespace: ""
+  oidcPodLabels: {}
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 512Mi}
