@@ -1,0 +1,35 @@
+{{- if or (not .Values.network.ingressNamespace) (not .Values.network.ingressPodLabels) (not .Values.network.databaseNamespace) (not .Values.network.databasePodLabels) (not .Values.network.oidcNamespace) (not .Values.network.oidcPodLabels) }}
+{{- fail "Explicit nonempty ingress, database and OIDC namespace/pod selectors required" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: openveyra, app.kubernetes.io/instance: {{ .Release.Name | quote }}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.network.ingressNamespace | quote }}}
+          podSelector:
+            matchLabels: {{- toYaml .Values.network.ingressPodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.network.databaseNamespace | quote }}}
+          podSelector:
+            matchLabels: {{- toYaml .Values.network.databasePodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.network.oidcNamespace | quote }}}
+          podSelector:
+            matchLabels: {{- toYaml .Values.network.oidcPodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 443}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
