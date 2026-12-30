@@ -240,8 +240,8 @@
       "testRequirements": "Per-major build + Maven/Gradle + jtreg tier1.",
       "securityImpact": "Quarterly upstream security patch tracking required.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "All 5 official upstream GA tags & peeled SHAs resolved & validated via validate_build_registry.py --require-pinned (8u514-ga, 11.0.33.1-ga, 17.0.21.1-ga, 21.0.13.1-ga, 25.0.5.1-ga) in build/config/jdk-versions.yaml & runtime/sources.tsv. Native Linux source compilation pending runner.",
-      "blockers": "Boot JDK matrix & CI build budget.",
+      "evidence": "All 5 official upstream GA tags & peeled SHAs resolved & validated via validate_build_registry.py --require-pinned (8u514-ga, 11.0.33.1-ga, 17.0.21.1-ga, 21.0.13.1-ga, 25.0.5.1-ga) in build/config/jdk-versions.yaml & runtime/sources.tsv. Native Linux source compilation pending runner. Native JDK 17 Linux compilation and smoke succeeded in run 52820278476, job 163505247361. JDK 8 configure flag corrected; five-major native matrix running in 52821939699.",
+      "blockers": "Native Linux JDK 8/11 and final five-major matrix results, qualification, patch queues and secure release gates.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -354,8 +354,8 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "pom.xml + 8 workflows in .github/workflows/. GitHub Pages workflow and branded public documentation merged in PR #34; Pages deployment run 52820342092 passed. Native Linux Community engineering-preview workflow added for all five JDK majors; matrix run and draft not yet verified.",
-      "blockers": "Missing Windows/DEB/signing CI jobs.",
+      "evidence": "Maven/agent, PostgreSQL, OIDC and Angular workflows. GitHub Pages PR #34 and deployment run 52820342092 passed. Linux bundled fixture matrix PR #33 merged and passed all five JDKs. Native Linux Community candidate workflow proposed PR #36 (validation only passed; no draft). Windows development MSI/Burn matrix PR #37 and Angular security dependency update PR #38 in review.",
+      "blockers": "Native Community candidate packaging, Windows matrix, production release signing and independently qualified builds remain pending.",
       "contributionReadiness": "ready"
     },
     {
@@ -425,13 +425,13 @@
       "estimatedDays": 14,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Clean Debian 12 / Ubuntu 22.04/24.04 dpkg install/upgrade/rollback/purge with zero external dependencies.",
       "testRequirements": "Linux CI runner dpkg/systemd lifecycle tests.",
       "securityImpact": "Non-root user, hardened systemd unit, GPG signing.",
       "performanceImpact": "None on Java workloads.",
-      "evidence": "Takeover 2026-12-30: PR #32 run 52812808400 built/installed JDK 8 development DEB fixture; doctor correctly rejected missing app JDK (exit 2). CI now explicitly expects fixture failure and labels artifacts, covers all five majors. Linux release/package-only fail closed until verified runtime inputs are consumed.",
-      "blockers": "Native compiled OpenJDK + private runtime, standalone physical bundling, clean VM lifecycle, signing.",
+      "evidence": "PR #33 merged at 2c27000. GitHub Actions run 52821588232 passed physically bundled DEB installation, live selected JDK and private runtime probes, doctor, H2/Studio and purge for 8/11/17/21/25. Vendor development fixtures only; no release qualification. Candidate native-source workflow proposed in PR #36.",
+      "blockers": "Native source-built package matrix, secure patched source baselines, signing, clean-machine upgrades/coexistence and complete lifecycle qualification.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1387,13 +1387,13 @@
       "estimatedDays": 10,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Clean offline Windows install, java/javac, Studio launch, repair, upgrade, rollback, uninstall pass.",
       "testRequirements": "Clean Windows VM installer lifecycle matrix.",
       "securityImpact": "Authenticode signature required for production release.",
       "performanceImpact": "Offline install size bounded.",
-      "evidence": "No Burn EXE bootstrapper generated yet. build.ps1 explicitly rejects EXE instead of silently returning MSI or app-image.",
-      "blockers": "Requires WiX Toolset (admin/NetFx3 or windows-2022 CI) and compiled Windows OpenJDK.",
+      "evidence": "PR #37 implements an actual bundled Windows MSI and offline WiX Burn EXE path, not an app-image; initial Windows MSI builds succeeded but WiX 5 renamed its Burn extension, corrected in 9fcbc63. Five-target MSI/EXE install/uninstall matrix awaiting rerun.",
+      "blockers": "Windows native OpenJDK sources, successful Burn/installer matrix, service configuration, side-by-side upgrade tests, signing and qualification.",
       "contributionReadiness": "blocked_by_infra"
     },
     {
