@@ -6,6 +6,8 @@
 
 ## Start here
 
+- [OpenVeyra website and documentation](https://urstrrulyasad.github.io/openveyra-platform/) — installation, downloads, security and contribution guides (publish via the Pages workflow).
+
 - [Implementation roadmap](ROADMAP.md) — release gates and scope
 - [Live issue tracker and backlog index](STATUS.md) — choose work and follow completion
 - [Contribution guide](CONTRIBUTING.md) — how to claim, build, test and submit work
