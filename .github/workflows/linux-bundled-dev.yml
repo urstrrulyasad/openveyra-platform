@@ -1,7 +1,7 @@
 name: Linux physically bundled development package
 on:
   pull_request:
-    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
+    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'scripts/fetch_dev_jdk.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,23 +11,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jdk: ['8', '21']
+        jdk: ['8', '11', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/test_dev_runtime_packaging.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.jdk }}
-      - run: echo "APP_JDK_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Download pristine development JDK archives (not runner truststore symlinks)
+        run: |
+          python3 scripts/fetch_dev_jdk.py "${{ matrix.jdk }}" "$RUNNER_TEMP/ov-app"
+          echo "APP_JDK_HOME=$RUNNER_TEMP/ov-app" >> "$GITHUB_ENV"
+          if [[ "${{ matrix.jdk }}" == 21 ]]; then
+            echo "OV_MGMT_JDK=$RUNNER_TEMP/ov-app" >> "$GITHUB_ENV"
+          else
+            python3 scripts/fetch_dev_jdk.py 21 "$RUNNER_TEMP/ov-jdk21"
+            echo "OV_MGMT_JDK=$RUNNER_TEMP/ov-jdk21" >> "$GITHUB_ENV"
+          fi
       - name: Create separate relocatable management runtime
         run: |
-          jlink --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata \
+          "$OV_MGMT_JDK/bin/jlink" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata \
             --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/ov-management"
           echo "OV_MGMT_RUNTIME=$RUNNER_TEMP/ov-management" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
@@ -53,8 +58,7 @@ jobs:
           install="/opt/openveyra/jdk-$major"
           package="openveyra-$major"
           launch="/usr/local/bin/$package"
-          port=18021
-          if [[ "$major" == 8 ]]; then port=18088; fi
+          port="$(python3 scripts/validate_build_registry.py --jdk-version "$major" | python3 -c 'import json,sys; print(json.load(sys.stdin)["defaultPort"])')"
           server_pid=""
           cleanup() {
             rc=$?

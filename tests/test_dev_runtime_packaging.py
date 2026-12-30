@@ -8,6 +8,7 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from stage_dev_runtimes import MAJORS, MODULES, major, stage, validate_tree
+from fetch_dev_jdk import select_package
 
 
 class StageTest(unittest.TestCase):
@@ -37,6 +38,17 @@ class StageTest(unittest.TestCase):
         javac.write_text(f"#!/bin/sh\necho 'javac {version}'\n")
         for path in (java, javac):
             path.chmod(0o755)
+
+    def test_pristine_archive_metadata_is_origin_and_checksum_constrained(self):
+        row = {"binary": {"os": "linux", "architecture": "x64", "image_type": "jdk",
+                          "package": {"link": "https://github.com/adoptium/temurin21-binaries/releases/download/test/test.tar.gz",
+                                      "checksum": "a" * 64}}}
+        self.assertEqual(select_package([row], 21)[1], "a" * 64)
+        with self.assertRaises(ValueError):
+            select_package([row], 8)
+        row["binary"]["package"]["checksum"] = "not-a-checksum"
+        with self.assertRaises(ValueError):
+            select_package([row], 21)
 
     def test_selected_jdk_majors(self):
         for value in MAJORS:
