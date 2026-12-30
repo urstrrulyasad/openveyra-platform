@@ -48,7 +48,7 @@ def main():
             result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
             expect(len(next(x for x in result if x["latest"]["instanceId"]==identifier)["history"])==60,"PostgreSQL retention by instance")
             for _ in range(64-len(result)):
-                status, body = request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())
+                status, body, _ = request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())
                 expect(status==204, f"fleet fill ingest: HTTP {status}, {body!r}")
             expect(len(json.loads(request(p,"/api/v1/instances",READ)[1])["instances"])==64,"bounded PostgreSQL fleet")
             expect(request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())[0]==429,"reject new instance above capacity")
