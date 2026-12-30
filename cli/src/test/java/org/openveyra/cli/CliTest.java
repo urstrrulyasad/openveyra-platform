@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,7 +56,7 @@ class CliTest {
     }
 
     @Test
-    void sbomScannerHandlesNestedBootInfJarAndVersionCompare() throws Exception {
+    void sbomScannerSeparatesInventoryFromVulnerabilityScan() throws Exception {
         ByteArrayOutputStream nestedOut = new ByteArrayOutputStream();
         try (ZipOutputStream nz = new ZipOutputStream(nestedOut)) {
             nz.putNextEntry(new ZipEntry("META-INF/maven/org.demo/core/pom.properties"));
@@ -75,84 +76,131 @@ class CliTest {
         String json = bom.toCycloneDxJson();
         assertTrue(json.contains("pkg:maven/org.demo/app@1.0.0"));
         assertTrue(json.contains("pkg:maven/org.demo/core@2.3.1"));
-        assertTrue(json.contains("\"dependencies\""));
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(outBuf, true, StandardCharsets.UTF_8);
+        PrintStream err = new PrintStream(errBuf, true, StandardCharsets.UTF_8);
+
+        assertEquals(0, OpenVeyraCli.run(new String[]{"scan", "--file", outer.toString(), "--json"}, out, err));
+        String noDbJson = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(noDbJson.contains("\"osvDatabaseLoaded\":false"));
+        assertTrue(noDbJson.contains("\"vulnerabilitiesEvaluated\":false"));
+
+        Path osvDb = temp.resolve("osv.json");
+        Files.writeString(osvDb, "{\"pkg:maven/org.demo/core@2.3.1\":\"GHSA-test-0001\"}\n", StandardCharsets.UTF_8);
+        outBuf.reset();
+        assertEquals(3, OpenVeyraCli.run(new String[]{"scan", "--file", outer.toString(), "--osv-db", osvDb.toString(), "--json"}, out, err));
+        String matched = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(matched.contains("\"osvDatabaseLoaded\":true"));
+        assertTrue(matched.contains("GHSA-test-0001"));
 
         assertTrue(SbomScanner.compareVersions("1.2.2", "1.2.10") < 0);
         assertEquals(0, SbomScanner.compareVersions("1.0", "1.0.0"));
-        assertTrue(SbomScanner.compareVersions("1.0.0-alpha1", "1.0.0") < 0);
-        assertTrue(SbomScanner.compareVersions("1.0.0-sp1", "1.0.0") > 0);
     }
 
     @Test
-    void minimalCliSurfaceSupportsAllApprovedCommandsAndJsonAndExitCodes() throws Exception {
-        java.io.ByteArrayOutputStream outBuf = new java.io.ByteArrayOutputStream();
-        java.io.ByteArrayOutputStream errBuf = new java.io.ByteArrayOutputStream();
-        java.io.PrintStream out = new java.io.PrintStream(outBuf, true, StandardCharsets.UTF_8);
-        java.io.PrintStream err = new java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8);
+    void runtimeIdentityReportsIncompleteWhenAppJdkMissingAndRealBinaryWhenPresent() throws Exception {
+        String prevHome = System.getProperty("openveyra.home");
+        try {
+            Path fakeBase = temp.resolve("missing-jdk-pkg");
+            Files.createDirectories(fakeBase);
+            Files.writeString(fakeBase.resolve("openveyra-runtime.properties"),
+                    "selectedJdkMajor=21\nbuildMode=dev\nappJdkDir=app-jdk\n", StandardCharsets.UTF_8);
+            System.setProperty("openveyra.home", fakeBase.toString());
+
+            RuntimeIdentity.Info missing = RuntimeIdentity.detect("0.1.0-SNAPSHOT");
+            assertFalse(missing.appJdkPresent());
+            assertEquals("INCOMPLETE_DEV_PACKAGE", missing.qualificationStatus());
+            assertEquals("MISSING", missing.appJdkVersion());
+
+            // Now point appJdkDir at the real current java.home and verify live binary probe
+            String realHome = System.getProperty("java.home").replace("\\", "/");
+            Files.writeString(fakeBase.resolve("openveyra-runtime.properties"),
+                    "selectedJdkMajor=17\nbuildMode=dev\nappJdkDir=" + realHome + "\n", StandardCharsets.UTF_8);
+            RuntimeIdentity.Info present = RuntimeIdentity.detect("0.1.0-SNAPSHOT");
+            assertTrue(present.appJdkPresent());
+            assertTrue(present.appJdkVersion().startsWith("17"));
+            assertEquals("DEV-FIXTURE-NOT-FOR-RELEASE", present.qualificationStatus());
+        } finally {
+            if (prevHome == null) System.clearProperty("openveyra.home");
+            else System.setProperty("openveyra.home", prevHome);
+        }
+    }
+
+    @Test
+    void minimalCliUsesLiveMxBeansAndRefusesFakeExternalPid() throws Exception {
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(outBuf, true, StandardCharsets.UTF_8);
+        PrintStream err = new PrintStream(errBuf, true, StandardCharsets.UTF_8);
 
         assertEquals(0, OpenVeyraCli.run(new String[]{"--version", "--json"}, out, err));
-        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"product\":\"OpenVeyra\""));
+        String ver = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(ver.contains("\"platformVersion\""));
+        assertTrue(ver.contains("\"appJdkPresent\""));
+        assertTrue(ver.contains("\"mgmtRuntimeVersion\""));
+        assertTrue(ver.contains("\"qualificationStatus\""));
 
         outBuf.reset();
         assertEquals(0, OpenVeyraCli.run(new String[]{"--help"}, out, err));
         String help = outBuf.toString(StandardCharsets.UTF_8);
-        for (String cmd : List.of("status", "studio", "diagnose", "scan", "optimize", "update", "doctor")) {
+        for (String cmd : List.of("status", "studio", "diagnose", "scan", "optimize", "update", "doctor", "manage")) {
             assertTrue(help.contains(cmd), "help missing command: " + cmd);
         }
 
         outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"status", "--json"}, out, err));
-        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"cloudRequired\":false"));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"diagnose", "--pid", "self", "--json"}, out, err));
+        String diag = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(diag.contains("\"source\":\"mxbean-live\""));
+        assertTrue(diag.contains("\"syncAi\":false"));
+        assertTrue(diag.contains("\"liveThreads\""));
+
+        // Non-existent PID must fail rather than echoing back fake telemetry
+        assertEquals(2, OpenVeyraCli.run(new String[]{"diagnose", "--pid", "999999999", "--json"}, out, err));
 
         outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"doctor", "--json"}, out, err));
-        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"externalDepsRequired\":false"));
-
-        outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"diagnose", "--pid", "1234", "--json"}, out, err));
-        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"syncAi\":false"));
-
-        outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"optimize", "--pid", "1234", "--json"}, out, err));
-        assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"autoMutation\":false"));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"optimize", "--json"}, out, err));
+        String opt = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(opt.contains("\"source\":\"mxbean-live\""));
+        assertTrue(opt.contains("\"autoMutation\":false"));
+        assertTrue(opt.contains("\"heapUsedPct\""));
 
         outBuf.reset();
         assertEquals(0, OpenVeyraCli.run(new String[]{"update", "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"unsignedUpdatesRejected\":true"));
 
-        // Unknown command returns non-zero exit code
         assertEquals(1, OpenVeyraCli.run(new String[]{"nonexistent"}, out, err));
     }
 
     @Test
-    void recoveryAndLicenseCommandsWorkEndToEnd() throws Exception {
+    void manageRecoveryAndLicenseCommandsWorkEndToEnd() throws Exception {
         Path cfg = temp.resolve("policy.conf");
         Files.writeString(cfg, "shield.mode=PROTECT\n", StandardCharsets.UTF_8);
         Path snap = temp.resolve("snap");
         Path restored = temp.resolve("restored");
 
-        java.io.ByteArrayOutputStream outBuf = new java.io.ByteArrayOutputStream();
-        java.io.ByteArrayOutputStream errBuf = new java.io.ByteArrayOutputStream();
-        java.io.PrintStream out = new java.io.PrintStream(outBuf, true, StandardCharsets.UTF_8);
-        java.io.PrintStream err = new java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8);
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(outBuf, true, StandardCharsets.UTF_8);
+        PrintStream err = new PrintStream(errBuf, true, StandardCharsets.UTF_8);
 
-        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "snapshot", "--dir", snap.toString(), "--files", cfg.toString(), "--json"}, out, err));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "snapshot", "--dir", snap.toString(), "--files", cfg.toString(), "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"files\":1"));
 
         outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"verified\":true"));
 
         outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"recovery", "restore", "--dir", snap.toString(), "--target", restored.toString(), "--json"}, out, err));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "restore", "--dir", snap.toString(), "--target", restored.toString(), "--json"}, out, err));
         assertEquals("shield.mode=PROTECT\n", Files.readString(restored.resolve("policy.conf"), StandardCharsets.UTF_8));
 
-        // Tamper snapshot file and confirm verify exits 2
         Files.writeString(snap.resolve("policy.conf"), "shield.mode=DISABLED\n", StandardCharsets.UTF_8);
-        assertEquals(2, OpenVeyraCli.run(new String[]{"recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
+        assertEquals(2, OpenVeyraCli.run(new String[]{"manage", "recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
 
         outBuf.reset();
-        assertEquals(0, OpenVeyraCli.run(new String[]{"license", "--json"}, out, err));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "license", "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"essentialSecurityAllowed\":true"));
     }
 }

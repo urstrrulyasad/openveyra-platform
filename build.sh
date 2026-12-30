@@ -44,8 +44,15 @@ echo "  Role 3 - Mgmt Runtime : Private JDK 17+ jlink runtime (never overrides J
 echo "  DEB package name      : $DEBPACKAGENAME"
 echo "  Default service port  : $DEFAULTPORT"
 
-if [[ "$MODE" == "release" || "$MODE" == "package-only" ]]; then
-  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in $MODE mode" >&2; exit 1; }
+if [[ "$MODE" == "release" ]]; then
+  if [[ "$FORMAT" != "deb" ]]; then
+    echo "ERROR: release mode requires --format deb (not '$FORMAT')" >&2
+    exit 1
+  fi
+  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in release mode" >&2; exit 1; }
+fi
+if [[ "$MODE" == "package-only" ]]; then
+  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in package-only mode" >&2; exit 1; }
 fi
 if [[ "$MODE" == "source" ]]; then
   bash "$ROOT/runtime/build-openjdk.sh" "$MAJOR" build "$OUTPUT_DIR/jdk-runtime" "$PINNEDCOMMIT"
