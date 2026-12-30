@@ -11,10 +11,10 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 11 |
+| `IMPLEMENTED` | 17 |
 | `NOT STARTED` | 19 |
 | `RESEARCH REQUIRED` | 2 |
-| `VERIFIED` | 11 |
+| `VERIFIED` | 5 |
 
 ## Evidence-Based Readiness Metrics
 
@@ -22,13 +22,13 @@
 
 | Metric | Value |
 |---|---:|
-| `verifiedCompletionPct` | 23.4% |
+| `verifiedCompletionPct` | 10.6% |
 | `implementationOrHigherPct` | 46.8% |
-| `securityVerificationPct` | 40.0% |
-| `javaRuntimeVerificationPct` | 33.3% |
-| `communityVerificationPct` | 26.2% |
+| `securityVerificationPct` | 10.0% |
+| `javaRuntimeVerificationPct` | 0.0% |
+| `communityVerificationPct` | 11.9% |
 | `enterpriseVerificationPct` | 10.5% |
-| `bankingVerificationPct` | 22.2% |
+| `bankingVerificationPct` | 0.0% |
 | `windowsPackagingVerificationPct` | 0.0% |
 | `linuxPackagingVerificationPct` | 0.0% |
 | `releaseReadyPct` | 0.0% |
@@ -52,7 +52,7 @@
 | Phase 12 | 28.0 |
 | Phase 13 | 70.0 |
 
-## Verified / Release Ready Tasks (11)
+## Verified / Release Ready Tasks (5)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -61,24 +61,24 @@
 | `OV-OPT-001` | 3 | OpenVeyra Optimize | Community | P0 | 0 | `VERIFIED` | — | Redacted local JFR recording, thread-state and deadlock capture, pool saturation alerts (legacy OV-008). |
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
-| `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `VERIFIED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
-| `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `VERIFIED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
-| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `VERIFIED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
-| `OV-SENTINEL-001` | 4 | OpenVeyra Sentinel | Community | P0 | 22 | `VERIFIED` | — | Deterministic PDP/PEP engine: default-deny capability tokens, strict schema/argument validation, replay-protected nonces, execution budgets, emergency kill switch, tamper-evident SHA-256 hash-chained audit log. |
-| `OV-VAULT-001` | 4 | OpenVeyra Vault | Community | P0 | 12 | `VERIFIED` | — | Local AES-256-GCM encrypted credential vault with OS-protected key binding, scoped brokering, secret redaction, manual rotation, and JKS/PKCS#12 compatibility. |
-| `OV-UPDATE-001` | 4 | OpenVeyra Secure Update | Community | P0 | 14 | `VERIFIED` | — | Ed25519 signed update manifest verifier, SHA-256 bundle check, downgrade protection, key revocation list, atomic staging and rollback. |
 
-## In Progress / Implemented / In Review (11)
+## In Progress / Implemented / In Review (17)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
 | `OV-JDK-001` | 1 | OpenVeyra Runtime | Community | P0 | 12 | `IMPLEMENTED` | — | Pinned OpenJDK 21 and 25 Linux amd64 source-build pipeline with OpenVeyra vendor branding flags and jtreg tier1 smoke verification. |
+| `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `IMPLEMENTED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
+| `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
 | `OV-RELEASE-001` | 1 | Release Engineering | shared | P0 | 4 | `IMPLEMENTED` | — | Maven multi-module build & GitHub Actions CI across JDK 8/11/17/21/25, unit tests, PostgreSQL, Angular, and optional Kind (legacy OV-002). |
+| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `IMPLEMENTED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |
 | `OV-OBS-001` | 3 | OpenVeyra Observe | Community | P0 | 12 | `IMPLEMENTED` | — | Expand Java 17+ TelemetryAgent with atomic health counters, metaspace/non-heap/direct-buffer metrics, OpenTelemetry OTLP export, and Prometheus endpoint. |
 | `OV-OPT-002` | 3 | OpenVeyra Optimize | Community | P1 | 12 | `IMPLEMENTED` | OV-JDK-002 | Multi-workload JMH synthetic banking benchmarks, regression analyzer, and dedicated-hardware baselines (legacy OV-012). |
 | `OV-OPT-003` | 3 | OpenVeyra Optimize | shared | P1 | 16 | `IMPLEMENTED` | OV-OPT-001, OV-OPT-002, OV-SENTINEL-001 | Deterministic Observe->Analyze->Recommend->Validate->Authorize->Apply->Verify->Rollback tuning engine (legacy OV-013). |
 | `OV-OPT-004` | 3 | OpenVeyra Optimize | shared | P1 | 14 | `IMPLEMENTED` | OV-OPT-002 | Automated AppCDS / JDK 25 JEP 514 AOT cache lifecycle: train, SHA-bind to JDK+classpath, verify, ship, rollback (legacy OV-014). |
+| `OV-SENTINEL-001` | 4 | OpenVeyra Sentinel | Community | P0 | 22 | `IMPLEMENTED` | — | Deterministic PDP/PEP engine: default-deny capability tokens, strict schema/argument validation, replay-protected nonces, execution budgets, emergency kill switch, tamper-evident SHA-256 hash-chained audit log. |
+| `OV-VAULT-001` | 4 | OpenVeyra Vault | Community | P0 | 12 | `IMPLEMENTED` | — | Local AES-256-GCM encrypted credential vault with OS-protected key binding, scoped brokering, secret redaction, manual rotation, and JKS/PKCS#12 compatibility. |
+| `OV-UPDATE-001` | 4 | OpenVeyra Secure Update | Community | P0 | 14 | `IMPLEMENTED` | — | Ed25519 signed update manifest verifier, SHA-256 bundle check, downgrade protection, key revocation list, atomic staging and rollback. |
 | `OV-SHIELD-001` | 5 | OpenVeyra Shield | Community | P0 | 12 | `IMPLEMENTED` | — | Java-native CycloneDX 1.5/SPDX SBOM supporting nested BOOT-INF/WEB-INF/APP-INF JARs and live periodic class-loading reachability (legacy OV-010). |
 | `OV-SHIELD-002` | 5 | OpenVeyra Shield | Community | P0 | 10 | `IMPLEMENTED` | OV-SHIELD-001, OV-UPDATE-001 | Java-native offline OSV matcher supporting ECOSYSTEM/SEMVER ranges, VEX export, expired/expiring review tracking, and read-only remediation (legacy OV-011). |
 | `OV-AI-001` | 6 | OpenVeyra Intelligence | Community | P1 | 18 | `IMPLEMENTED` | OV-SENTINEL-001, OV-VAULT-001 | Provider-independent BYOAI gateway (OpenAI, Anthropic, Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Azure OpenAI, AWS Bedrock, Ollama, LM Studio, llama.cpp, custom OpenAI-compatible) with typed DTOs, budgets, timeouts, no unauthorized cloud fallback (legacy OV-016). |

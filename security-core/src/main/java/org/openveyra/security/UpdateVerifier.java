@@ -11,11 +11,13 @@ import java.util.HexFormat;
 import java.util.Set;
 
 /**
- * Verifies Ed25519-signed update manifests with SHA-256 payload check,
- * expiry check, key revocation list, and monotonic downgrade protection.
- * Fail-closed: rejects unsigned, tampered, expired, downgraded, or revoked bundles.
+ * Verifies Ed25519-signed update manifests with length-prefixed canonicalization,
+ * product binding, SHA-256 payload check, expiry, key revocation, and anti-rollback sequence check.
+ * Fail-closed: rejects unsigned, tampered, expired, downgraded, wrong-product, or revoked bundles.
  */
 public final class UpdateVerifier {
+    public static final String EXPECTED_PRODUCT = "openveyra";
+
     public record Manifest(
             String product,
             long versionSequence,
@@ -26,9 +28,15 @@ public final class UpdateVerifier {
             String signatureBase64
     ) {
         public byte[] canonicalBytes() {
-            String s = product + "|" + versionSequence + "|" + versionLabel + "|"
-                    + keyId + "|" + payloadSha256.toLowerCase() + "|" + expiresAt.toEpochMilli();
+            // Length-prefixed encoding prevents delimiter confusion attacks.
+            String s = lp(product) + lp(Long.toString(versionSequence)) + lp(versionLabel)
+                    + lp(keyId) + lp(payloadSha256.toLowerCase()) + lp(Long.toString(expiresAt.toEpochMilli()));
             return s.getBytes(StandardCharsets.UTF_8);
+        }
+
+        private static String lp(String v) {
+            String safe = v == null ? "" : v;
+            return safe.length() + ":" + safe + ";";
         }
     }
 
@@ -45,6 +53,15 @@ public final class UpdateVerifier {
     public VerificationResult verify(Manifest manifest, byte[] payloadBytes, long installedSequence, Instant now) {
         if (manifest == null || payloadBytes == null) {
             return new VerificationResult(false, "missing manifest or payload");
+        }
+        if (!EXPECTED_PRODUCT.equals(manifest.product())) {
+            return new VerificationResult(false, "unexpected product identifier");
+        }
+        if (manifest.keyId() == null || !manifest.keyId().matches("[a-zA-Z0-9_.-]{1,64}")) {
+            return new VerificationResult(false, "invalid key identifier");
+        }
+        if (manifest.versionLabel() == null || !manifest.versionLabel().matches("[0-9A-Za-z._+-]{1,64}")) {
+            return new VerificationResult(false, "invalid version label");
         }
         if (revokedKeyIds.contains(manifest.keyId())) {
             return new VerificationResult(false, "signing key revoked");

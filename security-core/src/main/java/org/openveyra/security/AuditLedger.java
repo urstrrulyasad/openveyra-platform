@@ -11,8 +11,8 @@ import java.util.Objects;
 
 /**
  * Append-only, tamper-evident SHA-256 hash-chained audit ledger.
- * Detects modification, deletion, or reordering of any recorded entry.
- * External anchoring of headHash is supported for high-assurance deployments.
+ * Detects modification, deletion, reordering, and trailing truncation when verified
+ * against an anchored (expectedCount, expectedHeadHash).
  */
 public final class AuditLedger {
     public static final String GENESIS_HASH = "0".repeat(64);
@@ -27,6 +27,8 @@ public final class AuditLedger {
             String prevHash,
             String entryHash
     ) {}
+
+    public record Anchor(long count, String headHash) {}
 
     private final List<Entry> entries = new ArrayList<>();
     private String headHash = GENESIS_HASH;
@@ -50,12 +52,23 @@ public final class AuditLedger {
         return headHash;
     }
 
+    public synchronized Anchor anchor() {
+        return new Anchor(entries.size(), headHash);
+    }
+
     public synchronized List<Entry> snapshot() {
         return Collections.unmodifiableList(new ArrayList<>(entries));
     }
 
     public synchronized boolean verifyIntegrity() {
         return verifyChain(entries);
+    }
+
+    public synchronized boolean verifyAgainstAnchor(Anchor expected) {
+        if (expected == null) {
+            return false;
+        }
+        return verifyChain(entries, expected.count(), expected.headHash());
     }
 
     public static boolean verifyChain(List<Entry> chain) {
@@ -77,21 +90,42 @@ public final class AuditLedger {
         return true;
     }
 
+    /** Verifies both chain linkage and absence of trailing truncation against an external anchor. */
+    public static boolean verifyChain(List<Entry> chain, long expectedCount, String expectedHeadHash) {
+        if (chain.size() != expectedCount || expectedHeadHash == null) {
+            return false;
+        }
+        if (!verifyChain(chain)) {
+            return false;
+        }
+        String actualHead = chain.isEmpty() ? GENESIS_HASH : chain.get(chain.size() - 1).entryHash();
+        return MessageDigest.isEqual(
+                actualHead.getBytes(StandardCharsets.UTF_8),
+                expectedHeadHash.getBytes(StandardCharsets.UTF_8));
+    }
+
     private static String computeHash(long seq, long ts, String actor, String action, String decision, String detail, String prev) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            String canonical = seq + "|" + ts + "|" + actor + "|" + action + "|" + decision + "|" + detail + "|" + prev;
+            // Length-prefixed encoding prevents delimiter collision ambiguity.
+            String canonical = lp(Long.toString(seq)) + lp(Long.toString(ts))
+                    + lp(actor) + lp(action) + lp(decision) + lp(detail) + lp(prev);
             return HexFormat.of().formatHex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
 
+    private static String lp(String s) {
+        String v = s == null ? "" : s;
+        return v.length() + ":" + v + ";";
+    }
+
     private static String sanitize(String input, int maxLen) {
         if (input == null) {
             return "";
         }
-        String cleaned = input.replaceAll("[\\r\\n\\t|]", "_");
+        String cleaned = input.replaceAll("[\\r\\n\\t]", "_");
         return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
     }
 }

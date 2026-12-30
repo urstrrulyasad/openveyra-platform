@@ -12,6 +12,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -54,9 +56,15 @@ public class EnterpriseApplication {
     }
 
     @Bean
-    FleetStore fleetStore(DataSource dataSource, JdbcTemplate db, Environment env) {
+    FleetStore fleetStore(DataSource dataSource, JdbcTemplate db, PlatformTransactionManager txManager, Environment env) {
         String url = env.getProperty("spring.datasource.url", "jdbc:h2:file:./data/openveyra");
         boolean isPostgres = url.startsWith("jdbc:postgresql:");
+        if (isPostgres) {
+            String pwd = env.getProperty("spring.datasource.password", "");
+            if (pwd.isBlank()) {
+                throw new IllegalArgumentException("OPENVEYRA_DB_PASSWORD is required when using PostgreSQL");
+            }
+        }
         String locations = isPostgres ? "classpath:db/migration" : "classpath:db/migration-h2";
         Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
@@ -69,7 +77,7 @@ public class EnterpriseApplication {
         int maxInstances = parseInt(env, "OPENVEYRA_MAX_INSTANCES", 64, 1, 10_000);
         int maxHistory = parseInt(env, "OPENVEYRA_MAX_HISTORY", 60, 1, 1_000);
         int auditMaxRows = parseInt(env, "OPENVEYRA_AUDIT_MAX_ROWS", 10_000, 100, 1_000_000);
-        return new JdbcFleetStore(db, isPostgres, retentionMs, maxInstances, maxHistory, auditMaxRows);
+        return new JdbcFleetStore(db, new TransactionTemplate(txManager), isPostgres, retentionMs, maxInstances, maxHistory, auditMaxRows);
     }
 
     static int parseInt(Environment env, String key, int defaultValue, int min, int max) {
@@ -233,6 +241,7 @@ interface FleetStore {
 
 final class JdbcFleetStore implements FleetStore {
     private final JdbcTemplate db;
+    private final TransactionTemplate tx;
     private final boolean postgres;
     private final long retentionMs;
     private final int maxInstances;
@@ -241,7 +250,12 @@ final class JdbcFleetStore implements FleetStore {
     private final Object localLock = new Object();
 
     JdbcFleetStore(JdbcTemplate db, boolean postgres, long retentionMs, int maxInstances, int maxHistory, int auditMaxRows) {
+        this(db, null, postgres, retentionMs, maxInstances, maxHistory, auditMaxRows);
+    }
+
+    JdbcFleetStore(JdbcTemplate db, TransactionTemplate tx, boolean postgres, long retentionMs, int maxInstances, int maxHistory, int auditMaxRows) {
         this.db = db;
+        this.tx = tx;
         this.postgres = postgres;
         this.retentionMs = retentionMs;
         this.maxInstances = maxInstances;
@@ -254,9 +268,18 @@ final class JdbcFleetStore implements FleetStore {
         return postgres ? "postgresql" : "h2-embedded";
     }
 
+    private <T> T inTx(java.util.function.Supplier<T> work) {
+        synchronized (localLock) {
+            if (tx != null) {
+                return tx.execute(status -> work.get());
+            }
+            return work.get();
+        }
+    }
+
     @Override
     public boolean save(String tenant, Collector.Sample s) {
-        synchronized (localLock) {
+        return Boolean.TRUE.equals(inTx(() -> {
             if (postgres) {
                 db.execute("SELECT pg_advisory_xact_lock(73196021)");
             }
@@ -274,12 +297,12 @@ final class JdbcFleetStore implements FleetStore {
             pruneSamples(tenant, id);
             audit(tenant, "INGEST", "sample", id);
             return true;
-        }
+        }));
     }
 
     @Override
     public String snapshot(String tenant) {
-        synchronized (localLock) {
+        return inTx(() -> {
             if (postgres) {
                 db.execute("SELECT pg_advisory_xact_lock(73196021)");
             }
@@ -295,7 +318,7 @@ final class JdbcFleetStore implements FleetStore {
             }
             audit(tenant, "READ", "inventory", null);
             return result.toString();
-        }
+        });
     }
 
     @Override
