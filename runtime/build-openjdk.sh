@@ -2,9 +2,19 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 major="${1:-}"; mode="${2:-}"
-case "$major" in 21|25);; *) echo "Usage: $0 21|25 resolve|build [output] [expected-commit]" >&2; exit 2;; esac
+case "$major" in 8|11|17|21|25);; *) echo "Usage: $0 8|11|17|21|25 resolve (build currently supports 21|25)" >&2; exit 2;; esac
 IFS=$'\t' read -r version remote tag pinned < <(awk -F '\t' -v v="$major" '$1==v {print; exit}' "$root/runtime/sources.tsv")
-[[ "$version" == "$major" && "$remote" == "https://github.com/openjdk/jdk${major}u.git" && "$tag" =~ ^jdk-${major}\.[0-9.]+\+[0-9]+$ ]]
+# Accept exact upstream GA tags as well as numbered release-build tags.
+# Keep the repository and commit allowlist checks independent of tag syntax.
+if [[ "$major" == 8 ]]; then
+  tag_pattern='^jdk8u[0-9]+(-ga|-b[0-9]+)$'
+else
+  tag_pattern="^jdk-${major}\.[0-9]+(\.[0-9]+)*(-ga|\+[0-9]+)$"
+fi
+if [[ "$version" != "$major" || "$remote" != "https://github.com/openjdk/jdk${major}u.git" || ! "$tag" =~ $tag_pattern || ! "$pinned" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Invalid OpenJDK source manifest entry for JDK $major" >&2
+  exit 1
+fi
 resolve() {
   local refs commit
   refs="$(git ls-remote --exit-code "$remote" "refs/tags/$tag" "refs/tags/$tag^{}")"
@@ -15,6 +25,7 @@ resolve() {
 }
 if [[ "$mode" == resolve ]]; then resolve; exit; fi
 [[ "$mode" == build && $# == 4 ]] || { echo "Build requires exact SHA resolved and reviewed beforehand." >&2; exit 2; }
+case "$major" in 21|25);; *) echo "Native source build for JDK $major is not yet supported by this script" >&2; exit 2;; esac
 out="$(mkdir -p "$3" && cd "$3" && pwd)"
 expected="$4"
 [[ "$expected" =~ ^[0-9a-f]{40}$ && "$(resolve)" == "$expected" ]] || { echo 'Upstream tag changed or pin invalid' >&2; exit 1; }

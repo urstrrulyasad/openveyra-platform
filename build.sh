@@ -24,6 +24,8 @@ done
 
 [[ -n "$JDK_VERSION" ]] || { echo "Usage: ./build.sh --jdk-version <8|11|17|21|25> [--mode dev|package-only|source|release] [--format bundle|deb]" >&2; exit 2; }
 [[ -n "$OUTPUT_DIR" ]] || OUTPUT_DIR="$ROOT/target/dist/jdk${JDK_VERSION}"
+case "$MODE" in dev|package-only|source|release) ;; *) echo "ERROR: unsupported mode: $MODE" >&2; exit 2;; esac
+case "$FORMAT" in bundle|deb) ;; *) echo "ERROR: unsupported format: $FORMAT" >&2; exit 2;; esac
 
 REQ_FLAG=()
 [[ "$MODE" == "release" || "$MODE" == "source" ]] && REQ_FLAG=(--require-pinned)
@@ -44,18 +46,18 @@ echo "  Role 3 - Mgmt Runtime : Private JDK 17+ jlink runtime (never overrides J
 echo "  DEB package name      : $DEBPACKAGENAME"
 echo "  Default service port  : $DEFAULTPORT"
 
-if [[ "$MODE" == "release" ]]; then
-  if [[ "$FORMAT" != "deb" ]]; then
-    echo "ERROR: release mode requires --format deb (not '$FORMAT')" >&2
-    exit 1
-  fi
-  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in release mode" >&2; exit 1; }
+if [[ "$MODE" == "release" || "$MODE" == "package-only" ]]; then
+  echo "ERROR: Verified app-JDK archive and private management-runtime packaging is not yet implemented on Linux; refusing to generate a release or package-only artifact." >&2
+  exit 3
 fi
-if [[ "$MODE" == "package-only" ]]; then
-  [[ -n "$JDK_ARTIFACT" && -f "$JDK_ARTIFACT" ]] || { echo "ERROR: --jdk-artifact required in package-only mode" >&2; exit 1; }
+if [[ -n "$JDK_ARTIFACT" ]]; then
+  echo "ERROR: --jdk-artifact is not consumed by the current development/source build; refusing to ignore it." >&2
+  exit 3
 fi
 if [[ "$MODE" == "source" ]]; then
   bash "$ROOT/runtime/build-openjdk.sh" "$MAJOR" build "$OUTPUT_DIR/jdk-runtime" "$PINNEDCOMMIT"
+  echo "Source build only; no installer produced."
+  exit 0
 fi
 
 if [[ "$SKIP_MAVEN" != "1" ]]; then

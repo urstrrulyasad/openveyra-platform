@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        jdk: ['8', '17', '21', '25']
+        jdk: ['8', '11', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -61,15 +61,18 @@ jobs:
           cache: maven
       - run: mvn -B clean verify
       - run: bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven
-      - name: Clean Ubuntu DEB install/verify/purge smoke test
+      - name: Install incomplete DEV fixture, verify rejection, and purge
         run: |
+          trap 'sudo dpkg --purge "openveyra-${{ matrix.jdk }}"' EXIT
           sudo dpkg -i "target/dist/jdk${{ matrix.jdk }}/openveyra-${{ matrix.jdk }}_"*_amd64.deb
           "/usr/local/bin/openveyra-${{ matrix.jdk }}" --help
-          "/usr/local/bin/openveyra-${{ matrix.jdk }}" doctor
-          sudo dpkg --purge "openveyra-${{ matrix.jdk }}"
+          rc=0
+          "/usr/local/bin/openveyra-${{ matrix.jdk }}" doctor --json > doctor.json || rc=$?
+          test "$rc" -eq 2
+          python3 -c 'import json; d=json.load(open("doctor.json")); assert d["healthy"] is False and d["appJdkPresent"] is False and d["qualificationStatus"] == "INCOMPLETE_DEV_PACKAGE"'
       - uses: actions/upload-artifact@v4
         with:
-          name: openveyra-${{ matrix.jdk }}-linux-amd64-deb
+          name: DEV-INCOMPLETE-openveyra-${{ matrix.jdk }}-linux-amd64-deb
           path: target/dist/jdk${{ matrix.jdk }}/*.deb
           if-no-files-found: error
 
@@ -77,7 +80,7 @@ jobs:
     runs-on: windows-2022
     strategy:
       matrix:
-        jdk: ['8', '17', '21', '25']
+        jdk: ['8', '11', '17', '21', '25']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -93,6 +96,6 @@ jobs:
       - run: powershell -ExecutionPolicy Bypass -File build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format msi -SkipMaven
       - uses: actions/upload-artifact@v4
         with:
-          name: openveyra-jdk${{ matrix.jdk }}-windows-x64-msi
+          name: DEV-FIXTURE-openveyra-jdk${{ matrix.jdk }}-windows-x64-msi
           path: target/dist/jdk${{ matrix.jdk }}/*.msi
           if-no-files-found: error

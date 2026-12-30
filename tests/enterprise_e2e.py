@@ -8,7 +8,9 @@ demo=ROOT/"target/local/demo.jar"
 def port():
     with socket.socket() as s: s.bind(("127.0.0.1",0)); return s.getsockname()[1]
 def launch(p,log):
-    proc=subprocess.Popen(["java","-jar",str(jar)], env=dict(os.environ,OPENVEYRA_PORT=str(p),OPENVEYRA_INGEST_TOKEN=INGEST,OPENVEYRA_READ_TOKEN=READ),stdout=log,stderr=log)
+    # Exercise database retention/capacity rather than the independent HTTP flood limiter.
+    # Keep production defaults unchanged; the separate Shield tests cover rate enforcement.
+    proc=subprocess.Popen(["java","-jar",str(jar)], env=dict(os.environ,OPENVEYRA_PORT=str(p),OPENVEYRA_INGEST_TOKEN=INGEST,OPENVEYRA_READ_TOKEN=READ,OPENVEYRA_SHIELD_MAX_RPS="1000",OPENVEYRA_TENANT_RATE_LIMIT_PER_SEC="1000",OPENVEYRA_GLOBAL_RATE_LIMIT_PER_SEC="1000"),stdout=log,stderr=log)
     for _ in range(160):
         try:
             if request(p,"/health")[0]==200: return proc
@@ -46,7 +48,8 @@ def main():
             result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
             expect(len(next(x for x in result if x["latest"]["instanceId"]==identifier)["history"])==60,"PostgreSQL retention by instance")
             for _ in range(64-len(result)):
-                assert request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())[0]==204
+                status, body, _ = request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())
+                expect(status==204, f"fleet fill ingest: HTTP {status}, {body!r}")
             expect(len(json.loads(request(p,"/api/v1/instances",READ)[1])["instances"])==64,"bounded PostgreSQL fleet")
             expect(request(p,"/api/v1/metrics",INGEST,json.dumps(sample()).encode())[0]==429,"reject new instance above capacity")
             print("Enterprise integration checks including bounded history and fleet passed",flush=True)
