@@ -41,7 +41,10 @@ epoch="$(git -C "$tmp" show -s --format=%ct HEAD)"
 export SOURCE_DATE_EPOCH="$epoch"
 (
   cd "$tmp"
-  bash configure --with-boot-jdk="$JAVA_HOME" --with-debug-level=release --disable-warnings-as-errors --with-jvm-variants=server
+  configure_args=(--with-boot-jdk="$JAVA_HOME" --with-debug-level=release --with-jvm-variants=server)
+  # OpenJDK 8's configure does not implement the modern warnings-as-errors flag.
+  if [[ "$major" != 8 ]]; then configure_args+=(--disable-warnings-as-errors); fi
+  bash configure "${configure_args[@]}"
   make images JOBS="${OPENVEYRA_BUILD_JOBS:-2}"
 )
 shopt -s nullglob
