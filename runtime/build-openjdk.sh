@@ -3,14 +3,14 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 major="${1:-}"; mode="${2:-}"
 case "$major" in 21|25);; *) echo "Usage: $0 21|25 resolve|build [output] [expected-commit]" >&2; exit 2;; esac
-IFS=$'\t' read -r version remote tag < <(awk -F '\t' -v v="$major" '$1==v {print; exit}' "$root/runtime/sources.tsv")
+IFS=$'\t' read -r version remote tag pinned < <(awk -F '\t' -v v="$major" '$1==v {print; exit}' "$root/runtime/sources.tsv")
 [[ "$version" == "$major" && "$remote" == "https://github.com/openjdk/jdk${major}u.git" && "$tag" =~ ^jdk-${major}\.[0-9.]+\+[0-9]+$ ]]
 resolve() {
   local refs commit
   refs="$(git ls-remote --exit-code "$remote" "refs/tags/$tag" "refs/tags/$tag^{}")"
   commit="$(awk -v r="refs/tags/$tag^{}" '$2==r {print $1}' <<<"$refs")"
   if [[ -z "$commit" ]]; then commit="$(awk -v r="refs/tags/$tag" '$2==r {print $1}' <<<"$refs")"; fi
-  [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$commit" == "$pinned" ]] || { echo "Tag does not match checked-in upstream commit pin" >&2; exit 1; }
   printf '%s\n' "$commit"
 }
 if [[ "$mode" == resolve ]]; then resolve; exit; fi
