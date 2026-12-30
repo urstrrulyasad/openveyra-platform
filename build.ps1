@@ -15,6 +15,7 @@ param(
     [string]$OutputDir = "",
     [string]$JdkArtifact = "",
     [string]$AppJdkHome = "",
+    [string]$MgmtRuntimeHome = "",
     [string]$OpenJdkSourceDir = "",
     [switch]$SkipMaven,
     [switch]$Offline
@@ -75,11 +76,20 @@ if ($Mode -eq "release" -or $Mode -eq "package-only") {
 if (-not [string]::IsNullOrWhiteSpace($JdkArtifact)) {
     throw "-JdkArtifact is not consumed by the current development/source build; refusing to ignore it."
 }
-if ($Format -eq "exe") {
-    throw "WiX Burn EXE bootstrapper is not implemented. Build an explicitly incomplete dev MSI or a dev app-image instead."
+if ($Format -in @("msi", "exe") -and ($Format -eq "exe" -or $AppJdkHome -or $MgmtRuntimeHome)) {
+    if ($Mode -ne "dev" -or -not $AppJdkHome -or -not $MgmtRuntimeHome) {
+        throw "Bundled Windows MSI/EXE requires dev mode and explicit -AppJdkHome and -MgmtRuntimeHome. Production release remains blocked."
+    }
+    if (-not $SkipMaven) {
+        mvn -f (Join-Path $Root "pom.xml") -B clean verify
+        if ($LASTEXITCODE -ne 0) { throw "Maven build failed" }
+    }
+    & (Join-Path $Root "packaging\windows\build-bundled-windows.ps1") -Config $Cfg -PlatformVersion $PlatformVersion -Format $Format -AppJdkHome $AppJdkHome -MgmtRuntimeHome $MgmtRuntimeHome -OutputDir $OutputDir
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    return
 }
-if ($Format -eq "msi" -and -not [string]::IsNullOrWhiteSpace($AppJdkHome)) {
-    throw "Current MSI builder does not bundle -AppJdkHome. Use app-image for a development launcher, or omit -AppJdkHome for an incomplete MSI fixture."
+if ($MgmtRuntimeHome) {
+    throw "-MgmtRuntimeHome is currently supported only for bundled dev MSI/EXE."
 }
 if ($Mode -eq "source") {
     throw "Full native Windows OpenJDK source build requires VS Build Tools + Cygwin/MSYS2 + boot JDK $($Cfg.bootJdkMajor)/$($Cfg.altBootJdkMajor). Use GitHub Actions workflow 'installers-and-jdk.yml' or a configured Windows build runner."

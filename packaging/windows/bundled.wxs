@@ -1,0 +1,19 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="OpenVeyra JDK $(var.JdkVersion) Community (DEV preview)"
+           Manufacturer="OpenVeyra Project" Version="$(var.ProductVersion)"
+           UpgradeCode="$(var.UpgradeCode)" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer OpenVeyra JDK $(var.JdkVersion) package is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="OVROOT" Name="OpenVeyra">
+        <Directory Id="INSTALLFOLDER" Name="jdk-$(var.JdkVersion)" />
+      </Directory>
+    </StandardDirectory>
+    <ComponentGroup Id="BundledPayload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+    <Feature Id="Community" Title="OpenVeyra Community development preview" Level="1">
+      <ComponentGroupRef Id="BundledPayload" />
+    </Feature>
+  </Package>
+</Wix>
