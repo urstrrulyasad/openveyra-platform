@@ -1,0 +1,179 @@
+name: Community Edition native Linux release candidates
+on:
+  pull_request:
+    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/smoke_community_deb.sh', 'enterprise/**']
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: 'Candidate version, matching the platform base version (e.g. 0.1.0-rc.1)'
+        required: true
+        default: '0.1.0-rc.1'
+        type: string
+      create_draft:
+        description: 'Create a draft, pre-release GitHub Release only after every package passes'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: community-preview-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_source_bundle.py
+      - run: bash -n scripts/smoke_community_deb.sh
+      - run: python3 scripts/validate_build_registry.py --jdk-version 21 --require-pinned
+      - name: Verify release workflow inputs and prerequisites
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -f scripts/stage_dev_runtimes.py
+          python3 - <<'PY'
+          import os,re,xml.etree.ElementTree as ET
+          v=ET.parse("pom.xml").getroot().find("{*}version").text
+          base=v.removesuffix("-SNAPSHOT")
+          assert re.fullmatch(re.escape(base)+r"-rc\.[1-9][0-9]{0,3}",os.environ["CANDIDATE"]), "candidate must match platform version"
+          PY
+  native:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    uses: ./.github/workflows/openjdk-source.yml
+    permissions:
+      contents: read
+  package-linux:
+    if: github.event_name == 'workflow_dispatch'
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        jdk: ['8', '11', '17', '21', '25']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-openjdk-${{ matrix.jdk }}-linux-x64
+          path: target/app-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-openjdk-21-linux-x64
+          path: target/management-source
+      - name: Verify source pin and checksums; stage native runtime images
+        run: |
+          python3 scripts/verify_source_bundle.py --major "${{ matrix.jdk }}" --bundle target/app-source --dest "$RUNNER_TEMP/ov-app"
+          python3 scripts/verify_source_bundle.py --major 21 --bundle target/management-source --dest "$RUNNER_TEMP/ov-jdk21"
+          "$RUNNER_TEMP/ov-jdk21/bin/jlink" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata \
+            --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/ov-management"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Build Studio and platform from the checked-out platform revision
+        run: |
+          (cd console && npm ci --no-audit --no-fund && npm run test:unit && npm run build)
+          test -s console/dist/browser/index.html
+          mkdir -p enterprise/src/main/resources/web/console
+          cp -R console/dist/browser/. enterprise/src/main/resources/web/console/
+          mvn -B clean verify
+      - name: Create physically bundled engineering-preview package from native source artifacts
+        run: |
+          bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven \
+            --app-jdk-home "$RUNNER_TEMP/ov-app" --mgmt-runtime-home "$RUNNER_TEMP/ov-management"
+      - name: Install and verify Community Java, private runtime, H2, Studio, and license invariants
+        run: |
+          bash scripts/smoke_community_deb.sh "${{ matrix.jdk }}" target/dist/jdk${{ matrix.jdk }}/*.deb
+      - name: Collect candidate installer and corresponding source evidence
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          MAJOR: ${{ matrix.jdk }}
+        run: |
+          mkdir -p candidate
+          cp target/dist/jdk"$MAJOR"/*.deb "candidate/openveyra-community-${CANDIDATE}-jdk${MAJOR}-linux-amd64.deb"
+          cp target/app-source/"openjdk-${MAJOR}-source.tar.gz" candidate/
+          cp target/app-source/UPSTREAM-LICENSE "candidate/UPSTREAM-LICENSE-jdk${MAJOR}.txt"
+          cp target/app-source/provenance.txt "candidate/provenance-jdk${MAJOR}.txt"
+          cp target/app-source/SHA256SUMS "candidate/native-build-evidence-jdk${MAJOR}.txt"
+          cp LICENSE "candidate/PLATFORM-LICENSE-jdk${MAJOR}.txt"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,sys
+          sys.path.insert(0,"scripts")
+          from verify_source_bundle import source_pin
+          m=int(os.environ["MAJOR"])
+          p=next(pathlib.Path("candidate").glob("*.deb"))
+          def sha(q):
+              with q.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+          data={"edition":"Community","qualification":"ENGINEERING-PREVIEW-NOT-FOR-PRODUCTION",
+                "platformCommit":os.environ["GITHUB_SHA"],"candidate":os.environ["CANDIDATE"],
+                "applicationJdkMajor":m,"applicationSourceCommit":source_pin(m)[2],
+                "managementSourceCommit":source_pin(21)[2],"installer":p.name,"installerSha256":sha(p)}
+          pathlib.Path(f"candidate/manifest-jdk{m}.json").write_text(json.dumps(data,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: community-candidate-jdk${{ matrix.jdk }}-linux-amd64
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.create_draft && github.ref == 'refs/heads/main'
+    needs: package-linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: community-candidate-jdk*-linux-amd64
+          path: release
+          merge-multiple: true
+      - name: Validate complete matrix and aggregate checksums
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path("release")
+          majors={8,11,17,21,25}
+          manifests=[json.loads(x.read_text()) for x in root.glob("manifest-jdk*.json")]
+          assert len(manifests)==5 and {x["applicationJdkMajor"] for x in manifests}==majors
+          for x in manifests:
+              m=x["applicationJdkMajor"]
+              assert x["edition"]=="Community" and x["candidate"]==os.environ["CANDIDATE"] and x["platformCommit"]==os.environ["GITHUB_SHA"]
+              expected=f'openveyra-community-{os.environ["CANDIDATE"]}-jdk{m}-linux-amd64.deb'
+              assert x["installer"]==expected
+              with (root/expected).open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==x["installerSha256"]
+              for name in (f"openjdk-{m}-source.tar.gz",f"UPSTREAM-LICENSE-jdk{m}.txt",f"provenance-jdk{m}.txt"):
+                  assert (root/name).is_file()
+          PY
+          (cd release && sha256sum -- * > SHA256SUMS)
+      - name: Create draft GitHub prerelease (never publish automatically)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          tag="community-v$CANDIDATE"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Refusing to replace an existing release: $tag" >&2
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          Engineering preview for Linux amd64: application JDKs 8, 11, 17, 21, 25 plus separate source-built Java 21 management runtime, Studio and Community catalog.
+          All installer packages passed the workflow's disposable-runner smoke checks. This is an unsigned draft, **not production-qualified or certified**. Windows standalone packages, independent security assurance, licensing review, compatibility testing, signing and clean-machine lifecycle tests remain pending. Source archives and upstream notices are attached. DEB internal version remains the development platform base version; do not use these packages as production upgrades.
+          EOF
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "OpenVeyra Community $CANDIDATE — engineering preview" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" release/*

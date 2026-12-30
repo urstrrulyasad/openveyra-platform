@@ -216,7 +216,7 @@
       "testRequirements": ".github/workflows/openjdk-source.yml + jtreg tier1.",
       "securityImpact": "Pinned upstream SHAs prevent unreviewed source drift.",
       "performanceImpact": "Baseline parity vs upstream OpenJDK.",
-      "evidence": "runtime/build-openjdk.sh, runtime/sources.tsv, .github/workflows/openjdk-source.yml (commit 09ee51e).",
+      "evidence": "runtime/build-openjdk.sh, runtime/sources.tsv, .github/workflows/openjdk-source.yml (commit 09ee51e). Native JDK 21 and 25 Linux amd64 compile and Java/Javac/JFR smoke succeeded in GitHub Actions run 52815508240; checksums and source artifacts generated. jtreg/AQAvit remain pending.",
       "blockers": "Linux amd64 build runner & branding check pending OV-ASSURE-001.",
       "contributionReadiness": "ready_on_linux"
     },
@@ -354,7 +354,7 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "pom.xml + 8 workflows in .github/workflows/.",
+      "evidence": "pom.xml + 8 workflows in .github/workflows/. GitHub Pages workflow and branded public documentation merged in PR #34; Pages deployment run 52820342092 passed. Native Linux Community engineering-preview workflow added for all five JDK majors; matrix run and draft not yet verified.",
       "blockers": "Missing Windows/DEB/signing CI jobs.",
       "contributionReadiness": "ready"
     },
@@ -1264,13 +1264,13 @@
       "estimatedDays": 10,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Compiled java/javac execute on Linux amd64; vendor string, SHA-256, SBOM, provenance, and jtreg evidence attached.",
       "testRequirements": "installers-and-jdk.yml / openjdk-source.yml Linux build + jtreg smoke suite.",
       "securityImpact": "Establishes authentic independently compiled runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "Workflow ready; no compiled binary produced yet.",
-      "blockers": "Native source build and qualification pending CI; handover GitHub access restored. Source resolver GA-tag guard corrected; no binary evidence yet.",
+      "evidence": "Native JDK 21 source compilation and Java/Javac/JFR smoke succeeded in Actions run 52815508240. Binary, source, checksum and provenance artifacts generated; full qualification not verified.",
+      "blockers": "SBOM, jtreg/AQAvit, branding/legal clearance and release qualification pending.",
       "contributionReadiness": "blocked_by_infra"
     },
     {

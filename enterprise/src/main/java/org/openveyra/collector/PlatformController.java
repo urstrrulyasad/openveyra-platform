@@ -1,7 +1,6 @@
 package org.openveyra.collector;
 
 import org.openveyra.agents.AgentCatalog;
-import org.openveyra.agents.EnterpriseAgentCatalog;
 import org.openveyra.ai.ProviderCatalog;
 import org.openveyra.cli.JdkManager;
 import org.openveyra.security.AuditLedger;
@@ -42,7 +41,8 @@ class PlatformController {
         this.bankingMode = env.getProperty("OPENVEYRA_BANKING_MODE", Boolean.class, false);
         this.jdkManager = new JdkManager(Path.of(System.getProperty("user.home"), ".openveyra"));
         this.agentCatalog = new AgentCatalog();
-        EnterpriseAgentCatalog.registerEnterpriseAgents(this.agentCatalog);
+        // No verified Enterprise entitlement is installed by this controller.
+        // Keep the public runtime catalog in Community mode until secure entitlement wiring exists.
         this.auditLedger = new AuditLedger();
         this.sentinel = new SentinelEngine(this.auditLedger, this.bankingMode);
         this.shield = shield;

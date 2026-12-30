@@ -12,7 +12,8 @@
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
 | `IMPLEMENTED` | 37 |
-| `NOT STARTED` | 12 |
+| `IN PROGRESS` | 1 |
+| `NOT STARTED` | 11 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -64,7 +65,7 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 
-## In Progress / Implemented / In Review (37)
+## In Progress / Implemented / In Review (38)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -99,6 +100,7 @@
 | `OV-ENT-001` | 10 | OpenVeyra Agents | Enterprise | P2 | 55 | `IMPLEMENTED` | OV-FLOW-001, OV-FLEET-001, OV-GOV-002, OV-LICENSE-001 | 15 Enterprise built-in agents (Master Orchestrator, Autonomous Perf, Self-Healing, Threat Intel, Incident Mgmt, Runtime Security, Code Remediation, Regression Testing, Patch Mgmt, Compliance, Capacity, Cost, Predictive Failure, Release Validation, Runtime Recovery). |
 | `OV-BANK-001` | 11 | Banking Mode | Community | P0 | 20 | `IMPLEMENTED` | OV-SHIELD-003, OV-SENTINEL-001, OV-VAULT-001, OV-UPDATE-001 | Enforced Banking Mode profile (air-gapped, zero external telemetry, external AI off, signed offline updates, attach/dump restricted, mandatory audit, policy simulation) + Banking Adoption Kit docs. |
 | `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `IMPLEMENTED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
+| `OV-JDK-007` | 1 | OpenVeyra Runtime | shared | P0 | 10 | `IN PROGRESS` | OV-JDK-006 | Actual native Linux amd64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `IMPLEMENTED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
 | `OV-INSTALL-005` | 2 | Installer | shared | P0 | 3 | `IMPLEMENTED` | OV-ARCH-001 | Explicitly separate dev app-image launcher (-Format app-image) and portable bundle from real Windows EXE/MSI installers; forbid silent fallback. |
 | `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `IMPLEMENTED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
@@ -131,7 +133,7 @@ _None._
 | `OV-RESEARCH-001` | 13 | Research | shared | P3 | 40 | `RESEARCH REQUIRED` | OV-OPT-002, OV-OPT-004 | Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018). |
 | `OV-RESEARCH-002` | 13 | Research | shared | P3 | 30 | `RESEARCH REQUIRED` | OV-RELEASE-002 | macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation. |
 
-## Not Started (Queued / Dependent) (12)
+## Not Started (Queued / Dependent) (11)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -141,7 +143,6 @@ _None._
 | `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `NOT STARTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
 | `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `NOT STARTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |
 | `OV-QA-001` | 11 | QA & Assurance | shared | P0 | 30 | `NOT STARTED` | OV-SHIELD-004, OV-INSTALL-002, OV-INSTALL-003, OV-BANK-001 | jtreg, AQAvit, 20-framework matrix, installer lifecycle, fuzzing, adversarial AI/MCP/sandbox escape, failure injection, and 168-hour synthetic banking stability soak. |
-| `OV-JDK-007` | 1 | OpenVeyra Runtime | shared | P0 | 10 | `NOT STARTED` | OV-JDK-006 | Actual native Linux amd64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-008` | 1 | OpenVeyra Runtime | shared | P0 | 12 | `NOT STARTED` | OV-JDK-006 | Actual native Windows x64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-010` | 2 | OpenVeyra Runtime | shared | P0 | 5 | `NOT STARTED` | OV-JDK-007, OV-JDK-008 | Replace Oracle JDK 17.0.1 dev management runtime with current security-patched, appropriately licensed OpenVeyra/OpenJDK jlink runtime. |
 | `OV-INSTALL-006` | 2 | Installer | shared | P0 | 10 | `NOT STARTED` | OV-JDK-008, OV-INSTALL-002, OV-INSTALL-005 | Real offline Windows EXE installer bootstrapper (WiX Burn) bundling selected app JDK, private mgmt runtime, platform modules, and Studio. |
