@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openveyra.org/schemas/master_task_tracker.schema.json",
+  "title": "OpenVeyra Master Task Tracker",
+  "type": "object",
+  "required": ["schemaVersion", "product", "auditedCommit", "auditDate", "statusTaxonomy", "legacyIssueMapping", "tasks"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "2.0" },
+    "product": { "type": "string" },
+    "repository": { "type": "string" },
+    "auditedCommit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "auditDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "statusTaxonomy": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "NOT STARTED",
+          "READY",
+          "IN PROGRESS",
+          "IMPLEMENTED",
+          "IN REVIEW",
+          "VERIFIED",
+          "BLOCKED",
+          "RESEARCH REQUIRED",
+          "EXTERNAL VALIDATION REQUIRED",
+          "RELEASE READY"
+        ]
+      }
+    },
+    "legacyIssueMapping": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "requirementId",
+          "epic",
+          "phase",
+          "module",
+          "edition",
+          "description",
+          "priority",
+          "dependencies",
+          "estimatedDays",
+          "complexity",
+          "owner",
+          "status",
+          "acceptanceCriteria",
+          "testRequirements",
+          "securityImpact",
+          "performanceImpact",
+          "evidence",
+          "blockers",
+          "contributionReadiness"
+        ],
+        "properties": {
+          "taskId": { "type": "string", "pattern": "^OV-[A-Z]+-[0-9]{3}$" },
+          "requirementId": { "type": "string" },
+          "epic": { "type": "string" },
+          "phase": { "type": "integer", "minimum": 0, "maximum": 13 },
+          "module": { "type": "string" },
+          "edition": { "enum": ["Community", "Enterprise", "shared"] },
+          "description": { "type": "string", "minLength": 5 },
+          "priority": { "enum": ["P0", "P1", "P2", "P3"] },
+          "dependencies": { "type": "array", "items": { "type": "string" } },
+          "estimatedDays": { "type": "number", "minimum": 0 },
+          "complexity": { "enum": ["low", "medium", "high", "research"] },
+          "owner": { "type": "string" },
+          "status": {
+            "enum": [
+              "NOT STARTED",
+              "READY",
+              "IN PROGRESS",
+              "IMPLEMENTED",
+              "IN REVIEW",
+              "VERIFIED",
+              "BLOCKED",
+              "RESEARCH REQUIRED",
+              "EXTERNAL VALIDATION REQUIRED",
+              "RELEASE READY"
+            ]
+          },
+          "acceptanceCriteria": { "type": "string" },
+          "testRequirements": { "type": "string" },
+          "securityImpact": { "type": "string" },
+          "performanceImpact": { "type": "string" },
+          "evidence": { "type": "string" },
+          "blockers": { "type": "string" },
+          "contributionReadiness": { "type": "string" }
+        }
+      }
+    }
+  }
+}

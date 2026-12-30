@@ -1,4 +1,12 @@
-# Proposed architecture (not implemented)
+# OpenVeyra Architecture (Current Baseline + Approved Decisions)
+
+See [ARCHITECTURE_DECISIONS.md](planning/ARCHITECTURE_DECISIONS.md) and [MASTER_TASK_TRACKER.md](planning/MASTER_TASK_TRACKER.md) for the authoritative tracker and ADRs.
+
+- Default standalone persistence: pure-Java embedded **H2** (`FleetStore` abstraction in `enterprise/`); **PostgreSQL 16** remains optional for Enterprise HA.
+- Dual-target agents: `agent-java8` (JDK 8/11) and `agent` (JDK 17+).
+- Zero-trust security boundary: `security-core` (`SentinelEngine`, `AuditLedger`, `LocalVault`, `UpdateVerifier`).
+- Pure-Java CLI: `cli` (`JdkManager`, nested `SbomScanner`).
+- Packaging: `packaging/windows` (WiX v4 MSI/EXE) and `packaging/linux` (DEB + hardened systemd). `deploy/` (Docker/Helm) is optional.
 
 ```mermaid
 flowchart LR
