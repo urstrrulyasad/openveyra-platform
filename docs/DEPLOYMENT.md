@@ -1,0 +1,10 @@
+# Kubernetes and OpenShift deployment (experimental)
+
+Build the collector image including its Angular console using `docker build -f deploy/Dockerfile -t openveyra:local .`. The application image runs as a non-root numeric user, uses a read-only root filesystem under Helm with a bounded writable /tmp volume, requires direct TLS plus configured OIDC for external connections, and needs no Kubernetes service account token. No official image has been published.
+
+Provide your own PostgreSQL 16 instance, TLS certificate/PKCS12 key store, OIDC issuer and tokens. Create a Kubernetes Secret out-of-band containing `tls.p12`, `OPENVEYRA_DB_URL`, `OPENVEYRA_DB_USER`, `OPENVEYRA_DB_PASSWORD`, and `SERVER_SSL_KEY_STORE_PASSWORD`. For production, enforce JDBC certificate verification and use a separate least-privilege database account. Configure chart values explicitly: image, existingSecret, exact public HTTPS origin and Host header, issuer/JWKS/audience/tenant allowlist and namespace + pod selector for authorized ingress, PostgreSQL and internal HTTPS OIDC. The chart fails rather than opening unrestricted network access. External issuer deployments need a site-specific restricted policy. Helm runs only ClusterIP by default; for OpenShift use an approved passthrough TLS Route with a matching certificate/Host. Restricted SCC compatibility is a design target (no fixed pod UID, no added capabilities, no privilege escalation), not verified against a real OpenShift cluster.
+
+    helm lint deploy/chart/openveyra -f your-values.yaml
+    helm upgrade --install openveyra deploy/chart/openveyra -f your-values.yaml
+
+The kind CI test builds the real image, installs its chart and a disposable PostgreSQL, verifies HTTPS with a trusted fixture certificate, authenticates no anonymous API access, checks packaged Angular and non-root UID. No actual OpenShift SCC, cluster NetworkPolicy enforcement or real external identity provider is verified by this test; the separate OIDC CI validates cryptographic token handling. The kind CI cluster is ephemeral, not a user or production deployment.
