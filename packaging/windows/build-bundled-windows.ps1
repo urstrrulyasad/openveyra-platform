@@ -78,7 +78,7 @@ try {
         # Distinct bundle upgrade code, stable and unique for every selected major.
         $BundleCode = $Config.windowsUpgradeCode -replace '^D4B2C9A0-', 'D4B2C9A1-'
         if ($BundleCode -eq $Config.windowsUpgradeCode) { throw 'Missing distinct bundle upgrade code.' }
-        & $Wix.Source build -arch x64 -ext WixToolset.Bal.wixext (Join-Path $PSScriptRoot 'bundle.wxs') -d "ProductVersion=$Version" -d "JdkVersion=$Major" -d "BundleUpgradeCode=$BundleCode" -d "MsiPath=$Msi" -d "PreviewLicense=$(Join-Path $PSScriptRoot 'preview-license.rtf')" -o $Exe
+        & $Wix.Source build -arch x64 -ext WixToolset.BootstrapperApplications.wixext (Join-Path $PSScriptRoot 'bundle.wxs') -d "ProductVersion=$Version" -d "JdkVersion=$Major" -d "BundleUpgradeCode=$BundleCode" -d "MsiPath=$Msi" -d "PreviewLicense=$(Join-Path $PSScriptRoot 'preview-license.rtf')" -o $Exe
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw 'WiX Burn EXE build failed.' }
         Write-Host "Unsigned DEV offline Burn installer: $Exe"
     }
