@@ -11,9 +11,9 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 37 |
+| `IMPLEMENTED` | 38 |
 | `IN PROGRESS` | 3 |
-| `NOT STARTED` | 9 |
+| `NOT STARTED` | 8 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -24,9 +24,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 8.3% |
-| `implementationOrHigherPct` | 70.0% |
+| `implementationOrHigherPct` | 71.7% |
 | `effortWeightedVerifiedPct` | 0.6% |
-| `effortWeightedImplOrHigherPct` | 67.0% |
+| `effortWeightedImplOrHigherPct` | 67.9% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 0.0% |
 | `communityVerificationPct` | 9.1% |
@@ -65,13 +65,14 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 
-## In Progress / Implemented / In Review (40)
+## In Progress / Implemented / In Review (41)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
 | `OV-JDK-001` | 1 | OpenVeyra Runtime | Community | P0 | 12 | `IMPLEMENTED` | — | Pinned OpenJDK 21 and 25 Linux amd64 source-build pipeline with OpenVeyra vendor branding flags and jtreg tier1 smoke verification. |
 | `OV-JDK-002` | 1 | OpenVeyra Runtime | Community | P0 | 20 | `IMPLEMENTED` | OV-JDK-001 | Pinned upstream OpenJDK 8, 11, and 17 Linux amd64 source builds with version-specific runtime/patches/<major>/ queues. |
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `IMPLEMENTED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
+| `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `IMPLEMENTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
 | `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
 | `OV-RELEASE-001` | 1 | Release Engineering | shared | P0 | 4 | `IMPLEMENTED` | — | Maven multi-module build & GitHub Actions CI across JDK 8/11/17/21/25, unit tests, PostgreSQL, Angular, and optional Kind (legacy OV-002). |
 | `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `IMPLEMENTED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
@@ -135,12 +136,11 @@ _None._
 | `OV-RESEARCH-001` | 13 | Research | shared | P3 | 40 | `RESEARCH REQUIRED` | OV-OPT-002, OV-OPT-004 | Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018). |
 | `OV-RESEARCH-002` | 13 | Research | shared | P3 | 30 | `RESEARCH REQUIRED` | OV-RELEASE-002 | macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation. |
 
-## Not Started (Queued / Dependent) (9)
+## Not Started (Queued / Dependent) (8)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
 | `OV-JDK-003` | 1 | OpenVeyra Runtime | Community | P0 | 25 | `NOT STARTED` | OV-JDK-001 | Native Windows x64 OpenJDK source builds (VS Build Tools + Cygwin/MSYS2) for LTS 8, 11, 17, 21, and 25. |
-| `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `NOT STARTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
 | `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `NOT STARTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
 | `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `NOT STARTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |
 | `OV-QA-001` | 11 | QA & Assurance | shared | P0 | 30 | `NOT STARTED` | OV-SHIELD-004, OV-INSTALL-002, OV-INSTALL-003, OV-BANK-001 | jtreg, AQAvit, 20-framework matrix, installer lifecycle, fuzzing, adversarial AI/MCP/sandbox escape, failure injection, and 168-hour synthetic banking stability soak. |

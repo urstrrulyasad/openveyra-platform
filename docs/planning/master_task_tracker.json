@@ -305,14 +305,14 @@
       "estimatedDays": 8,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Detects upstream security tag updates and opens reviewable bump PRs without mutating main.",
       "testRequirements": "Dry-run mismatch & rollback tests.",
       "securityImpact": "Enables timely CVE response.",
       "performanceImpact": "None",
-      "evidence": "Partial: resolve mode in runtime/build-openjdk.sh rejects mismatched tags.",
-      "blockers": "OV-JDK-002 and Java 27 upstream GA.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "scripts/check_upstream_jdks.py, tests/test_upstream_jdks.py (6 local tests pass), read-only weekly scan + explicit review-only draft PR workflow; paired TSV/registry proposals, numeric GA tags, moved pin rejection. Live Actions and future-major qualification pending.",
+      "blockers": "Live upstream workflow/PR creation validation and future Java 27 GA; no automatic merge.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-JVM-001",
