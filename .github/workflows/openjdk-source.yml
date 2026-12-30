@@ -17,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash -n runtime/build-openjdk.sh
+      - run: python3 tests/test_openjdk_source.py
       - run: |
           mkdir -p pins
           bash runtime/build-openjdk.sh "${{ matrix.java }}" resolve > "pins/jdk-${{ matrix.java }}.sha"
