@@ -50,6 +50,8 @@ public final class OpenVeyraCli {
                 case "doctor" -> handleDoctor(manager, json, out);
                 case "sbom" -> handleScan(new String[]{"scan", "--file", args.length > 1 ? args[1] : "", "--json"}, true, out, err);
                 case "jdk" -> handleAdvancedJdk(manager, args, out);
+                case "recovery" -> handleRecovery(args, json, out, err);
+                case "license" -> handleLicense(json, out);
                 default -> {
                     err.println("Unknown command: " + args[0] + " (run 'openveyra --help')");
                     yield 1;
@@ -215,6 +217,67 @@ public final class OpenVeyraCli {
             }
             default -> throw new IllegalArgumentException("Unknown jdk subcommand: " + sub);
         };
+    }
+
+    private static int handleRecovery(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        String sub = args.length >= 2 ? args[1] : "";
+        String dir = optionValue(args, "--dir", null);
+        if ("snapshot".equals(sub) && dir != null) {
+            String filesArg = optionValue(args, "--files", null);
+            if (filesArg == null || filesArg.isBlank()) {
+                err.println("Usage: openveyra recovery snapshot --dir <snapshotDir> --files <f1,f2,...>");
+                return 1;
+            }
+            java.util.List<Path> files = java.util.Arrays.stream(filesArg.split(","))
+                    .map(String::trim).filter(s -> !s.isEmpty()).map(Path::of).toList();
+            var manifest = org.openveyra.security.RecoveryManager.createSnapshot(Path.of(dir), files);
+            if (json) {
+                out.printf("{\"action\":\"snapshot\",\"files\":%d,\"dir\":\"%s\"}%n", manifest.size(), Path.of(dir).getFileName());
+            } else {
+                out.printf("Snapshot created (%d files) in %s%n", manifest.size(), dir);
+            }
+            return 0;
+        }
+        if ("verify".equals(sub) && dir != null) {
+            boolean ok = org.openveyra.security.RecoveryManager.verifySnapshot(Path.of(dir));
+            if (json) {
+                out.printf("{\"action\":\"verify\",\"verified\":%s}%n", ok);
+            } else {
+                out.println(ok ? "OK: snapshot integrity verified" : "FAILED: snapshot verification failed");
+            }
+            return ok ? 0 : 2;
+        }
+        if ("restore".equals(sub) && dir != null) {
+            String target = optionValue(args, "--target", null);
+            if (target == null || target.isBlank()) {
+                err.println("Usage: openveyra recovery restore --dir <snapshotDir> --target <targetDir>");
+                return 1;
+            }
+            org.openveyra.security.RecoveryManager.restoreSnapshot(Path.of(dir), Path.of(target));
+            if (json) {
+                out.printf("{\"action\":\"restore\",\"restored\":true,\"target\":\"%s\"}%n", Path.of(target).getFileName());
+            } else {
+                out.println("Snapshot restored to " + target);
+            }
+            return 0;
+        }
+        err.println("Usage: openveyra recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]");
+        return 1;
+    }
+
+    private static int handleLicense(boolean json, java.io.PrintStream out) {
+        var verifier = new org.openveyra.security.OfflineLicenseVerifier(null, java.util.Set.of());
+        var st = verifier.evaluate(null, java.time.Instant.now(), null);
+        if (json) {
+            out.printf("{\"edition\":\"Community\",\"enterpriseActive\":%s,\"standardJvmAllowed\":%s,\"essentialSecurityAllowed\":%s,\"auditReadAllowed\":%s}%n",
+                    st.enterpriseActive(), st.standardJvmAllowed(), st.essentialSecurityAllowed(), st.auditReadAllowed());
+        } else {
+            out.println("Edition            : Community (free commercial Java usage)");
+            out.println("Enterprise active  : " + st.enterpriseActive());
+            out.println("Standard JVM       : allowed");
+            out.println("Essential security : allowed");
+        }
+        return 0;
     }
 
     private static boolean hasFlag(String[] args, String flag) {

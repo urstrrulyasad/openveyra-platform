@@ -5,8 +5,10 @@ import org.openveyra.agents.EnterpriseAgentCatalog;
 import org.openveyra.ai.ProviderCatalog;
 import org.openveyra.cli.JdkManager;
 import org.openveyra.security.AuditLedger;
+import org.openveyra.security.OfflineLicenseVerifier;
 import org.openveyra.security.SentinelEngine;
 import org.openveyra.shield.ShieldEngine;
+import org.openveyra.shield.ShieldJdbcDriver;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -31,9 +34,10 @@ class PlatformController {
     private final AuditLedger auditLedger;
     private final SentinelEngine sentinel;
     private final ShieldEngine shield;
+    private final ShieldHttpFilter shieldHttpFilter;
     private final boolean bankingMode;
 
-    PlatformController(FleetStore fleet, Environment env) {
+    PlatformController(FleetStore fleet, Environment env, ShieldEngine shield, ShieldHttpFilter shieldHttpFilter) {
         this.fleet = fleet;
         this.bankingMode = env.getProperty("OPENVEYRA_BANKING_MODE", Boolean.class, false);
         this.jdkManager = new JdkManager(Path.of(System.getProperty("user.home"), ".openveyra"));
@@ -41,7 +45,8 @@ class PlatformController {
         EnterpriseAgentCatalog.registerEnterpriseAgents(this.agentCatalog);
         this.auditLedger = new AuditLedger();
         this.sentinel = new SentinelEngine(this.auditLedger, this.bankingMode);
-        this.shield = new ShieldEngine(ShieldEngine.ShieldPolicy.bankingDefault(Path.of(".")));
+        this.shield = shield;
+        this.shieldHttpFilter = shieldHttpFilter;
     }
 
     @GetMapping("/overview")
@@ -113,7 +118,33 @@ class PlatformController {
                 "allowDynamicAttach", p.allowDynamicAttach(),
                 "allowHeapDump", p.allowHeapDump(),
                 "maxRequestsPerSecondPerKey", p.maxRequestsPerSecondPerKey(),
-                "syncLlmEnabled", false
+                "syncLlmEnabled", false,
+                "httpInspected", shieldHttpFilter.inspectedCount(),
+                "httpBlocked", shieldHttpFilter.blockedCount(),
+                "jdbcBlockedEvents", ShieldJdbcDriver.recentEvents().size()
+        );
+    }
+
+    @GetMapping("/license")
+    Map<String, Object> licenseStatus() {
+        OfflineLicenseVerifier verifier = new OfflineLicenseVerifier(null, java.util.Set.of());
+        OfflineLicenseVerifier.LicenseStatus status = verifier.evaluate(null, Instant.now(), null);
+        return Map.of(
+                "edition", status.enterpriseActive() ? "Enterprise" : "Community",
+                "enterpriseActive", status.enterpriseActive(),
+                "standardJvmAllowed", status.standardJvmAllowed(),
+                "essentialSecurityAllowed", status.essentialSecurityAllowed(),
+                "auditReadAllowed", status.auditReadAllowed(),
+                "reason", status.reason()
+        );
+    }
+
+    @GetMapping("/exchange")
+    Map<String, Object> exchangeStatus() {
+        return Map.of(
+                "signedPackagesOnly", true,
+                "sentinelEnforcementMandatory", true,
+                "installedExtensions", List.of()
         );
     }
 }

@@ -17,26 +17,75 @@
     "RELEASE READY"
   ],
   "legacyIssueMapping": {
-    "OV-001": ["OV-ARCH-001"],
-    "OV-002": ["OV-RELEASE-001"],
-    "OV-003": ["OV-OBS-001", "OV-JVM-001"],
-    "OV-004": ["OV-OBS-002"],
-    "OV-005": ["OV-JDK-001", "OV-JDK-002", "OV-JDK-003"],
-    "OV-006": ["OV-FLEET-001", "OV-INSTALL-001"],
-    "OV-007": ["OV-STUDIO-001", "OV-STUDIO-002"],
-    "OV-008": ["OV-OPT-001"],
-    "OV-009": ["OV-GOV-001", "OV-GOV-002"],
-    "OV-010": ["OV-SHIELD-001"],
-    "OV-011": ["OV-SHIELD-002"],
-    "OV-012": ["OV-OPT-002"],
-    "OV-013": ["OV-OPT-003"],
-    "OV-014": ["OV-OPT-004"],
-    "OV-015": ["OV-INSTALL-002", "OV-INSTALL-003", "OV-INSTALL-004"],
-    "OV-016": ["OV-AI-001", "OV-AI-002"],
-    "OV-017": ["OV-RELEASE-002"],
-    "OV-018": ["OV-RESEARCH-001"],
-    "OV-019": ["OV-ASSURE-001"],
-    "OV-020": ["OV-ASSURE-002"]
+    "OV-001": [
+      "OV-ARCH-001"
+    ],
+    "OV-002": [
+      "OV-RELEASE-001"
+    ],
+    "OV-003": [
+      "OV-OBS-001",
+      "OV-JVM-001"
+    ],
+    "OV-004": [
+      "OV-OBS-002"
+    ],
+    "OV-005": [
+      "OV-JDK-001",
+      "OV-JDK-002",
+      "OV-JDK-003"
+    ],
+    "OV-006": [
+      "OV-FLEET-001",
+      "OV-INSTALL-001"
+    ],
+    "OV-007": [
+      "OV-STUDIO-001",
+      "OV-STUDIO-002"
+    ],
+    "OV-008": [
+      "OV-OPT-001"
+    ],
+    "OV-009": [
+      "OV-GOV-001",
+      "OV-GOV-002"
+    ],
+    "OV-010": [
+      "OV-SHIELD-001"
+    ],
+    "OV-011": [
+      "OV-SHIELD-002"
+    ],
+    "OV-012": [
+      "OV-OPT-002"
+    ],
+    "OV-013": [
+      "OV-OPT-003"
+    ],
+    "OV-014": [
+      "OV-OPT-004"
+    ],
+    "OV-015": [
+      "OV-INSTALL-002",
+      "OV-INSTALL-003",
+      "OV-INSTALL-004"
+    ],
+    "OV-016": [
+      "OV-AI-001",
+      "OV-AI-002"
+    ],
+    "OV-017": [
+      "OV-RELEASE-002"
+    ],
+    "OV-018": [
+      "OV-RESEARCH-001"
+    ],
+    "OV-019": [
+      "OV-ASSURE-001"
+    ],
+    "OV-020": [
+      "OV-ASSURE-002"
+    ]
   },
   "tasks": [
     {
@@ -180,7 +229,9 @@
       "edition": "Community",
       "description": "Pinned upstream OpenJDK 8, 11, and 17 Linux amd64 source builds with version-specific runtime/patches/<major>/ queues.",
       "priority": "P0",
-      "dependencies": ["OV-JDK-001"],
+      "dependencies": [
+        "OV-JDK-001"
+      ],
       "estimatedDays": 20,
       "complexity": "high",
       "owner": "unassigned",
@@ -202,7 +253,9 @@
       "edition": "Community",
       "description": "Native Windows x64 OpenJDK source builds (VS Build Tools + Cygwin/MSYS2) for LTS 8, 11, 17, 21, and 25.",
       "priority": "P0",
-      "dependencies": ["OV-JDK-001"],
+      "dependencies": [
+        "OV-JDK-001"
+      ],
       "estimatedDays": 25,
       "complexity": "high",
       "owner": "unassigned",
@@ -233,7 +286,7 @@
       "testRequirements": "JUnit tests against real local JDK 8 (legacy compat) & JDK 17.",
       "securityImpact": "SHA-256 verification prior to activation; no privilege escalation.",
       "performanceImpact": "Zero runtime overhead after JVM launch.",
-      "evidence": "cli/ module: CliTest 3/3 PASS; live 'jdk discover' found JDK 8u191, JRE 8u451/8u501, JDK 17.0.1. Cross-platform Linux/PATH switching & archive install pending.",
+      "evidence": "cli/ module: CliTest 5/5 PASS (added recovery & license CLI tests); live OpenVeyra-jdk21.exe verified all approved commands plus recovery/license/jdk discover (4 local JVMs). Cross-platform Linux/PATH switching & archive install pending.",
       "blockers": "None",
       "contributionReadiness": "ready"
     },
@@ -246,7 +299,9 @@
       "edition": "Community",
       "description": "Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking.",
       "priority": "P2",
-      "dependencies": ["OV-JDK-002"],
+      "dependencies": [
+        "OV-JDK-002"
+      ],
       "estimatedDays": 8,
       "complexity": "medium",
       "owner": "unassigned",
@@ -334,7 +389,12 @@
       "edition": "Community",
       "description": "Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc.",
       "priority": "P0",
-      "dependencies": ["OV-JDK-003", "OV-JDK-004", "OV-INSTALL-001", "OV-JVM-001"],
+      "dependencies": [
+        "OV-JDK-003",
+        "OV-JDK-004",
+        "OV-INSTALL-001",
+        "OV-JVM-001"
+      ],
       "estimatedDays": 18,
       "complexity": "high",
       "owner": "unassigned",
@@ -343,7 +403,7 @@
       "testRequirements": "Windows CI runner build + clean VM lifecycle tests.",
       "securityImpact": "ACL hardening, Authenticode signing, manifest verification.",
       "performanceImpact": "Standard keeps default JDK 21 only; offline bundles all 5 LTS JDKs.",
-      "evidence": "Dev standalone app-images built & executed locally via jpackage + 41.68 MB jlink private mgmt runtime: OpenVeyra-jdk21.exe & OpenVeyra-jdk8.exe (53.58 MB zip each, SHA-256 recorded). WiX 3.14 install blocked locally (requires admin + NetFx3); elevated windows-2022 CI workflow configured.",
+      "evidence": "build.ps1 -Format exe now automatically invokes jlink (private JDK 17+ mgmt runtime) + jpackage --type app-image when WiX is absent (dev only; release mode still requires WiX). Generated OpenVeyra-jdk21.exe + ZIP (sha256=fdcd760af8b6f7dd513660ca105ccb6d540d34ee879a028514582fd1e032c72e); executed --version, doctor, status, license, recovery, scan end-to-end. WiX 3.14/MSI blocked locally (admin+NetFx3); windows-2022 CI configured.",
       "blockers": "WiX v4, JDK 21 Windows build, Authenticode certificate.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -356,7 +416,12 @@
       "edition": "Community",
       "description": "Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata.",
       "priority": "P0",
-      "dependencies": ["OV-JDK-002", "OV-JDK-004", "OV-INSTALL-001", "OV-JVM-001"],
+      "dependencies": [
+        "OV-JDK-002",
+        "OV-JDK-004",
+        "OV-INSTALL-001",
+        "OV-JVM-001"
+      ],
       "estimatedDays": 14,
       "complexity": "medium",
       "owner": "unassigned",
@@ -378,7 +443,9 @@
       "edition": "Enterprise",
       "description": "Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget.",
       "priority": "P2",
-      "dependencies": ["OV-INSTALL-001"],
+      "dependencies": [
+        "OV-INSTALL-001"
+      ],
       "estimatedDays": 4,
       "complexity": "low",
       "owner": "unassigned",
@@ -422,7 +489,10 @@
       "edition": "Community",
       "description": "HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery.",
       "priority": "P1",
-      "dependencies": ["OV-OBS-001", "OV-JVM-001"],
+      "dependencies": [
+        "OV-OBS-001",
+        "OV-JVM-001"
+      ],
       "estimatedDays": 22,
       "complexity": "high",
       "owner": "unassigned",
@@ -444,7 +514,9 @@
       "edition": "Community",
       "description": "Multi-workload JMH synthetic banking benchmarks, regression analyzer, and dedicated-hardware baselines (legacy OV-012).",
       "priority": "P1",
-      "dependencies": ["OV-JDK-002"],
+      "dependencies": [
+        "OV-JDK-002"
+      ],
       "estimatedDays": 12,
       "complexity": "medium",
       "owner": "unassigned",
@@ -466,7 +538,11 @@
       "edition": "shared",
       "description": "Deterministic Observe->Analyze->Recommend->Validate->Authorize->Apply->Verify->Rollback tuning engine (legacy OV-013).",
       "priority": "P1",
-      "dependencies": ["OV-OPT-001", "OV-OPT-002", "OV-SENTINEL-001"],
+      "dependencies": [
+        "OV-OPT-001",
+        "OV-OPT-002",
+        "OV-SENTINEL-001"
+      ],
       "estimatedDays": 16,
       "complexity": "high",
       "owner": "unassigned",
@@ -488,7 +564,9 @@
       "edition": "shared",
       "description": "Automated AppCDS / JDK 25 JEP 514 AOT cache lifecycle: train, SHA-bind to JDK+classpath, verify, ship, rollback (legacy OV-014).",
       "priority": "P1",
-      "dependencies": ["OV-OPT-002"],
+      "dependencies": [
+        "OV-OPT-002"
+      ],
       "estimatedDays": 14,
       "complexity": "high",
       "owner": "unassigned",
@@ -532,7 +610,10 @@
       "edition": "Community",
       "description": "Restricted OS-process sandbox (Windows Job Objects/AppContainer; Linux namespaces/seccomp/cgroups) with brokered credentials, SSRF guard, and workspace isolation (no Java Security Manager).",
       "priority": "P0",
-      "dependencies": ["OV-SENTINEL-001", "OV-VAULT-001"],
+      "dependencies": [
+        "OV-SENTINEL-001",
+        "OV-VAULT-001"
+      ],
       "estimatedDays": 20,
       "complexity": "high",
       "owner": "unassigned",
@@ -541,7 +622,7 @@
       "testRequirements": "Sandbox escape, SSRF, fork/RAM budget tests on Windows + Linux.",
       "securityImpact": "Eliminates in-process untrusted execution.",
       "performanceImpact": "Bounded per-agent CPU/RAM limits.",
-      "evidence": "security-core/ AgentSandbox (fail-closed UNAVAILABLE default, stripped env, timeout & output caps): SandboxLicenseRecoveryTest PASS. Native Windows Job Object/AppContainer & Linux namespace/seccomp wrappers pending.",
+      "evidence": "security-core/ AgentSandbox (fail-closed UNAVAILABLE default, stripped env, timeout & output caps) + packaging/sandbox/linux-isolate.sh (unshare/prlimit/env -i) + packaging/sandbox/windows-isolate.ps1 (Job Object KILL_ON_JOB_CLOSE/ACTIVE_PROCESS/PROCESS_MEMORY; fails closed without verified AppContainer). SandboxLicenseRecoveryTest PASS. Full Windows AppContainer provisioning & Linux namespace escape tests in CI remain pending.",
       "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -563,7 +644,7 @@
       "testRequirements": "JUnit encryption, tamper, rotation, wrong-key, redaction tests.",
       "securityImpact": "Protects BYOAI keys, DB passwords, TLS keys.",
       "performanceImpact": "Sub-ms cached lookup.",
-      "evidence": "security-core/ LocalVault (AES-256-GCM, v1: envelope, scope isolation, master key rotation, audit, redaction): SecurityCoreTest PASS. Windows DPAPI / Linux Secret Service / HSM adapters pending.",
+      "evidence": "security-core/ LocalVault (AES-256-GCM, v1: envelope, scope isolation, master key rotation, audit, redaction) + FileVaultStore (atomic write, symlink rejection, POSIX 0600 / Windows owner-only ACL) + KeyProtector (PBKDF2, fail-closed WindowsDpapiKeyProtector & LinuxSecretServiceKeyProtector). FileVaultStoreTest 3/3 PASS, SecurityCoreTest 4/4 PASS. Native DPAPI/libsecret/HSM bindings pending.",
       "blockers": "None",
       "contributionReadiness": "ready"
     },
@@ -598,7 +679,11 @@
       "edition": "Community",
       "description": "Snapshot, verified backup/restore, and one-command rollback for JDKs, policies, and embedded H2 database.",
       "priority": "P1",
-      "dependencies": ["OV-JDK-004", "OV-UPDATE-001", "OV-INSTALL-001"],
+      "dependencies": [
+        "OV-JDK-004",
+        "OV-UPDATE-001",
+        "OV-INSTALL-001"
+      ],
       "estimatedDays": 8,
       "complexity": "medium",
       "owner": "unassigned",
@@ -607,7 +692,7 @@
       "testRequirements": "Corrupt backup & failed upgrade recovery tests.",
       "securityImpact": "Prevents stranded broken runtimes.",
       "performanceImpact": "None",
-      "evidence": "security-core/ RecoveryManager (HMAC-SHA256 authenticated manifest, symlink/path-traversal guard, atomic restore, tamper rejection): SandboxLicenseRecoveryTest PASS. H2 online BACKUP TO & CLI wiring pending.",
+      "evidence": "security-core/ RecoveryManager (HMAC-SHA256 authenticated manifest, symlink/path-traversal guard, atomic restore, tamper rejection) wired into OpenVeyraCli (recovery snapshot|verify|restore). Verified via CliTest 5/5 PASS and live OpenVeyra-jdk21.exe snapshot->verify->restore demo. H2 online BACKUP TO integration pending.",
       "blockers": "OV-JDK-004, OV-UPDATE-001, OV-INSTALL-001.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -642,7 +727,10 @@
       "edition": "Community",
       "description": "Java-native offline OSV matcher supporting ECOSYSTEM/SEMVER ranges, VEX export, expired/expiring review tracking, and read-only remediation (legacy OV-011).",
       "priority": "P0",
-      "dependencies": ["OV-SHIELD-001", "OV-UPDATE-001"],
+      "dependencies": [
+        "OV-SHIELD-001",
+        "OV-UPDATE-001"
+      ],
       "estimatedDays": 10,
       "complexity": "medium",
       "owner": "ai-agent",
@@ -664,7 +752,10 @@
       "edition": "Community",
       "description": "Deterministic sink-level JVM protection engine (disabled/monitor/alert/protect/adaptive/enterprise-managed): JEP 290 deserialization, JNDI, ProcessBuilder, SSRF, path traversal, native lib load, weak crypto, attach/heap-dump lock.",
       "priority": "P0",
-      "dependencies": ["OV-SENTINEL-001", "OV-JVM-001"],
+      "dependencies": [
+        "OV-SENTINEL-001",
+        "OV-JVM-001"
+      ],
       "estimatedDays": 30,
       "complexity": "high",
       "owner": "unassigned",
@@ -686,7 +777,9 @@
       "edition": "Community",
       "description": "Request interception before business logic for Tier-1 (Spring Boot/MVC, Tomcat, JDBC, Java HTTP Client) and Tier-2 (WebFlux, Jetty, Netty, Jakarta EE, Hibernate, Kafka, Apache HTTP Client).",
       "priority": "P1",
-      "dependencies": ["OV-SHIELD-003"],
+      "dependencies": [
+        "OV-SHIELD-003"
+      ],
       "estimatedDays": 35,
       "complexity": "high",
       "owner": "unassigned",
@@ -695,7 +788,7 @@
       "testRequirements": "Framework integration matrix + SQLi/XSS/SSRF/upload/flood tests.",
       "securityImpact": "False-positive tuning mandatory per framework.",
       "performanceImpact": "<5% latency overhead target.",
-      "evidence": "shield-core/ ShieldRuntimeGuards (HTTP pre-business-logic, contextual JDBC PreparedStatement, real JEP 290 ObjectInputStream, JNDI, ProcessBuilder, SSRF): ShieldRuntimeGuardsTest PASS. Framework-specific Spring/Tomcat/WebFlux/Netty/Kafka bytecode adapters remain pending.",
+      "evidence": "shield-core/ ShieldRuntimeGuards + ShieldJdbcDriver (jdbc:openveyra: dynamic proxy blocking SQLi BEFORE delegate execution) + ShieldAgent (-javaagent: JEP 290 global ObjectInputFilter verified live: URI_BLOCKED=true, STRING_ALLOWED=true) + enterprise/ ShieldHttpFilter (Spring OncePerRequestFilter blocking SQLi/traversal before controller). ShieldJdbcAndAgentTest 5/5 PASS, ShieldHttpFilterTest 1/1 PASS, ShieldRuntimeGuardsTest 5/5 PASS. Tomcat/WebFlux/Netty/Kafka bytecode adapters remain pending.",
       "blockers": "OV-SHIELD-003.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -708,7 +801,10 @@
       "edition": "Community",
       "description": "Provider-independent BYOAI gateway (OpenAI, Anthropic, Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Azure OpenAI, AWS Bedrock, Ollama, LM Studio, llama.cpp, custom OpenAI-compatible) with typed DTOs, budgets, timeouts, no unauthorized cloud fallback (legacy OV-016).",
       "priority": "P1",
-      "dependencies": ["OV-SENTINEL-001", "OV-VAULT-001"],
+      "dependencies": [
+        "OV-SENTINEL-001",
+        "OV-VAULT-001"
+      ],
       "estimatedDays": 18,
       "complexity": "medium",
       "owner": "unassigned",
@@ -716,7 +812,7 @@
       "acceptanceCriteria": "Works 100% offline; Banking Mode blocks external providers; zero raw secrets/dumps leave gateway; all responses schema-validated.",
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
-      "performanceImpact": "Async only — zero sync request-path impact.",
+      "performanceImpact": "Async only \u2014 zero sync request-path impact.",
       "evidence": "ai-gateway/ AiGateway + ProviderCatalog (14 approved providers) + HttpAiTransport (no redirects, 64 KiB cap, timeouts): AiGatewayTest + HttpAiTransportAndCatalogTest PASS (mock loopback HTTP). Live commercial/Ollama qualification pending.",
       "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
       "contributionReadiness": "blocked_by_deps"
@@ -730,7 +826,9 @@
       "edition": "Community",
       "description": "Real local Ollama/llama.cpp model accuracy, hallucination, and adversarial prompt-injection evaluation suite.",
       "priority": "P2",
-      "dependencies": ["OV-AI-001"],
+      "dependencies": [
+        "OV-AI-001"
+      ],
       "estimatedDays": 6,
       "complexity": "medium",
       "owner": "unassigned",
@@ -752,7 +850,12 @@
       "edition": "Community",
       "description": "Agent SDK, Custom Agent Studio, MCP/REST tool registration, and 9 Community built-in agents (unlimited local agents; resource limits only).",
       "priority": "P1",
-      "dependencies": ["OV-SENTINEL-002", "OV-AI-001", "OV-OPT-001", "OV-SHIELD-002"],
+      "dependencies": [
+        "OV-SENTINEL-002",
+        "OV-AI-001",
+        "OV-OPT-001",
+        "OV-SHIELD-002"
+      ],
       "estimatedDays": 28,
       "complexity": "high",
       "owner": "unassigned",
@@ -774,7 +877,9 @@
       "edition": "shared",
       "description": "Visual & programmatic workflows: sequential/parallel/branching, retries, scheduling, persistence, pause/resume, human approval gates, compensation/rollback, authorized delegation (no superuser orchestrator).",
       "priority": "P1",
-      "dependencies": ["OV-AGENT-001"],
+      "dependencies": [
+        "OV-AGENT-001"
+      ],
       "estimatedDays": 24,
       "complexity": "high",
       "owner": "unassigned",
@@ -796,7 +901,13 @@
       "edition": "shared",
       "description": "Expand Angular 20 Studio with remaining 23 sections (JDKs, Inventory, Perf, GC, Memory, Threads, Observe, Shield, Incidents, Sentinel, AI, Agents, Flow, Exchange, Vault, Fleet, Governance, Audit, Compliance, Updates, Licensing, Settings).",
       "priority": "P1",
-      "dependencies": ["OV-STUDIO-001", "OV-INSTALL-001", "OV-JDK-004", "OV-SHIELD-002", "OV-SENTINEL-001"],
+      "dependencies": [
+        "OV-STUDIO-001",
+        "OV-INSTALL-001",
+        "OV-JDK-004",
+        "OV-SHIELD-002",
+        "OV-SENTINEL-001"
+      ],
       "estimatedDays": 40,
       "complexity": "high",
       "owner": "unassigned",
@@ -818,7 +929,10 @@
       "edition": "shared",
       "description": "Extension/agent/skill/rule marketplace with signed packages, permission declarations, offline import, quarantine, revocation, public & private catalogs.",
       "priority": "P2",
-      "dependencies": ["OV-SENTINEL-002", "OV-UPDATE-001"],
+      "dependencies": [
+        "OV-SENTINEL-002",
+        "OV-UPDATE-001"
+      ],
       "estimatedDays": 18,
       "complexity": "medium",
       "owner": "unassigned",
@@ -840,7 +954,9 @@
       "edition": "Enterprise",
       "description": "Modular Ed25519 signed offline enterprise entitlement verifier (Community needs zero license, zero phone-home, expiry never kills JVMs or disables security).",
       "priority": "P1",
-      "dependencies": ["OV-UPDATE-001"],
+      "dependencies": [
+        "OV-UPDATE-001"
+      ],
       "estimatedDays": 8,
       "complexity": "medium",
       "owner": "unassigned",
@@ -849,7 +965,7 @@
       "testRequirements": "Tampered, expired, wrong-tenant, air-gapped license tests.",
       "securityImpact": "No hardcoded pricing or phone-home tracking.",
       "performanceImpact": "Negligible.",
-      "evidence": "security-core/ OfflineLicenseVerifier (Ed25519, length-prefixed canonical bytes, clock-rollback detection, revocation; Community invariants always true): SandboxLicenseRecoveryTest PASS.",
+      "evidence": "security-core/ OfflineLicenseVerifier (Ed25519, clock-rollback guard, Community invariants always true) exposed via GET /api/v1/platform/license and openveyra license --json. Verified via SandboxLicenseRecoveryTest & CliTest.",
       "blockers": "OV-UPDATE-001 + commercial terms.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -862,7 +978,11 @@
       "edition": "Enterprise",
       "description": "AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export.",
       "priority": "P1",
-      "dependencies": ["OV-GOV-001", "OV-FLEET-001", "OV-LICENSE-001"],
+      "dependencies": [
+        "OV-GOV-001",
+        "OV-FLEET-001",
+        "OV-LICENSE-001"
+      ],
       "estimatedDays": 28,
       "complexity": "high",
       "owner": "unassigned",
@@ -884,7 +1004,10 @@
       "edition": "Enterprise",
       "description": "Expand Spring Boot/PostgreSQL collector to standalone HA fleet controller: remote discovery, mTLS, rolling/canary JDK upgrades, signed policy sync, scaling past single advisory lock.",
       "priority": "P1",
-      "dependencies": ["OV-INSTALL-001", "OV-UPDATE-001"],
+      "dependencies": [
+        "OV-INSTALL-001",
+        "OV-UPDATE-001"
+      ],
       "estimatedDays": 32,
       "complexity": "high",
       "owner": "unassigned",
@@ -906,7 +1029,12 @@
       "edition": "Enterprise",
       "description": "15 Enterprise built-in agents (Master Orchestrator, Autonomous Perf, Self-Healing, Threat Intel, Incident Mgmt, Runtime Security, Code Remediation, Regression Testing, Patch Mgmt, Compliance, Capacity, Cost, Predictive Failure, Release Validation, Runtime Recovery).",
       "priority": "P2",
-      "dependencies": ["OV-FLOW-001", "OV-FLEET-001", "OV-GOV-002", "OV-LICENSE-001"],
+      "dependencies": [
+        "OV-FLOW-001",
+        "OV-FLEET-001",
+        "OV-GOV-002",
+        "OV-LICENSE-001"
+      ],
       "estimatedDays": 55,
       "complexity": "high",
       "owner": "unassigned",
@@ -928,7 +1056,12 @@
       "edition": "Community",
       "description": "Enforced Banking Mode profile (air-gapped, zero external telemetry, external AI off, signed offline updates, attach/dump restricted, mandatory audit, policy simulation) + Banking Adoption Kit docs.",
       "priority": "P0",
-      "dependencies": ["OV-SHIELD-003", "OV-SENTINEL-001", "OV-VAULT-001", "OV-UPDATE-001"],
+      "dependencies": [
+        "OV-SHIELD-003",
+        "OV-SENTINEL-001",
+        "OV-VAULT-001",
+        "OV-UPDATE-001"
+      ],
       "estimatedDays": 20,
       "complexity": "high",
       "owner": "unassigned",
@@ -950,7 +1083,12 @@
       "edition": "shared",
       "description": "jtreg, AQAvit, 20-framework matrix, installer lifecycle, fuzzing, adversarial AI/MCP/sandbox escape, failure injection, and 168-hour synthetic banking stability soak.",
       "priority": "P0",
-      "dependencies": ["OV-SHIELD-004", "OV-INSTALL-002", "OV-INSTALL-003", "OV-BANK-001"],
+      "dependencies": [
+        "OV-SHIELD-004",
+        "OV-INSTALL-002",
+        "OV-INSTALL-003",
+        "OV-BANK-001"
+      ],
       "estimatedDays": 30,
       "complexity": "high",
       "owner": "unassigned",
@@ -972,7 +1110,12 @@
       "edition": "shared",
       "description": "SLSA L3 target supply chain: isolated builds, CycloneDX+SPDX+VEX, Sigstore/Authenticode/GPG signing, key rotation, multi-maintainer approval, VDR/advisory process.",
       "priority": "P0",
-      "dependencies": ["OV-INSTALL-002", "OV-INSTALL-003", "OV-UPDATE-001", "OV-QA-001"],
+      "dependencies": [
+        "OV-INSTALL-002",
+        "OV-INSTALL-003",
+        "OV-UPDATE-001",
+        "OV-QA-001"
+      ],
       "estimatedDays": 18,
       "complexity": "high",
       "owner": "unassigned",
@@ -1016,7 +1159,11 @@
       "edition": "shared",
       "description": "Independent VAPT, support policy, security patch SLA, and official TCK/JCK qualification strategy separate from jtreg/AQAvit (legacy OV-020).",
       "priority": "P0",
-      "dependencies": ["OV-QA-001", "OV-RELEASE-002", "OV-ASSURE-001"],
+      "dependencies": [
+        "OV-QA-001",
+        "OV-RELEASE-002",
+        "OV-ASSURE-001"
+      ],
       "estimatedDays": 10,
       "complexity": "high",
       "owner": "maintainer",
@@ -1038,7 +1185,10 @@
       "edition": "shared",
       "description": "Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018).",
       "priority": "P3",
-      "dependencies": ["OV-OPT-002", "OV-OPT-004"],
+      "dependencies": [
+        "OV-OPT-002",
+        "OV-OPT-004"
+      ],
       "estimatedDays": 40,
       "complexity": "research",
       "owner": "unassigned",
@@ -1060,7 +1210,9 @@
       "edition": "shared",
       "description": "macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation.",
       "priority": "P3",
-      "dependencies": ["OV-RELEASE-002"],
+      "dependencies": [
+        "OV-RELEASE-002"
+      ],
       "estimatedDays": 30,
       "complexity": "research",
       "owner": "unassigned",

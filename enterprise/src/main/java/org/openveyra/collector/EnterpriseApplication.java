@@ -5,9 +5,12 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.flywaydb.core.Flyway;
+import org.openveyra.shield.ShieldEngine;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -48,6 +51,37 @@ import java.util.UUID;
 public class EnterpriseApplication {
     public static void main(String[] args) {
         SpringApplication.run(EnterpriseApplication.class, args);
+    }
+
+    @Bean
+    ShieldEngine shieldEngine(Environment env) {
+        String modeRaw = env.getProperty("OPENVEYRA_SHIELD_MODE", "PROTECT");
+        ShieldEngine.Mode mode = ShieldEngine.Mode.valueOf(modeRaw.trim().toUpperCase(java.util.Locale.ROOT));
+        int maxRps = parseInt(env, "OPENVEYRA_SHIELD_MAX_RPS", 100, 1, 100_000);
+        ShieldEngine.ShieldPolicy policy = new ShieldEngine.ShieldPolicy(
+                mode,
+                Set.of("java.lang.", "java.util.", "java.time.", "java.math."),
+                Set.of(),
+                Set.of(),
+                Set.of(),
+                java.nio.file.Path.of("."),
+                false,
+                false,
+                maxRps
+        );
+        return new ShieldEngine(policy);
+    }
+
+    @Bean
+    ShieldHttpFilter shieldHttpFilter(ShieldEngine shieldEngine) {
+        return new ShieldHttpFilter(shieldEngine);
+    }
+
+    @Bean
+    FilterRegistrationBean<ShieldHttpFilter> shieldFilterRegistration(ShieldHttpFilter filter) {
+        FilterRegistrationBean<ShieldHttpFilter> reg = new FilterRegistrationBean<>(filter);
+        reg.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+        return reg;
     }
 
     @Bean
