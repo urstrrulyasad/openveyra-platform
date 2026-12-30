@@ -11,6 +11,8 @@
     <module>agent-java8</module>
     <module>collector</module>
     <module>security-core</module>
+    <module>shield-core</module>
+    <module>ai-gateway</module>
     <module>cli</module>
     <module>enterprise</module>
     <module>benchmark</module>
