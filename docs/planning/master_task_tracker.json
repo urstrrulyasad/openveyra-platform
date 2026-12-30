@@ -403,8 +403,8 @@
       "testRequirements": "Windows CI runner build + clean VM lifecycle tests.",
       "securityImpact": "ACL hardening, Authenticode signing, manifest verification.",
       "performanceImpact": "Standard keeps default JDK 21 only; offline bundles all 5 LTS JDKs.",
-      "evidence": "build.ps1 -Format exe now automatically invokes jlink (private JDK 17+ mgmt runtime) + jpackage --type app-image when WiX is absent (dev only; release mode still requires WiX). Generated OpenVeyra-jdk21.exe + ZIP (sha256=fdcd760af8b6f7dd513660ca105ccb6d540d34ee879a028514582fd1e032c72e); executed --version, doctor, status, license, recovery, scan end-to-end. WiX 3.14/MSI blocked locally (admin+NetFx3); windows-2022 CI configured.",
-      "blockers": "WiX v4, JDK 21 Windows build, Authenticode certificate.",
+      "evidence": "Takeover 2026-12-30: GitHub PR #32 run 52812808400 built development MSI fixtures for JDK 8/17/21/25; physical app JDK and private management runtime are not included by MSI builder. build.ps1 refuses release/package-only, ignored JdkArtifact, MSI with AppJdkHome, and false EXE formats. Existing dev app-image is a launcher, not an installer.",
+      "blockers": "Real MSI bundling, native Windows OpenJDK, separate private management runtime, clean VM lifecycle, Authenticode.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -430,8 +430,8 @@
       "testRequirements": "Linux CI runner dpkg/systemd lifecycle tests.",
       "securityImpact": "Non-root user, hardened systemd unit, GPG signing.",
       "performanceImpact": "None on Java workloads.",
-      "evidence": "dpkg-deb not installed locally (Windows host).",
-      "blockers": "Linux amd64 runner + OV-JDK-002.",
+      "evidence": "Takeover 2026-12-30: PR #32 run 52812808400 built/installed JDK 8 development DEB fixture; doctor correctly rejected missing app JDK (exit 2). CI now explicitly expects fixture failure and labels artifacts, covers all five majors. Linux release/package-only fail closed until verified runtime inputs are consumed.",
+      "blockers": "Native compiled OpenJDK + private runtime, standalone physical bundling, clean VM lifecycle, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1392,7 +1392,7 @@
       "testRequirements": "Clean Windows VM installer lifecycle matrix.",
       "securityImpact": "Authenticode signature required for production release.",
       "performanceImpact": "Offline install size bounded.",
-      "evidence": "No Burn EXE bootstrapper generated yet.",
+      "evidence": "No Burn EXE bootstrapper generated yet. build.ps1 explicitly rejects EXE instead of silently returning MSI or app-image.",
       "blockers": "Requires WiX Toolset (admin/NetFx3 or windows-2022 CI) and compiled Windows OpenJDK.",
       "contributionReadiness": "blocked_by_infra"
     },
@@ -1441,7 +1441,7 @@
       "testRequirements": "npm run test:unit + npm run build + live HTTP check of /console/index.html.",
       "securityImpact": "CSP-safe static bundle served locally behind auth APIs.",
       "performanceImpact": "Compact static asset bundle.",
-      "evidence": "console/ production build staged into enterprise resources.",
+      "evidence": "console/ production build staged into enterprise resources. Takeover: CLI detects non-empty Studio resource in packaged Spring Boot JAR (bin/, app/, or root) and rejects corrupt/missing archive. Local Java 21 smoke passed; cross-platform Maven qualification pending.",
       "blockers": "Windows/Linux desktop shortcut launchers await real MSI/DEB installers.",
       "contributionReadiness": "in_progress"
     },
@@ -1465,7 +1465,7 @@
       "testRequirements": "CliTest 6/6 PASS.",
       "securityImpact": "Zero Python/AI dependency; fail-closed diagnostics.",
       "performanceImpact": "Fast CLI startup.",
-      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally).",
+      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally). PR #32 run 52812808168: Java 17/21/25 build/test matrix passed. Added PackageHealthTest and five local Java 21 CLI checks: broken binary, wrong major, external JDK, valid Studio archive, corrupt Studio archive. Doctor requires actual bundled JDK and private management runtime, not just file existence.",
       "blockers": "Full end-to-end external PID test on running Spring Boot app pending.",
       "contributionReadiness": "in_progress"
     },
