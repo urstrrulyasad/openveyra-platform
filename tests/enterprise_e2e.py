@@ -1,0 +1,45 @@
+"""Run with a disposable PostgreSQL database and Maven-built enterprise JAR."""
+import json, os, pathlib, socket, subprocess, tempfile, time, uuid
+from e2e import request, expect, stop, sample, INGEST, READ
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+jar=ROOT/"enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar"
+agent=ROOT/"target/local/agent.jar"
+demo=ROOT/"target/local/demo.jar"
+def port():
+    with socket.socket() as s: s.bind(("127.0.0.1",0)); return s.getsockname()[1]
+def launch(p,log):
+    proc=subprocess.Popen(["java","-jar",str(jar)], env=dict(os.environ,OPENVEYRA_PORT=str(p),OPENVEYRA_INGEST_TOKEN=INGEST,OPENVEYRA_READ_TOKEN=READ),stdout=log,stderr=log)
+    for _ in range(160):
+        try:
+            if request(p,"/health")[0]==200: return proc
+        except OSError: pass
+        if proc.poll() is not None: break
+        time.sleep(.25)
+    stop(proc);log.seek(0);raise RuntimeError(log.read().decode(errors="replace"))
+def main():
+    p=port();server=child=None
+    with tempfile.TemporaryFile() as log:
+        try:
+            server=launch(p,log)
+            expect(request(p,"/")[0]==200,"Spring Boot dashboard")
+            expect(request(p,"/api/v1/instances")[0]==401,"enterprise read auth")
+            expect(request(p,"/api/v1/instances",INGEST)[0]==401,"enterprise role separation")
+            expect(request(p,"/api/v1/metrics",READ,json.dumps(sample()).encode())[0]==401,"read token cannot ingest")
+            expect(request(p,"/api/v1/metrics",INGEST,b"{}")[0]==400,"enterprise schema validation")
+            expect(request(p,"/api/v1/metrics",INGEST,b"x"*4097)[0]==413,"enterprise request limit")
+            expect(request(p,"/api/v1/instances",READ,extra={"Origin":"https://untrusted.example"})[0]==403,"enterprise origin restriction")
+            identifier=str(uuid.uuid4());payload=sample(identifier)
+            expect(request(p,"/api/v1/metrics",INGEST,json.dumps(payload).encode())[0]==204,"PostgreSQL ingest")
+            child=subprocess.Popen(["java","-Xmx128m",f"-javaagent:{agent}","-jar",str(demo)],env=dict(os.environ,OPENVEYRA_ENDPOINT=f"http://127.0.0.1:{p}/api/v1/metrics",OPENVEYRA_TOKEN=INGEST,OPENVEYRA_INTERVAL_SECONDS="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            for _ in range(100):
+                result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
+                if any(x["latest"]["instanceId"]!=identifier for x in result): break
+                time.sleep(.1)
+            expect(any(x["latest"]["instanceId"]!=identifier for x in result),"real agent to Spring Boot and PostgreSQL")
+            stop(child);child=None;stop(server);server=None
+            server=launch(p,log)
+            result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]
+            expect(any(x["latest"]["instanceId"]==identifier for x in result),"telemetry persists across restart")
+            print("10 enterprise integration checks passed",flush=True)
+        finally: stop(child);stop(server)
+if __name__=="__main__":main()
