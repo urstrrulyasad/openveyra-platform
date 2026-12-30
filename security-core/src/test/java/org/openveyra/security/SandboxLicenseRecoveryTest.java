@@ -88,5 +88,31 @@ class SandboxLicenseRecoveryTest {
         Files.writeString(snap.resolve("policy.json"), "{\"mode\":\"DISABLED\"}", StandardCharsets.UTF_8);
         assertFalse(RecoveryManager.verifySnapshot(snap));
         assertThrows(SecurityException.class, () -> RecoveryManager.restoreSnapshot(snap, temp.resolve("bad")));
+
+        // HMAC-authenticated snapshot rejects even attacker-recomputed SHA-256 digests!
+        javax.crypto.SecretKey macKey = LocalVault.deriveKey("strong-backup-mac-key!".toCharArray(), LocalVault.generateSalt());
+        Path authSnap = temp.resolve("auth-snap");
+        Files.writeString(policy, "{\"mode\":\"PROTECT\"}", StandardCharsets.UTF_8);
+        RecoveryManager.createAuthenticatedSnapshot(authSnap, List.of(policy), macKey);
+        assertTrue(RecoveryManager.verifyAuthenticatedSnapshot(authSnap, macKey));
+        Files.writeString(authSnap.resolve("policy.json"), "{\"mode\":\"DISABLED\"}", StandardCharsets.UTF_8);
+        String forgedSha = RecoveryManager.sha256(authSnap.resolve("policy.json"));
+        Files.writeString(authSnap.resolve("SNAPSHOT.SHA256"), forgedSha + "  policy.json\n", StandardCharsets.UTF_8);
+        assertFalse(RecoveryManager.verifyAuthenticatedSnapshot(authSnap, macKey));
+        assertThrows(SecurityException.class, () -> RecoveryManager.restoreAuthenticatedSnapshot(authSnap, temp.resolve("bad2"), macKey));
+    }
+
+    @Test
+    void persistentAntiRollbackStoreBlocksDowngradesAndPersistsRevocations() throws Exception {
+        Path state = temp.resolve("update-state.db");
+        PersistentAntiRollbackStore store = new PersistentAntiRollbackStore(state);
+        store.advanceSequence(5);
+        store.revokeKey("compromised-key-1");
+
+        PersistentAntiRollbackStore reloaded = new PersistentAntiRollbackStore(state);
+        assertEquals(5, reloaded.currentSequence());
+        assertTrue(reloaded.revokedKeys().contains("compromised-key-1"));
+        assertThrows(SecurityException.class, () -> reloaded.advanceSequence(5));
+        assertThrows(SecurityException.class, () -> reloaded.advanceSequence(3));
     }
 }

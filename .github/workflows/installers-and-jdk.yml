@@ -1,0 +1,77 @@
+name: Multi-JDK compatibility, installers, and tracker gates
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tracker-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/validate_tracker.py --check-only
+
+  agent-java8-compat:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        java: ['8', '11', '17', '21', '25']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Compile and run Java 8 agent smoke test
+        shell: bash
+        run: |
+          mkdir -p out
+          javac -d out agent-java8/src/main/java/org/openveyra/agent/Java8TelemetryAgent.java
+          printf 'Manifest-Version: 1.0\nPremain-Class: org.openveyra.agent.Java8TelemetryAgent\n\n' > out/m.mf
+          jar cfm out/agent8.jar out/m.mf -C out .
+          java -javaagent:out/agent8.jar -version
+
+  deb-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B clean verify
+      - run: bash packaging/linux/build-deb.sh 0.1.0 standard
+      - name: Clean Ubuntu DEB install/verify/purge smoke test
+        run: |
+          sudo dpkg -i target/installers/openveyra_0.1.0_amd64.deb
+          /usr/local/bin/openveyra --help
+          /usr/local/bin/openveyra jdk discover
+          sudo dpkg --purge openveyra
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openveyra-linux-amd64-deb
+          path: target/installers/*.deb
+          if-no-files-found: error
+
+  windows-msi-package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet tool install --global wix --version 5.0.2
+      - run: mvn -B clean verify
+      - run: powershell -ExecutionPolicy Bypass -File packaging/windows/build-windows.ps1 -Version 0.1.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openveyra-windows-x64-msi
+          path: target/installers/*.msi
+          if-no-files-found: error
