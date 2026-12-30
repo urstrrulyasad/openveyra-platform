@@ -23,7 +23,7 @@ jobs:
           printf '%s  %s\n' "$expected" "$tmp" | sha512sum -c -
           printf '\ndistributionSha256Sum=%s\n' "$(sha256sum "$tmp" | awk '{print $1}')" >> .mvn/wrapper/maven-wrapper.properties
           rm -f "$tmp"
-          bash mvnw -version
+          bash ./mvnw -version
       - uses: actions/upload-artifact@v4
         with:
           name: official-maven-wrapper
