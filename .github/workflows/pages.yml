@@ -1,0 +1,41 @@
+name: OpenVeyra documentation and GitHub Pages
+on:
+  pull_request:
+    paths: ['website/**', 'tests/test_website.py', '.github/workflows/pages.yml']
+  push:
+    branches: [main]
+    paths: ['website/**', 'tests/test_website.py', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_website.py
+      - name: Verify site entry point and assets
+        run: test -s website/index.html && test -s website/assets/style.css
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+      - name: Deploy site
+        id: deployment
+        uses: actions/deploy-pages@v4
