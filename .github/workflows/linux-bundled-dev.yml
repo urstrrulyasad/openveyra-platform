@@ -21,6 +21,8 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Download pristine development JDK archives (not runner truststore symlinks)
+        env:
+          OV_GITHUB_METADATA_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/fetch_dev_jdk.py "${{ matrix.jdk }}" "$RUNNER_TEMP/ov-app"
           echo "APP_JDK_HOME=$RUNNER_TEMP/ov-app" >> "$GITHUB_ENV"

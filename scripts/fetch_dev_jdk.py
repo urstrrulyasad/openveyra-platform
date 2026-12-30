@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -35,6 +36,12 @@ def select_package(release, major):
 def open_url(url, timeout, accept="application/octet-stream"):
     request = urllib.request.Request(url, headers={"User-Agent": "OpenVeyra-development-CI/1.0",
                                                   "Accept": accept})
+    # Use the read-only CI token only for the fixed GitHub metadata endpoint.
+    # Unredirected headers prevent forwarding it to any redirected asset host.
+    if re.fullmatch(r"https://api\.github\.com/repos/adoptium/temurin(?:8|11|17|21|25)-binaries/releases/latest", url):
+        token = os.environ.get("OV_GITHUB_METADATA_TOKEN")
+        if token:
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
     return urllib.request.urlopen(request, timeout=timeout)
 
 
