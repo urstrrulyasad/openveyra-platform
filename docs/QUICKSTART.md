@@ -41,5 +41,5 @@ Collector binds strictly to IPv4 loopback, rejects other Host or Origin values, 
 - Java 21 embedded compiler and jar tool built agent, collector, demo with source/target 17. Full JDK --release 17 not locally available.
 - 27 end-to-end API checks passed, including real agent telemetry, wrong-token and token-role isolation, schema validation, request size limits, origin/host protection, history and fleet capacity.
 - Dashboard asset retrieval and CSP checked; JS syntax checked. Playwright browser smoke test provided but local Chromium executable was missing; browser rendering not verified locally.
-- Maven XML parsed; Maven build and JDK 17/25 runtime tests not locally verified. CI is configured for full JDKs; review the workflow run results separately.
+- Maven XML parsed locally; [GitHub Actions run #22](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52713200734) completed successfully on Java 17, 21 and 25, including Maven build, full JDK agent tests, JAR build and 27 end-to-end API checks on each matrix job.
 - No performance claims or production readiness claims. Postgres/Spring Boot/Angular and other enterprise features remain backlog.
