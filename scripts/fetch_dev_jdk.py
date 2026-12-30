@@ -32,9 +32,9 @@ def select_package(release, major):
     return link, checksum_link
 
 
-def open_url(url, timeout):
+def open_url(url, timeout, accept="application/octet-stream"):
     request = urllib.request.Request(url, headers={"User-Agent": "OpenVeyra-development-CI/1.0",
-                                                  "Accept": "application/octet-stream"})
+                                                  "Accept": accept})
     return urllib.request.urlopen(request, timeout=timeout)
 
 
@@ -44,7 +44,7 @@ def fetch(major, destination):
     if destination.exists():
         raise ValueError("destination must not exist")
     api = f"https://api.github.com/repos/adoptium/temurin{major}-binaries/releases/latest"
-    with open_url(api, timeout=60) as response:
+    with open_url(api, timeout=60, accept="application/vnd.github+json") as response:
         metadata = response.read(8 * 1024 * 1024 + 1)
     if len(metadata) > 8 * 1024 * 1024:
         raise ValueError("metadata too large")
