@@ -2,7 +2,7 @@
 
 **Open-source enterprise Java, without a mandatory subscription.**
 
-> **Status: planning / pre-alpha.** This repository contains the roadmap and backlog, not a production-ready JVM. OpenVeyra is a provisional name pending final brand clearance.
+> **Status: planning / pre-alpha.** Development has started in [draft PR #21](https://github.com/urstrrulyasad/openveyra-platform/pull/21), with a locally tested telemetry agent proof of concept. This is not a production-ready JVM. OpenVeyra is a provisional name pending final brand clearance.
 
 ## Start here
 
@@ -10,7 +10,7 @@
 - [Live issue tracker and backlog index](STATUS.md) — choose work and follow completion
 - [Contribution guide](CONTRIBUTING.md) — how to claim, build, test and submit work
 - [Proposed architecture](docs/ARCHITECTURE.md)
-- [Available tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee) | [Completed tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
+- [Available tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-label%3A%22in+progress%22) | [Completed tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
 
 ## Planned capabilities
 
