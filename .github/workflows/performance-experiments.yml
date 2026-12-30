@@ -1,0 +1,47 @@
+name: Repeated GC and startup experiments
+on:
+  pull_request:
+    paths: ['tools/aot_experiment.py','tools/benchmark.py','tests/StartupFixture.java','.github/workflows/performance-experiments.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        java: ['21','25']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - run: python3 tools/aot_experiment.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: startup-jdk-${{ matrix.java }}
+          path: target/aot/evidence.json
+          if-no-files-found: error
+  gc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        gc: ['G1','Z','Shenandoah']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B clean verify
+      - run: bash scripts/build-local.sh
+      - run: python3 tools/benchmark.py --gc "${{ matrix.gc }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeated-gc-${{ matrix.gc }}
+          path: target/benchmarks/
+          if-no-files-found: error

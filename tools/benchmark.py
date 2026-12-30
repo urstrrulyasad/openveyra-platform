@@ -8,8 +8,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--java",default="java")
     p.add_argument("--out",type=pathlib.Path,default=ROOT/"target/benchmarks")
+    p.add_argument("--gc",choices=["G1","Z","Shenandoah"],default="G1")
     p.add_argument("--smoke",action="store_true",help="Short CI validation, not performance qualification")
     args=p.parse_args(); out=args.out.resolve();out.mkdir(parents=True,exist_ok=True)
+    gc_flag="-XX:+Use"+args.gc+"GC"
+    check=subprocess.run([args.java,gc_flag,"-version"],capture_output=True,text=True)
+    if check.returncode:
+        (out/"unsupported-gc.json").write_text(json.dumps({"gc":args.gc,"status":"unavailable","details":check.stderr[:1000]}))
+        print("GC unavailable in this JDK:",args.gc)
+        return
+
     jar=ROOT/"benchmark/target/openveyra-benchmark-0.1.0-SNAPSHOT.jar"
     agent=ROOT/"target/local/agent.jar"; collector=ROOT/"target/local/collector.jar"
     for f in (jar,agent,collector):
@@ -18,7 +26,7 @@ def main():
     env={k:v for k,v in os.environ.items() if not k.startswith("OPENVEYRA_")}
     env.update(OPENVEYRA_PORT=str(port),OPENVEYRA_INGEST_TOKEN=INGEST,OPENVEYRA_READ_TOKEN=READ)
     # Capture actual runtime and OS, not estimated hardware/performance claims.
-    metadata={"java":subprocess.run([args.java,"-version"],capture_output=True,text=True,check=True).stderr,"platform":platform.platform(),"machine":platform.machine(),"cpuCount":os.cpu_count(),"smoke":args.smoke}
+    metadata={"java":subprocess.run([args.java,"-version"],capture_output=True,text=True,check=True).stderr,"platform":platform.platform(),"machine":platform.machine(),"cpuCount":os.cpu_count(),"smoke":args.smoke,"gc":args.gc}
     (out/"environment.json").write_text(json.dumps(metadata,indent=2))
     collector_env=dict(env)
     collector_process=subprocess.Popen([args.java,"-jar",str(collector)],env=collector_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -33,7 +41,7 @@ def main():
             child_env=dict(env,OPENVEYRA_ENDPOINT=f"http://127.0.0.1:{port}/api/v1/metrics",OPENVEYRA_TOKEN=INGEST,OPENVEYRA_INTERVAL_SECONDS="1")
             for mode in ("thrpt","sample"):
                 output=out/f"{condition}-{mode}.json"
-                cmd=[args.java,"-jar",str(jar),"PaymentBenchmark.transfer","-bm",mode,"-prof","gc","-rf","json","-rff",str(output),"-jvmArgsAppend","-Xms128m -Xmx128m"+(f" -javaagent:{agent}" if condition=="agent" else "")]
+                cmd=[args.java,"-jar",str(jar),"PaymentBenchmark.transfer","-bm",mode,"-prof","gc","-rf","json","-rff",str(output),"-jvmArgsAppend","-Xms128m -Xmx128m "+gc_flag+(f" -javaagent:{agent}" if condition=="agent" else "")]
                 if args.smoke:cmd+=["-f","1","-wi","1","-i","1","-w","1s","-r","1s"]
                 subprocess.run(cmd,env=child_env,check=True,timeout=300)
                 results=json.loads(output.read_text())
