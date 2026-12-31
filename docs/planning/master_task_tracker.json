@@ -310,8 +310,8 @@
       "testRequirements": "Dry-run mismatch & rollback tests.",
       "securityImpact": "Enables timely CVE response.",
       "performanceImpact": "None",
-      "evidence": "scripts/check_upstream_jdks.py, tests/test_upstream_jdks.py (6 local tests pass), read-only weekly scan + explicit review-only draft PR workflow; paired TSV/registry proposals, numeric GA tags, moved pin rejection. Live Actions and future-major qualification pending.",
-      "blockers": "Live upstream workflow/PR creation validation and future Java 27 GA; no automatic merge.",
+      "evidence": "scripts/check_upstream_jdks.py, tests/test_upstream_jdks.py (6 tests pass), weekly scan + explicit review-only draft PR workflow; live GA pin check for all five JDKs passed in Actions run 52828412216; review-only proposal tested locally. Draft PR creation and future-major qualification remain pending.",
+      "blockers": "Live draft PR permission/creation validation and future Java 27 GA; no automatic merge.",
       "contributionReadiness": "needs_verification"
     },
     {
@@ -1412,14 +1412,14 @@
       "estimatedDays": 6,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Zero port/service/UpgradeCode conflicts; removing one JDK never affects others.",
       "testRequirements": "Automated side-by-side Windows & Linux VM test.",
       "securityImpact": "Prevents unintended runtime replacement.",
       "performanceImpact": "Minimal",
-      "evidence": "Unique UpgradeCode GUIDs and default ports (18088/18011/18017/18021/18025) configured in jdk-versions.yaml; VM lifecycle test pending.",
-      "blockers": "Requires real MSI/DEB installers.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "Per-major Linux service users, root-owned config, safe stop on uninstall/reinstall, retained H2 and credentials; generated DEB layout unit test passes, side-by-side systemd 8/17/21 lifecycle test added to GitHub Actions. Actual systemd result, cross-version rollback and Windows VM validation pending.",
+      "blockers": "Live side-by-side Linux CI, versioned upgrade/downgrade and native Windows VM lifecycle tests.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-INSTALL-008",

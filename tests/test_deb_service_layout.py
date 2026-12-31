@@ -1,0 +1,49 @@
+"""Inspect generated DEB control scripts and unit files without installing anything."""
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb required")
+class ServiceLayoutTest(unittest.TestCase):
+    def test_major_specific_unit_and_maintainer_scripts(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = pathlib.Path(path)
+            builder = root / "packaging/linux/build-deb.sh"
+            builder.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "packaging/linux/build-deb.sh", builder)
+            for name in ("collector", "enterprise", "cli", "security-core", "shield-core", "ai-gateway", "agent-flow", "agent"):
+                target = root / name / "target"
+                target.mkdir(parents=True)
+                (target / f"openveyra-{name}-fixture.jar").write_bytes(b"synthetic, not executable")
+            for major, port in ((17, 18017), (21, 18021)):
+                subprocess.run(["bash", str(builder), "0.1.0", str(major), str(port),
+                                str(root / "agent/target/openveyra-agent-fixture.jar")], check=True, capture_output=True)
+                package = root / f"target/installers/openveyra-{major}_0.1.0_amd64.deb"
+                dest = root / f"extract-{major}"
+                subprocess.run(["dpkg-deb", "-R", str(package), str(dest)], check=True, capture_output=True)
+                unit = (dest / f"lib/systemd/system/openveyra-{major}.service").read_text()
+                for expected in (f"User=openveyra-{major}", f"Group=openveyra-{major}", f"OPENVEYRA_PORT={port}",
+                                 f"ReadWritePaths=/var/lib/openveyra/jdk-{major}", f"EnvironmentFile=/etc/openveyra/jdk-{major}.env",
+                                 "NoNewPrivileges=true", "UMask=0077"):
+                    self.assertIn(expected, unit)
+                for script in ("postinst", "prerm", "postrm"):
+                    f = dest / "DEBIAN" / script
+                    subprocess.run(["bash", "-n", str(f)], check=True)
+                    self.assertTrue(f.stat().st_mode & 0o111)
+                postinst = (dest / "DEBIAN/postinst").read_text()
+                self.assertIn(f'useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "openveyra-{major}"', postinst)
+                self.assertNotIn("chown -R", postinst)
+                self.assertNotIn("systemctl start", postinst)
+                prerm = (dest / "DEBIAN/prerm").read_text()
+                self.assertIn(f'systemctl stop "openveyra-{major}.service"', prerm)
+                self.assertIn('case "$1" in', prerm)
+                self.assertNotIn("rm -rf", (dest / "DEBIAN/postrm").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
