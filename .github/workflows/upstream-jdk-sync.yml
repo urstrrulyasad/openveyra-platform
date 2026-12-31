@@ -1,0 +1,79 @@
+name: Monitor upstream GA JDK updates
+on:
+  pull_request:
+    paths: ['scripts/check_upstream_jdks.py', 'tests/test_upstream_jdks.py', 'runtime/sources.tsv', 'build/config/jdk-versions.yaml', '.github/workflows/upstream-jdk-sync.yml']
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      open_pr:
+        description: 'Open a draft PR for new GA pins; never merge automatically'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_upstream_jdks.py
+      - name: Compare real upstream GA tags and immutable commit pins
+        run: python3 scripts/check_upstream_jdks.py --output "$RUNNER_TEMP/jdk-pins"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-jdk-report
+          path: ${{ runner.temp }}/jdk-pins/report.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: upstream-jdk-review-proposal
+          path: ${{ runner.temp }}/jdk-pins/proposal/
+          if-no-files-found: ignore
+  draft-pr:
+    if: github.event_name == 'workflow_dispatch' && inputs.open_pr && github.ref == 'refs/heads/main'
+    needs: inspect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recheck live pins and write proposal on fresh main checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/check_upstream_jdks.py --output "$RUNNER_TEMP/review-pins"
+          if [[ ! -d "$RUNNER_TEMP/review-pins/proposal" ]]; then
+            echo 'No GA pin updates available.'
+            exit 0
+          fi
+          cp "$RUNNER_TEMP/review-pins/proposal/runtime/sources.tsv" runtime/sources.tsv
+          cp "$RUNNER_TEMP/review-pins/proposal/build/config/jdk-versions.yaml" build/config/jdk-versions.yaml
+          for major in 8 11 17 21 25; do
+            python3 scripts/validate_build_registry.py --jdk-version "$major" --require-pinned >/dev/null
+          done
+          # Recheck the exact proposed pin against upstream; fail if tags changed.
+          python3 scripts/check_upstream_jdks.py --output "$RUNNER_TEMP/check-proposed-pins"
+          git diff --check
+      - name: Open explicit review-only draft if changes exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet; then exit 0; fi
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          branch="chore/upstream-jdk-pins-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git config user.name "openveyra-ci"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add runtime/sources.tsv build/config/jdk-versions.yaml
+          git commit -m "Review proposed upstream OpenJDK GA updates"
+          git push origin "$branch"
+          gh pr create --draft --base main --head "$branch" --title "Review upstream OpenJDK GA pin updates" \
+            --body "Automated proposal only. Verify upstream release notes, CVEs, licensing, patch compatibility, actual native builds and compatibility tests. Never merge automatically. GitHub may require a maintainer to trigger CI for PRs created by GITHUB_TOKEN."
