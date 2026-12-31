@@ -864,7 +864,7 @@
       "testRequirements": "Malicious MCP, privilege escalation, prompt injection, budget tests.",
       "securityImpact": "Bounded by Sentinel + OS sandbox.",
       "performanceImpact": "Bounded per-agent CPU/RAM.",
-      "evidence": "agent-flow/ AgentCatalog (9 Community built-in agents + unlimited custom registration, zero shell/tx capabilities): AgentAndFlowTest PASS. Live MCP/REST runner & native OS sandbox wiring pending.",
+      "evidence": "agent-flow/ AgentCatalog (9 Community built-in agents + unlimited custom registration, zero shell/tx capabilities): AgentAndFlowTest PASS. Live MCP/REST runner & native OS sandbox wiring pending. Community live runtime diagnostic implementation: six deterministic built-in handlers with typed retained samples, honest insufficient-data semantics, fixed read-only capabilities and request-scoped Sentinel authorization. Built-in identities cannot be replaced through custom registration. Three archive-based agents and isolated user-defined executables remain separate gaps. Local Java 21 source/target 17 compilation and real six-agent smoke passed; H2, PostgreSQL, OIDC and browser CI pending.",
       "blockers": "OV-SENTINEL-002, OV-AI-001.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -888,7 +888,7 @@
       "testRequirements": "Partial failure, compensation, tampered approval, recursion limit tests.",
       "securityImpact": "Prevents confused-deputy escalation.",
       "performanceImpact": "Async persistent engine.",
-      "evidence": "FlowEngine bounded trusted sequential execution, per-attempt authorization including retries and compensation, concurrent process-local dedup, length-prefixed parameter binding, unsigned approval denied and GovernanceApproval signed Enterprise gate wired to protected steps; no arbitrary action output. FlowSecurityIntegration local tests passed; PR #53 merged 51b1c4b; full Maven and FlowSecurityIntegration on Java 17/21/25 passed in run 52928556163.",
+      "evidence": "FlowEngine bounded trusted sequential execution, per-attempt authorization including retries and compensation, concurrent process-local dedup, length-prefixed parameter binding, unsigned approval denied and GovernanceApproval signed Enterprise gate wired to protected steps; no arbitrary action output. FlowSecurityIntegration local tests passed; PR #53 merged 51b1c4b; full Maven and FlowSecurityIntegration on Java 17/21/25 passed in run 52928556163. Community ordered on-demand plans (up to six allowlisted unique telemetry agent IDs) now use actual FlowEngine execution, scoped server-created tokens, bounded sample reads, per-step Sentinel authorization and kill-switch checks. No user-supplied code, tool, raw capability token or privileged action. Local real ordered flow smoke passed; server integration and browser CI pending. Persistence, scheduling and more advanced graph orchestration remain.",
       "blockers": "Protected execution not exposed via API/Studio. Trusted handler registry, production tenant/license/key provisioning, parallel/branch/schedule/persistence/pause-resume/distributed admission and cross-agent signed delegation remain.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -916,7 +916,7 @@
       "testRequirements": "Angular unit + Playwright E2E + axe + manual screen reader check.",
       "securityImpact": "CSRF/Origin protection, token hygiene.",
       "performanceImpact": "Lazy-loaded modules.",
-      "evidence": "Real Fleet/JDK/Agents/AI/Shield & Sentinel/Audit views are wired to backend APIs. PR #54 Windows first-run Studio and #58 Linux installed credentials verified; public branding site deployed run 52963155402. Remaining Studio sections, accessibility and browser acceptance pending.",
+      "evidence": "Real Fleet/JDK/Agents/AI/Shield & Sentinel/Audit views are wired to backend APIs. PR #54 Windows first-run Studio and #58 Linux installed credentials verified; public branding site deployed run 52963155402. Remaining Studio sections, accessibility and browser acceptance pending. Community Agents tab now supports selecting a real JVM, composing an ordered workflow and rendering real per-agent reports or unavailable evidence; abort/disconnect clears results and credentials. Angular unit 5/5 and production build passed locally, live Chromium/WCAG test extended; hosted integration pending.",
       "blockers": "Complete remaining sections and backend APIs, WCAG AA, Playwright and headless parity.",
       "contributionReadiness": "blocked_by_deps"
     },

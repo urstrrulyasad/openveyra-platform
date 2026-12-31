@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.flywaydb.core.Flyway;
 import org.openveyra.shield.ShieldEngine;
+import org.openveyra.agents.CommunityDiagnostics;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -272,6 +273,7 @@ public class EnterpriseApplication {
 interface FleetStore {
     boolean save(String tenant, Collector.Sample sample);
     String snapshot(String tenant);
+    List<CommunityDiagnostics.Sample> diagnosticSamples(String tenant, UUID instanceId);
     String prometheus(String tenant);
     String recentAudit(String tenant);
     String engineName();
@@ -357,6 +359,35 @@ final class JdbcFleetStore implements FleetStore {
             }
             audit(tenant, "READ", "inventory", null);
             return result.toString();
+        });
+    }
+
+    @Override
+    public List<CommunityDiagnostics.Sample> diagnosticSamples(String tenant, UUID instanceId) {
+        if (tenant == null || instanceId == null) throw new IllegalArgumentException("Tenant and instance required");
+        return inTx(() -> {
+            if (postgres) db.execute("SELECT pg_advisory_xact_lock(73196021)");
+            long cutoff = System.currentTimeMillis() - retentionMs;
+            // Bounded by one tenant, one instance, retention and two rows. Do not
+            // materialize the fleet history or trust a tenant supplied by the caller.
+            String sql = "SELECT received_ms,payload FROM telemetry_sample WHERE tenant_id=? "
+                    + "AND instance_id=? AND received_ms>=? ORDER BY seq DESC "
+                    + (postgres ? "LIMIT 2" : "FETCH FIRST 2 ROWS ONLY");
+            List<CommunityDiagnostics.Sample> samples = db.query(sql, (rs, index) -> {
+                try {
+                    JsonNode node = METRICS_JSON.readTree(rs.getString(2));
+                    Map<String, Long> values = new HashMap<>();
+                    node.fields().forEachRemaining(field -> {
+                        if (field.getValue().isIntegralNumber() && field.getValue().canConvertToLong())
+                            values.put(field.getKey(), field.getValue().longValue());
+                    });
+                    return new CommunityDiagnostics.Sample(rs.getLong(1), values);
+                } catch (IOException | RuntimeException e) {
+                    throw new IllegalStateException("Stored diagnostic telemetry is invalid");
+                }
+            }, tenant, instanceId, cutoff);
+            if (!samples.isEmpty()) audit(tenant, "READ", "agent-analysis", instanceId);
+            return List.copyOf(samples);
         });
     }
 

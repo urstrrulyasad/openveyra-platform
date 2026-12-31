@@ -130,6 +130,37 @@ class EnterpriseH2Test {
     }
 
     @Test
+    void agentReadsOnlyTwoRetainedSamplesOfAuthenticatedTenantAndInstance() {
+        JdbcDataSource ds = h2(temp.resolve("agent-diagnostics"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        JdbcFleetStore store = new JdbcFleetStore(new JdbcTemplate(ds), false, 60_000L, 10, 10, 100);
+        long now = System.currentTimeMillis();
+        String id = UUID.randomUUID().toString(), other = UUID.randomUUID().toString();
+        for (int i = 0; i < 3; i++) {
+            var s = sample(id, now + i);
+            var values = new java.util.HashMap<>(s.values());
+            values.put("liveThreads", 10L + i);
+            assertTrue(store.save("alpha", new Collector.Sample(id, now + i, java.util.Map.copyOf(values))));
+        }
+        assertTrue(store.save("beta", sample(id, now)));
+        assertTrue(store.save("alpha", sample(other, now)));
+        String expired = UUID.randomUUID().toString();
+        assertTrue(store.save("alpha", sample(expired, now - 120_000)));
+        assertTrue(store.diagnosticSamples("alpha", UUID.fromString(expired)).isEmpty());
+        var alpha = store.diagnosticSamples("alpha", UUID.fromString(id));
+        var beta = store.diagnosticSamples("beta", UUID.fromString(id));
+        assertEquals(2, alpha.size());
+        assertEquals(12L, alpha.get(0).metrics().get("liveThreads"));
+        assertEquals(11L, alpha.get(1).metrics().get("liveThreads"));
+        assertEquals(1, beta.size());
+        assertEquals(5L, beta.get(0).metrics().get("liveThreads"));
+        assertTrue(store.diagnosticSamples("beta", UUID.fromString(other)).isEmpty());
+        assertTrue(store.diagnosticSamples("unknown", UUID.fromString(id)).isEmpty());
+        assertTrue(store.recentAudit("alpha").contains("\"action\":\"agent-analysis\""));
+        assertFalse(store.recentAudit("beta").contains(other));
+    }
+
+    @Test
     void tenantRateLimiterPreventsNoisyNeighborStarvation() {
         TenantRateLimiter limiter = new TenantRateLimiter(2, 4, 4);
         assertTrue(limiter.permitAt("alpha", 10L));

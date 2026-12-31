@@ -6,7 +6,9 @@ import type {Instance} from './metrics';
 
 type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
 interface JdkRow {version:string;major:number;default:boolean}
-interface AgentRow {id:string;name:string;version:string;edition:string;capabilities:string[]}
+interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
+interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
+interface DiagnosticResult {instanceId:string;source:string;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
 interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
 interface Overview {product:string;storageEngine:string;bankingMode:boolean;discoveredJdks:number;registeredAgents:number;approvedAiProviders:number;sentinelKillSwitchActive:boolean;sentinelAuditIntegrityOk:boolean;shieldMode:string}
@@ -89,11 +91,33 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }
 
  @if(tab()==='agents'){
- <section class="detail"><h2>Registered Agents (Community &amp; Enterprise)</h2>
- <div class="scroll"><table><thead><tr><th>Name</th><th>Edition</th><th>Version</th><th>Capabilities</th></tr></thead><tbody>
- @for(a of agents();track a.id){<tr><td>{{a.name}}</td><td>{{a.edition}}</td><td>{{a.version}}</td><td>{{a.capabilities.join(', ')}}</td></tr>}
- @empty {<tr><td colspan="4">No agents loaded.</td></tr>}
- </tbody></table></div></section>
+ <section class="detail"><h2>Community diagnostic agents</h2>
+ <p>Build an ordered, read-only diagnostic workflow from the built-in agents. It uses only retained telemetry from the chosen instance; no model, shell, attachment or automatic configuration change is invoked.</p>
+ <label for="diagnostic-instance">Diagnostic instance</label>
+ <select id="diagnostic-instance" [value]="diagnosticInstance()" (change)="chooseDiagnosticInstance($any($event.target).value)" [disabled]="diagnosticBusy()">
+ <option value="">Select a JVM</option>
+ @for(vm of fleet();track vm.latest.instanceId){<option [value]="vm.latest.instanceId">{{vm.latest.instanceId}}</option>}
+ </select>
+ <div class="scroll"><table><thead><tr><th>Name</th><th>Execution</th><th>Workflow order</th></tr></thead><tbody>
+ @for(a of agents();track a.id){<tr><td>{{a.name}}</td><td>{{a.execution==='telemetry'?'Ready (telemetry)':'Archive evidence needed'}}</td>
+ <td>@if(a.execution==='telemetry'){
+ <button type="button" class="secondary" [attr.aria-pressed]="diagnosticPlan().includes(a.id)" [disabled]="diagnosticBusy()" (click)="toggleDiagnosticAgent(a.id)">
+ {{diagnosticPlan().includes(a.id)?'Remove '+a.name+' (step '+(diagnosticPlan().indexOf(a.id)+1)+')':'Add '+a.name}}
+ </button>} @else {Use the local scan command for archive inventory.}</td></tr>}
+ @empty {<tr><td colspan="3">No agents loaded.</td></tr>}
+ </tbody></table></div>
+ <p>Workflow: {{diagnosticPlan().join(' → ') || 'No agents selected'}}</p>
+ <button type="button" (click)="runDiagnostics()" [disabled]="diagnosticBusy()||!diagnosticInstance()||!diagnosticPlan().length">Run diagnostic workflow</button>
+ @if(diagnosticBusy()){<p role="status">Analyzing retained samples…</p>}
+ @if(diagnosticError()){<p role="alert" class="error">{{diagnosticError()}}</p>}
+ @if(diagnosticResult();as result){
+ <h3>Diagnostic report</h3><p>{{result.instanceId}} · {{result.succeeded?'Completed':'Incomplete'}} · Advisory only</p>
+ @for(report of result.reports;track report.agentId){
+ <article class="detail"><h4>{{report.agentId}}</h4><p>{{report.status==='INSUFFICIENT_DATA'?'Insufficient data':report.status==='ATTENTION'?'Attention recommended':'Observed'}}</p>
+ <dl>@for(metric of reportMetrics(report);track metric[0]){<div><dt>{{metric[0]}}</dt><dd>{{metric[1]}}</dd></div>}</dl>
+ @for(note of report.recommendations;track $index){<p>{{note}}</p>}
+ </article>}
+ }</section>
  }
 
  @if(tab()==='ai'){
@@ -134,6 +158,10 @@ class ConsoleApp implements OnDestroy {
  readonly fleet=signal<Instance[]>([]);readonly filter=signal('');readonly selection=signal('');
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
  readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
+ readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);
+ readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
+ private diagnosticController:AbortController|undefined;
+ readonly reportMetrics=(report:AgentReport)=>Object.entries(report.metrics);
  readonly overview=signal<Overview|null>(null);
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
  readonly filtered=computed(()=>this.fleet().filter(x=>x.latest.instanceId.includes(this.filter().toLowerCase().trim())));
@@ -175,6 +203,28 @@ class ConsoleApp implements OnDestroy {
   }finally{clearTimeout(timeout);}
  }
 
+ chooseDiagnosticInstance(id:string){this.diagnosticInstance.set(id);this.diagnosticResult.set(null);this.diagnosticError.set('');}
+ toggleDiagnosticAgent(id:string){
+  if(this.diagnosticBusy()||!this.agents().some(a=>a.id===id&&a.execution==='telemetry'))return;
+  this.diagnosticPlan.update(plan=>plan.includes(id)?plan.filter(x=>x!==id):[...plan,id]);
+  this.diagnosticResult.set(null);
+ }
+ async runDiagnostics(){
+  const instance=this.diagnosticInstance(),plan=this.diagnosticPlan();
+  if(this.diagnosticBusy()||!this.token||!plan.length||!this.fleet().some(x=>x.latest.instanceId===instance)
+   ||!plan.every(id=>this.agents().some(a=>a.id===id&&a.execution==='telemetry')))return;
+  const gen=this.generation,controller=new AbortController();this.diagnosticController=controller;
+  this.diagnosticBusy.set(true);this.diagnosticError.set('');this.diagnosticResult.set(null);
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  try{
+   const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(','),controller.signal);
+   if(gen!==this.generation)return;
+   if(result.instanceId!==instance||result.source!=='tenant-telemetry'||result.advisoryOnly!==true||!Array.isArray(result.reports))throw Error('Invalid diagnostic result');
+   this.diagnosticResult.set(result);
+  }catch{if(gen===this.generation)this.diagnosticError.set('Diagnostic workflow unavailable or no retained telemetry. Try again after refreshing.');}
+  finally{clearTimeout(timeout);if(gen===this.generation)this.diagnosticBusy.set(false);}
+ }
+
  async refresh(){
   if(this.busy()||!this.token)return;
   const gen=this.generation;this.busy.set(true);this.error.set('');this.status.set('Connecting…');
@@ -193,10 +243,11 @@ class ConsoleApp implements OnDestroy {
  }
 
  logout(){
-  this.generation++;this.controller?.abort();if(this.timer)clearInterval(this.timer);
+  this.generation++;this.controller?.abort();this.diagnosticController?.abort();if(this.timer)clearInterval(this.timer);
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.selection.set('');this.filter.set('');this.tab.set('fleet');
+  this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
   this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');
  }
  ngOnDestroy(){this.logout()}
