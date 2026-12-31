@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "e4b99306f98172dbf60ac927d0fc4e3441748380",
+  "auditedCommit": "97e1afbea4f27f28e5d884344250dc4e62bf41b0",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -332,7 +332,7 @@
       "testRequirements": "JUnit unit tests + live AgentIntegration on JDK 8 & JDK 17.",
       "securityImpact": "TLS 1.2+ enforced; loopback-only HTTP; zero token logging.",
       "performanceImpact": "<1% CPU overhead target.",
-      "evidence": "agent-java8/ module: Java8TelemetryAgentTest 3/3 PASS; real JDK 8u191 SleepApp ingested 3 live v1 samples into collector. JDK 11 CI & HTTPS TLS 1.2 live test pending.",
+      "evidence": "agent-java8/ module: Java8TelemetryAgentTest 3/3 PASS; real JDK 8u191 SleepApp ingested 3 live v1 samples into collector. JDK 11 CI & HTTPS TLS 1.2 live test pending. PR #46 merged: actual Java 8/11 opt-in JEP 290 global filter, safe payload and blocked callback/oversized array tests, existing/invalid policy startup refusal, standard startup unchanged. Both real JVM jobs passed 52919619216; full Maven 17/21/25 matrix 52919619235 passed. Not auto-attached and not a universal serialization guard.",
       "blockers": "None",
       "contributionReadiness": "ready"
     },
@@ -764,7 +764,7 @@
       "testRequirements": "28-threat security corpus + bypass resistance + benign FP tests + JMH overhead.",
       "securityImpact": "Must document native-code and OS-admin bypass limits honestly.",
       "performanceImpact": "<5% overhead target.",
-      "evidence": "shield-core/ ShieldEngine (JEP 290 filter, JNDI, ProcessExec, SSRF incl. IPv6-mapped & metadata IP, path traversal, native lib SHA-256, weak crypto/TLS, SQLi, XSS, attach/dump, rate limit; DISABLED/MONITOR/ALERT/PROTECT): ShieldEngineTest PASS. Live JVM bytecode interception hooks & overhead benchmarks pending.",
+      "evidence": "shield-core/ ShieldEngine (JEP 290 filter, JNDI, ProcessExec, SSRF incl. IPv6-mapped & metadata IP, path traversal, native lib SHA-256, weak crypto/TLS, SQLi, XSS, attach/dump, rate limit; DISABLED/MONITOR/ALERT/PROTECT): ShieldEngineTest PASS. Live JVM bytecode interception hooks & overhead benchmarks pending. PR #46 merged: actual Java 8/11 opt-in JEP 290 global filter, safe payload and blocked callback/oversized array tests, existing/invalid policy startup refusal, standard startup unchanged. Both real JVM jobs passed 52919619216; full Maven 17/21/25 matrix 52919619235 passed. Not auto-attached and not a universal serialization guard.",
       "blockers": "OV-SENTINEL-001, OV-JVM-001.",
       "contributionReadiness": "blocked_by_deps"
     },
