@@ -12,6 +12,8 @@ in the synchronous Java request path. No model is required for Java execution.
   signal codes may be presented. All metrics (including their names) are
   removed before transport. Only trusted application code may construct the
   observations and provider configuration; these are not arbitrary prompt fields.
+  The built-in transport substitutes temporary sequential IDs before sending,
+  and maps the validated answer back to the original local IDs.
 - Local providers must be literal IPv4 or IPv6 loopback HTTP addresses on the
   catalog API path and configured port, with no brokered API key. External
   providers require fixed catalog HTTPS origins and scoped vault credentials.
@@ -40,10 +42,18 @@ Sentinel capabilities, never with raw Java access to the Vault or transport.
 
 ## Remaining provider work
 
-The current wire protocol is a **prototype** observation payload and strict
-ordering response, not complete OpenAI, Anthropic, Gemini, Ollama or other
-provider-specific message envelopes. A catalog entry alone does not establish
-a functional or approved commercial integration. Provider-specific envelope and
-authentication tests, admin-only endpoint configuration, connection-pinning,
-concurrency and billing budgets, and live provider/air-gapped qualification
-remain. No external model credentials are needed for the mock tests.
+Fixed-origin wire codecs now generate non-streaming OpenAI-compatible chat,
+Anthropic Messages and Ollama chat requests. They send only a fixed instruction
+and allowlisted signal data, with no callable tools. Bounded JSON decoding rejects
+duplicate keys, trailing JSON, excess nesting, incomplete messages, tool calls,
+refusals and anything other than a single valid ordering. Mock fixtures exercise
+the three envelope types, including the compatible catalog entries. Provider
+catalog status explicitly distinguishes codec availability from configuration and
+live qualification; the Studio does not claim a provider is configured.
+
+A catalog entry or fixture is not live integration evidence. Admin-only
+configuration and credential provisioning, resource-specific endpoint policies,
+connection-pinning, concurrency and billing budgets, and live provider /
+air-gapped qualification remain. A loopback model service could independently
+make network requests; its own offline isolation must be verified. No external
+model credentials are needed for the tests.

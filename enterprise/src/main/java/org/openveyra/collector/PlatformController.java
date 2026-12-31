@@ -95,7 +95,10 @@ class PlatformController {
                         "localOnly", p.localOnly(),
                         "authScheme", p.authScheme().name(),
                         "format", p.format(),
-                        "blockedByBankingMode", bankingMode && !p.localOnly()))
+                        "blockedByBankingMode", bankingMode && !p.localOnly(),
+                        "supportsFixedEndpoint", ProviderCatalog.supportsFixedEndpoint(p.id()),
+                        "configured", false,
+                        "liveQualified", false))
                 .toList();
     }
 

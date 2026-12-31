@@ -8,7 +8,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,9 +16,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
 
-/** Bounded direct prototype transport. No redirects, proxies, or unbounded body reads. */
+/** Bounded direct HTTP transport. No redirects, proxies, or unbounded body reads. */
 public final class HttpAiTransport implements AiGateway.ProviderTransport {
     private final HttpClient client;
     private final Duration timeout;
@@ -56,19 +54,14 @@ public final class HttpAiTransport implements AiGateway.ProviderTransport {
                 if (!AiGateway.publicAddress(address)) throw new IOException("Nonpublic provider address");
         }
 
-        String obsJson = safe.stream()
-                .map(o -> "{\"id\":" + o.id() + ",\"signal\":\"" + o.signal() + "\"}")
-                .collect(Collectors.joining(",", "[", "]"));
-        String limit = "ollama".equals(spec.format())
-                ? ",\"options\":{\"num_predict\":" + config.maxTokensPerCall() + "}"
-                : ",\"max_tokens\":" + config.maxTokensPerCall();
-        String body = "{\"model\":\"" + config.model() +
-                "\",\"stream\":false,\"observations\":" + obsJson + limit + "}";
-
+        byte[] body = ProviderMessages.request(config, safe);
         HttpRequest.Builder req = HttpRequest.newBuilder(config.endpoint())
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if ("anthropic".equals(spec.format()))
+            req.header("anthropic-version", "2026-10-21");
 
         if (!spec.localOnly()) {
             switch (spec.authScheme()) {
@@ -87,7 +80,7 @@ public final class HttpAiTransport implements AiGateway.ProviderTransport {
             HttpResponse<byte[]> response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (response.statusCode() < 200 || response.statusCode() >= 300)
                 throw new IOException("AI provider rejected request");
-            return response.body();
+            return ProviderMessages.response(config, response.body(), safe);
         } catch (TimeoutException e) {
             pending.cancel(true);
             throw new IOException("AI response deadline exceeded");

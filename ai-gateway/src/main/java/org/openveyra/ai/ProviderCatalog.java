@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Approved BYOAI provider catalog (all treated as untrusted by AiGateway).
+ * BYOAI provider catalog (all treated as untrusted by AiGateway).
  * External providers are automatically blocked when Banking Mode is enabled.
  */
 public final class ProviderCatalog {
@@ -42,6 +42,12 @@ public final class ProviderCatalog {
 
     public static Map<String, ProviderSpec> all() {
         return PROVIDERS;
+    }
+
+    /** Fixed endpoint codecs only. This is not a live-provider qualification or user configuration. */
+    public static boolean supportsFixedEndpoint(String id) {
+        return PROVIDERS.containsKey(id)
+                && !java.util.Set.of("azure-openai", "aws-bedrock", "custom-openai-compatible").contains(id);
     }
 
     public static ProviderSpec get(String id) {
