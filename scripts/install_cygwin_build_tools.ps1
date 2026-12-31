@@ -17,14 +17,19 @@ $Fingerprint = '56405CF6FCC81574682A5D561A698DE9E2E56300'
 Invoke-WebRequest 'https://www.cygwin.com/setup-x86_64.exe' -OutFile $Setup
 Invoke-WebRequest 'https://www.cygwin.com/setup-x86_64.exe.sig' -OutFile $Sig
 Invoke-WebRequest 'https://www.cygwin.com/key/pubring.asc' -OutFile $Key
+# Git for Windows ships an MSYS-built GnuPG, which interprets drive/backslash
+# paths as literal relative POSIX paths. Work in the verification directory
+# and pass relative names, also compatible with native Gpg4win.
 $Gpg = Get-Command gpg.exe -ErrorAction Stop
-& $Gpg.Source --homedir $GpgHome --batch --import $Key
-if ($LASTEXITCODE -ne 0) { throw 'Cygwin key import failed.' }
-# Use machine-readable signature status, not a localized human-readable message.
-$Status = & $Gpg.Source --homedir $GpgHome --batch --status-fd 1 --verify $Sig $Setup 2>$null
-if ($LASTEXITCODE -ne 0 -or -not ($Status -match "^\[GNUPG:\] VALIDSIG $Fingerprint ")) {
-    throw 'Cygwin installer signature or pinned fingerprint verification failed.'
-}
+Push-Location $Work
+try {
+    & $Gpg.Source --homedir ./gnupg --batch --import ./cygwin.asc
+    if ($LASTEXITCODE -ne 0) { throw 'Cygwin key import failed.' }
+    $Status = & $Gpg.Source --homedir ./gnupg --batch --status-fd 1 --verify ./setup-x86_64.exe.sig ./setup-x86_64.exe 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not ($Status -match "^\[GNUPG:\] VALIDSIG $Fingerprint ")) {
+        throw 'Cygwin installer signature or pinned fingerprint verification failed.'
+    }
+} finally { Pop-Location }
 $Packages = 'autoconf,make,zip,unzip,git,patch,diffutils,findutils,gawk,grep,sed,perl,tar,gzip,which,ca-certificates'
 $Process = Start-Process -FilePath $Setup -ArgumentList @(
     '--quiet-mode','--no-admin','--no-desktop','--no-startmenu','--root',$Root,
