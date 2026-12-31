@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "339449f5abac918deadb0b38b272417036ed80bb",
+  "auditedCommit": "75ea09cc0246b080ac4cdeef0d1b310e60dc5e70",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -714,8 +714,8 @@
       "testRequirements": "JUnit nested JAR, shaded JAR, budget truncation tests.",
       "securityImpact": "Privacy-preserving SHA-256 hashes; zero class/path leaks.",
       "performanceImpact": "<1% periodic overhead.",
-      "evidence": "cli/ SbomScanner extracted 49 components & 48 nested deps from enterprise fat JAR with zero Python (CliTest PASS). Live periodic class-loading reachability remains pending.",
-      "blockers": "None",
+      "evidence": "cli/ SbomScanner extracted 49 components & 48 nested deps from enterprise fat JAR with zero Python (CliTest PASS). Live periodic class-loading reachability remains pending. Added root archive and shared inflated-byte limits, depth-limit and unknown-coordinate warnings; unsupported inventories no longer imply complete coverage.",
+      "blockers": "Full live reachability and wider untrusted archive qualification remain.",
       "contributionReadiness": "ready"
     },
     {
@@ -739,8 +739,8 @@
       "testRequirements": "JUnit range corpus, qualifier ordering, expired-review tests.",
       "securityImpact": "Honest confidence labels; no exploitability overclaim.",
       "performanceImpact": "Offline batch/periodic only.",
-      "evidence": "Baseline exact-match Python prototype in tools/veyra.py & advisory_workflow.py (PR #22, PR #29).",
-      "blockers": "OV-SHIELD-001, OV-UPDATE-001.",
+      "evidence": "Baseline exact-match Python prototype in tools/veyra.py & advisory_workflow.py (PR #22, PR #29). Follow-on CLI: bounded strict offline OSV JSON (single record, array, vuln wrapper), exact versions and supported Maven ECOSYSTEM/SemVer ranges, withdrawal filtering, introduced/fixed/last_affected/limit and deterministic review. Legacy exact map remains explicitly scoped. 25 real local Java 21 CLI cases passed; compiler source/target 17. Maven CI/JUnit pending.",
+      "blockers": "Complete Maven ecosystem comparator breadth, signed and current advisory dataset provenance, integrated VEX/review/remediation and runtime reachability qualification.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1465,7 +1465,7 @@
       "testRequirements": "CliTest 6/6 PASS.",
       "securityImpact": "Zero Python/AI dependency; fail-closed diagnostics.",
       "performanceImpact": "Fast CLI startup.",
-      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally). PR #32 run 52812808168: Java 17/21/25 build/test matrix passed. Added PackageHealthTest and five local Java 21 CLI checks: broken binary, wrong major, external JDK, valid Studio archive, corrupt Studio archive. Doctor requires actual bundled JDK and private management runtime, not just file existence. PR #45 merged: Studio honors installed per-JDK port and supports headless URL; actual all-five Windows MSI/Burn 52917742769 and all-five DEB 52917742782 bundle jobs PASS; full Maven 52917742829 and Pages check 52917742849 PASS.",
+      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally). PR #32 run 52812808168: Java 17/21/25 build/test matrix passed. Added PackageHealthTest and five local Java 21 CLI checks: broken binary, wrong major, external JDK, valid Studio archive, corrupt Studio archive. Doctor requires actual bundled JDK and private management runtime, not just file existence. PR #45 merged: Studio honors installed per-JDK port and supports headless URL; actual all-five Windows MSI/Burn 52917742769 and all-five DEB 52917742782 bundle jobs PASS; full Maven 52917742829 and Pages check 52917742849 PASS. Structured offline OSV advisory scanner and bounded archive traversal replace substring scan; real local Java 21 compiler and 25 process-level CLI cases passed. Maven matrix pending.",
       "blockers": "Full end-to-end external PID test on running Spring Boot app pending.",
       "contributionReadiness": "in_progress"
     },
