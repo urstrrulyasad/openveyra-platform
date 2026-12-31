@@ -45,6 +45,13 @@ cp "$ROOT"/shield-core/target/openveyra-shield-core-*.jar "$STAGE${INSTALL_DIR}/
 cp "$ROOT"/ai-gateway/target/openveyra-ai-gateway-*.jar "$STAGE${INSTALL_DIR}/bin/openveyra-ai-gateway.jar"
 cp "$ROOT"/agent-flow/target/openveyra-agent-flow-*.jar "$STAGE${INSTALL_DIR}/bin/openveyra-agent-flow.jar"
 
+# Optional untrusted-agent isolation. This compiled helper is shipped with the
+# package; bubblewrap is a separately suggested OS tool, never needed for Java.
+command -v cc >/dev/null || { echo "C compiler required to build the sandbox filter" >&2; exit 1; }
+cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror \
+  "$ROOT/packaging/sandbox/seccomp-filter.c" -o "$STAGE${INSTALL_DIR}/bin/openveyra-seccomp-filter"
+install -m 0755 "$ROOT/packaging/sandbox/linux-isolate.sh" "$STAGE${INSTALL_DIR}/bin/openveyra-linux-isolate"
+
 LABEL="INCOMPLETE_DEV_PACKAGE"
 JAVA_LAUNCHER="/usr/bin/java"
 if [[ -n "$APP_JDK_HOME" ]]; then
@@ -104,6 +111,7 @@ Version: ${VERSION}
 Section: java
 Priority: optional
 Architecture: amd64
+Suggests: bubblewrap (>= 0.8)
 Maintainer: OpenVeyra Project <security@openveyra.org>
 Description: OpenVeyra JDK ${JDK_MAJOR} development fixture (${LABEL})
  Side-by-side package layout (port ${DEFAULT_PORT}, data ${DATA_DIR}).
@@ -126,6 +134,8 @@ if [ -d "${DATA_DIR}/data" ] && [ "\$(stat -c %U "${DATA_DIR}/data")" != "${SERV
 fi
 chown --no-dereference "${SERVICE_USER}:${SERVICE_USER}" "${DATA_DIR}"
 chmod 0750 "${DATA_DIR}"
+test ! -L "${DATA_DIR}/agent-workspaces"
+install -d -m 0700 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${DATA_DIR}/agent-workspaces"
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
 fi
