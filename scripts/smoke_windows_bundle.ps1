@@ -50,6 +50,8 @@ class Smoke {
     $Cfg = python "$Root\scripts\validate_build_registry.py" --jdk-version $JdkVersion | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Registry validation failed.' }
     $env:OPENVEYRA_PORT = $Cfg.defaultPort
+    $StudioUrl = & "$Install\openveyra.cmd" studio --no-browser
+    if ($LASTEXITCODE -ne 0 -or ($StudioUrl -join ' ') -notlike "*http://127.0.0.1:$($Cfg.defaultPort)/console/index.html*") { throw 'Wrong installed Studio URL.' }
     $env:OPENVEYRA_INGEST_TOKEN = 'synthetic-ci-only-ingest-token'
     $env:OPENVEYRA_READ_TOKEN = 'synthetic-ci-only-read-token'
     $MgmtJava = Join-Path $Install 'mgmt-runtime\bin\java.exe'

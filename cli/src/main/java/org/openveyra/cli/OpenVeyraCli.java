@@ -48,7 +48,7 @@ public final class OpenVeyraCli {
             JdkManager manager = new JdkManager(stateDir);
             return switch (args[0]) {
                 case "status" -> handleStatus(manager, json, out);
-                case "studio" -> handleStudio(args, out);
+                case "studio" -> handleStudio(args, out, err);
                 case "diagnose" -> handleDiagnose(args, json, out, err);
                 case "scan" -> handleScan(args, json, out, err);
                 case "optimize" -> handleOptimize(args, json, out);
@@ -119,12 +119,28 @@ public final class OpenVeyraCli {
         return 0;
     }
 
-    private static int handleStudio(String[] args, java.io.PrintStream out) {
-        String port = optionValue(args, "--port", System.getProperty("openveyra.port", "8080"));
+    static int studioPort(String explicit, String property, String environment) {
+        String raw = explicit != null ? explicit : property != null ? property : environment != null ? environment : "8080";
+        if (!raw.matches("[0-9]{1,5}")) throw new IllegalArgumentException("Invalid Studio port");
+        int value = Integer.parseInt(raw);
+        if (value < 1 || value > 65535) throw new IllegalArgumentException("Invalid Studio port");
+        return value;
+    }
+
+    private static int handleStudio(String[] args, java.io.PrintStream out, java.io.PrintStream err) {
+        final int port;
+        try {
+            String requested = optionValue(args, "--port", null);
+            if (hasFlag(args, "--port") && requested == null) throw new IllegalArgumentException();
+            port = studioPort(requested, System.getProperty("openveyra.port"), System.getenv("OPENVEYRA_PORT"));
+        } catch (IllegalArgumentException e) {
+            err.println("Studio port must be an integer from 1 through 65535.");
+            return 2;
+        }
         String url = "http://127.0.0.1:" + port + "/console/index.html";
         out.println("OpenVeyra Studio URL: " + url);
         try {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            if (!hasFlag(args, "--no-browser") && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                 Desktop.getDesktop().browse(URI.create(url));
             }
         } catch (Exception ignored) {
