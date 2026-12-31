@@ -2,7 +2,6 @@ package org.openveyra.ai;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -47,11 +46,9 @@ public final class HttpAiTransport implements AiGateway.ProviderTransport {
         } else {
             if (apiKeyOrNull == null || !apiKeyOrNull.matches("[!-~]{1,4096}"))
                 throw new IOException("Provider credential unavailable");
-            // Defense in depth: only fixed HTTPS catalog hosts, no proxy or
-            // redirects. DNS results are checked here as well as in Sentinel's
-            // gateway. HTTPS hostname verification remains enabled.
-            for (InetAddress address : InetAddress.getAllByName(config.endpoint().getHost()))
-                if (!AiGateway.publicAddress(address)) throw new IOException("Nonpublic provider address");
+            // DNS resolution and the actual TLS connection are pinned to the same validated address.
+            byte[] body = ProviderMessages.request(config, safe);
+            return ProviderMessages.response(config, PinnedHttpsTransport.call(config, apiKeyOrNull, body, timeout), safe);
         }
 
         byte[] body = ProviderMessages.request(config, safe);
@@ -60,17 +57,6 @@ public final class HttpAiTransport implements AiGateway.ProviderTransport {
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
-        if ("anthropic".equals(spec.format()))
-            req.header("anthropic-version", "2026-10-21");
-
-        if (!spec.localOnly()) {
-            switch (spec.authScheme()) {
-                case X_API_KEY -> req.header("x-api-key", apiKeyOrNull);
-                case API_KEY_HEADER -> req.header("api-key", apiKeyOrNull);
-                case BEARER -> req.header("Authorization", "Bearer " + apiKeyOrNull);
-                default -> throw new IOException("Unsupported provider authentication");
-            }
-        }
 
         // With ofInputStream(), the request can complete as soon as headers
         // arrive, leaving a hostile response body to block indefinitely.

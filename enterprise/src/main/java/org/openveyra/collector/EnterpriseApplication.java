@@ -53,6 +53,10 @@ import java.util.UUID;
 @SpringBootApplication
 public class EnterpriseApplication {
     public static void main(String[] args) {
+        if (args.length > 0 && "--openveyra-local-ai".equals(args[0])) {
+            System.exit(LocalAiCommand.main(java.util.Arrays.copyOfRange(args, 1, args.length)));
+            return;
+        }
         SpringApplication.run(EnterpriseApplication.class, args);
     }
 
