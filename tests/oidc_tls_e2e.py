@@ -67,6 +67,19 @@ def main():
             expect(len(alpha)==1 and alpha[0]["latest"]["liveThreads"]==5,"alpha isolated")
             expect(len(beta)==1 and beta[0]["latest"]["liveThreads"]==99,"beta isolated")
             expect(request("/api/v1/instances",a_read,extra={"Origin":"https://untrusted.example"})[0]==403,"cross origin rejected")
+            diagnostic="/api/v1/platform/diagnostics/"+identifier+"/thread-analysis"
+            expect(request(diagnostic)[0]==401,"diagnostics require JWT")
+            expect(request(diagnostic,a_write)[0]==401,"ingest scope cannot run diagnostics")
+            ar=json.loads(request(diagnostic,a_read)[1])
+            br=json.loads(request(diagnostic,b_read)[1])
+            expect(ar["succeeded"] and br["succeeded"]
+                   and ar["reports"][0]["metrics"]["liveThreads"]==5
+                   and br["reports"][0]["metrics"]["liveThreads"]==99,
+                   "diagnostic results isolated by authenticated tenant")
+            expect(request("/api/v1/platform/diagnostics/"+str(uuid.uuid4())+"/thread-analysis",a_read)[0]==404,
+                   "unavailable instance refused")
+            expect(request("/api/v1/platform/diagnostics/"+identifier+"/EXEC_SHELL",b_read)[0]==400,
+                   "unregistered action refused")
             scrape_path="/api/v1/metrics/prometheus"
             expect(request(scrape_path,a_write)[0]==401,"OIDC ingest scope cannot scrape")
             a_status,a_metrics,_=request(scrape_path,a_read)
@@ -76,6 +89,6 @@ def main():
                    and b"openveyra_fleet_live_threads 99\n" in b_metrics
                    and identifier.encode() not in a_metrics and identifier.encode() not in b_metrics,
                    "OIDC scrape remains tenant isolated with no identities")
-            print("16 OIDC/TLS acceptance checks passed")
+            print("OIDC/TLS acceptance checks including tenant-scoped agent execution passed")
         finally:stop(child);server.shutdown();server.server_close()
 if __name__=="__main__":main()

@@ -1,6 +1,8 @@
 package org.openveyra.collector;
 
 import org.openveyra.agents.AgentCatalog;
+import org.openveyra.agents.CommunityDiagnostics;
+import jakarta.servlet.http.HttpServletRequest;
 import org.openveyra.ai.ProviderCatalog;
 import org.openveyra.cli.JdkManager;
 import org.openveyra.security.AuditLedger;
@@ -10,6 +12,8 @@ import org.openveyra.shield.ShieldEngine;
 import org.openveyra.shield.ShieldJdbcDriver;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,6 +22,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.NoSuchElementException;
 
 /**
  * Real read-only platform status APIs backing OpenVeyra Studio.
@@ -35,6 +41,7 @@ class PlatformController {
     private final ShieldEngine shield;
     private final ShieldHttpFilter shieldHttpFilter;
     private final boolean bankingMode;
+    private final TenantRateLimiter analysisLimiter = new TenantRateLimiter(2, 20, 64);
 
     PlatformController(FleetStore fleet, Environment env, ShieldEngine shield, ShieldHttpFilter shieldHttpFilter) {
         this.fleet = fleet;
@@ -83,8 +90,33 @@ class PlatformController {
                         "name", a.name(),
                         "version", a.version(),
                         "edition", a.edition(),
+                        "execution", CommunityDiagnostics.supportedAgents().contains(a.id()) ? "telemetry" : "archive-required",
                         "capabilities", a.capabilities().stream().map(Enum::name).sorted().toList()))
                 .toList();
+    }
+
+    // Read-only: the principal can inspect only its own retained JVM samples.
+    // The only executable plan elements are six trusted deterministic handlers.
+    @GetMapping("/diagnostics/{instanceId}/{plan}")
+    ResponseEntity<?> analyze(@PathVariable("instanceId") String instanceId, @PathVariable("plan") String plan, HttpServletRequest request) {
+        String tenant = (String) request.getAttribute("openveyra.tenant");
+        if (tenant == null) return ResponseEntity.status(401).build();
+        if (!analysisLimiter.permit(tenant)) return ResponseEntity.status(429).build();
+        try {
+            UUID id = UUID.fromString(instanceId);
+            if (!id.toString().equals(instanceId)) throw new IllegalArgumentException("Invalid instance");
+            List<String> agents = CommunityDiagnostics.parsePlan(plan);
+            // Do not accept a user-supplied capability token, source, path or action.
+            var result = CommunityDiagnostics.run(agents, instanceId,
+                    () -> fleet.diagnosticSamples(tenant, id), bankingMode, sentinel::isKillSwitchActive);
+            return ResponseEntity.ok(result);
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(404).body(Map.of("error", "No retained telemetry"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid instance or diagnostic plan"));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).body(Map.of("error", "Agent execution denied"));
+        }
     }
 
     @GetMapping("/ai/providers")

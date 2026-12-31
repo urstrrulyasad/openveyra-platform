@@ -50,7 +50,9 @@ public final class AgentCatalog {
 
     /** Registers a custom user agent without artificial Community Edition count caps. */
     public synchronized void registerCustom(AgentDefinition definition) {
-        registry.put(definition.id(), definition);
+        if (definition == null || registry.putIfAbsent(definition.id(), definition) != null) {
+            throw new IllegalArgumentException("Agent identity already registered or invalid");
+        }
     }
 
     public synchronized AgentDefinition get(String id) {
