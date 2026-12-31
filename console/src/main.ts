@@ -20,7 +20,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <section class="intro"><div><p class="eyebrow">Enterprise Java Platform</p><h1>OpenVeyra Studio</h1><p>Live local measurements and security status from your collector.</p></div>
  @if(connected()){<button class="secondary" (click)="logout()">Disconnect</button>}</section>
  @if(!connected()){
- <section class="login"><h2>Connect to collector</h2><p>Enter the read-only token for this collector. It is retained in memory, not stored in your browser.</p>
+ <section class="login"><h2>Connect to collector</h2><p>Enter the read-only token for this collector. It is retained in memory, not stored in your browser.</p><p>Using a local Windows installation? The read-token file is in your LocalAppData OpenVeyraStudio folder, under the installed JDK major.</p>
  <form (submit)="connect($event,token.value); token.value=''"><label for="token">Read token</label><input #token id="token" type="password" required autocomplete="off" minlength="16"><button type="submit" [disabled]="busy()">Connect</button></form>
  @if(error()){<p role="alert" class="error">{{error()}}</p>}
  </section>
