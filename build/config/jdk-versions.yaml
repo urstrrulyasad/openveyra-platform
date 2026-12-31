@@ -14,7 +14,7 @@ jdks:
     bootJdkMajor: 7
     altBootJdkMajor: 8
     compilerToolchainLinux: gcc-system
-    compilerToolchainWindows: vs2019-cygwin
+    compilerToolchainWindows: vs2022-cygwin
     supportedOs: linux-amd64,windows-x64
     patchDir: build/patches/jdk8
     agentArtifact: agent-java8/target/openveyra-agent-java8-0.1.0-SNAPSHOT.jar
@@ -33,7 +33,7 @@ jdks:
     bootJdkMajor: 10
     altBootJdkMajor: 11
     compilerToolchainLinux: gcc-system
-    compilerToolchainWindows: vs2019-cygwin
+    compilerToolchainWindows: vs2022-cygwin
     supportedOs: linux-amd64,windows-x64
     patchDir: build/patches/jdk11
     agentArtifact: agent-java8/target/openveyra-agent-java8-0.1.0-SNAPSHOT.jar

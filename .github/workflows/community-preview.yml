@@ -1,7 +1,7 @@
 name: Community Edition native Linux release candidates
 on:
   pull_request:
-    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/smoke_community_deb.sh', 'enterprise/**']
+    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'enterprise/**']
   workflow_dispatch:
     inputs:
       candidate:
@@ -24,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/test_source_bundle.py
+      - run: python3 tests/test_collect_native_package.py
       - run: bash -n scripts/smoke_community_deb.sh
       - run: python3 scripts/validate_build_registry.py --jdk-version 21 --require-pinned
       - name: Verify release workflow inputs and prerequisites
@@ -59,15 +60,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: experimental-openjdk-${{ matrix.jdk }}-linux-x64
-          path: target/app-source
+          path: ${{ runner.temp }}/ov-app-source-bundle
       - uses: actions/download-artifact@v4
         with:
           name: experimental-openjdk-21-linux-x64
-          path: target/management-source
+          path: ${{ runner.temp }}/ov-management-source-bundle
       - name: Verify source pin and checksums; stage native runtime images
         run: |
-          python3 scripts/verify_source_bundle.py --major "${{ matrix.jdk }}" --bundle target/app-source --dest "$RUNNER_TEMP/ov-app"
-          python3 scripts/verify_source_bundle.py --major 21 --bundle target/management-source --dest "$RUNNER_TEMP/ov-jdk21"
+          python3 scripts/verify_source_bundle.py --major "${{ matrix.jdk }}" --bundle "$RUNNER_TEMP/ov-app-source-bundle" --dest "$RUNNER_TEMP/ov-app"
+          python3 scripts/verify_source_bundle.py --major 21 --bundle "$RUNNER_TEMP/ov-management-source-bundle" --dest "$RUNNER_TEMP/ov-jdk21"
           "$RUNNER_TEMP/ov-jdk21/bin/jlink" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata \
             --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/ov-management"
       - uses: actions/setup-java@v4
@@ -99,27 +100,10 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
           MAJOR: ${{ matrix.jdk }}
         run: |
-          mkdir -p candidate
-          cp target/dist/jdk"$MAJOR"/*.deb "candidate/openveyra-community-${CANDIDATE}-jdk${MAJOR}-linux-amd64.deb"
-          cp target/app-source/"openjdk-${MAJOR}-source.tar.gz" candidate/
-          cp target/app-source/UPSTREAM-LICENSE "candidate/UPSTREAM-LICENSE-jdk${MAJOR}.txt"
-          cp target/app-source/provenance.txt "candidate/provenance-jdk${MAJOR}.txt"
-          cp target/app-source/SHA256SUMS "candidate/native-build-evidence-jdk${MAJOR}.txt"
-          cp LICENSE "candidate/PLATFORM-LICENSE-jdk${MAJOR}.txt"
-          python3 - <<'PY'
-          import hashlib,json,os,pathlib,sys
-          sys.path.insert(0,"scripts")
-          from verify_source_bundle import source_pin
-          m=int(os.environ["MAJOR"])
-          p=next(pathlib.Path("candidate").glob("*.deb"))
-          def sha(q):
-              with q.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
-          data={"edition":"Community","qualification":"ENGINEERING-PREVIEW-NOT-FOR-PRODUCTION",
-                "platformCommit":os.environ["GITHUB_SHA"],"candidate":os.environ["CANDIDATE"],
-                "applicationJdkMajor":m,"applicationSourceCommit":source_pin(m)[2],
-                "managementSourceCommit":source_pin(21)[2],"installer":p.name,"installerSha256":sha(p)}
-          pathlib.Path(f"candidate/manifest-jdk{m}.json").write_text(json.dumps(data,indent=2)+"\n")
-          PY
+          python3 scripts/collect_native_package.py --major "$MAJOR" --platform linux-x64 \
+            --app-bundle "$RUNNER_TEMP/ov-app-source-bundle" --management-bundle "$RUNNER_TEMP/ov-management-source-bundle" \
+            --installer-dir "target/dist/jdk$MAJOR" --output candidate --candidate "$CANDIDATE" \
+            --platform-commit "$GITHUB_SHA" --license-path LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: community-candidate-jdk${{ matrix.jdk }}-linux-amd64
@@ -143,11 +127,12 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
         run: |
           python3 - <<'PY'
-          import hashlib,json,os,pathlib
+          import hashlib,json,os,pathlib,re
           root=pathlib.Path("release")
           majors={8,11,17,21,25}
           manifests=[json.loads(x.read_text()) for x in root.glob("manifest-jdk*.json")]
           assert len(manifests)==5 and {x["applicationJdkMajor"] for x in manifests}==majors
+          all_files=set()
           for x in manifests:
               m=x["applicationJdkMajor"]
               assert x["edition"]=="Community" and x["candidate"]==os.environ["CANDIDATE"] and x["platformCommit"]==os.environ["GITHUB_SHA"]
@@ -155,8 +140,24 @@ jobs:
               assert x["installer"]==expected
               with (root/expected).open("rb") as f:
                   assert hashlib.file_digest(f,"sha256").hexdigest()==x["installerSha256"]
-              for name in (f"openjdk-{m}-source.tar.gz",f"UPSTREAM-LICENSE-jdk{m}.txt",f"provenance-jdk{m}.txt"):
-                  assert (root/name).is_file()
+              assert x["platform"]=="linux-x64" and x["qualification"]=="ENGINEERING-PREVIEW-NOT-FOR-PRODUCTION"
+              assert len(x["sources"])==2 and {s["role"] for s in x["sources"]}=={"application","management"}
+              source_roles={s["role"]:s for s in x["sources"]}
+              assert source_roles["application"]["major"]==m and source_roles["application"]["commit"]==x["applicationSourceCommit"]
+              assert source_roles["management"]["major"]==21 and source_roles["management"]["commit"]==x["managementSourceCommit"]
+              for s in x["sources"]:
+                  assert re.fullmatch("[a-f0-9]{40}",s["commit"])
+                  assert all(s[k] in x["files"] for k in ("archive","license","provenance","buildEvidence"))
+              assert x["files"][expected]==x["installerSha256"]
+              for name,digest in x["files"].items():
+                  assert re.fullmatch(r"[A-Za-z0-9._-]+",name) and name not in (".","..") and name not in all_files
+                  assert re.fullmatch("[a-f0-9]{64}",digest)
+                  file=root/name
+                  assert file.is_file() and not file.is_symlink()
+                  with file.open("rb") as f:
+                      assert hashlib.file_digest(f,"sha256").hexdigest()==digest
+                  all_files.add(name)
+          assert all_files|{f"manifest-jdk{m}.json" for m in majors}=={p.name for p in root.iterdir()}
           PY
           (cd release && sha256sum -- * > SHA256SUMS)
       - name: Create draft GitHub prerelease (never publish automatically)
@@ -172,7 +173,7 @@ jobs:
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
           Engineering preview for Linux amd64: application JDKs 8, 11, 17, 21, 25 plus separate source-built Java 21 management runtime, Studio and Community catalog.
-          All installer packages passed the workflow's disposable-runner smoke checks. This is an unsigned draft, **not production-qualified or certified**. Windows standalone packages, independent security assurance, licensing review, compatibility testing, signing and clean-machine lifecycle tests remain pending. Source archives and upstream notices are attached. DEB internal version remains the development platform base version; do not use these packages as production upgrades.
+          All installer packages passed the workflow's disposable-runner smoke checks. This is an unsigned draft, **not production-qualified or certified**. Windows standalone packages, independent security assurance, licensing review, compatibility testing, signing and clean-machine lifecycle tests remain pending. Corresponding application and private management runtime source archives, upstream notices and per-file checksums are attached. DEB internal version remains the development platform base version; do not use these packages as production upgrades.
           EOF
           gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
             --title "OpenVeyra Community $CANDIDATE — engineering preview" \

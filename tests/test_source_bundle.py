@@ -69,6 +69,51 @@ class SourceBundleTest(unittest.TestCase):
             extract(self.bundle, 21, self.root / "jdk")
         self.assertFalse((self.root / "outside").exists())
 
+    def windows_bundle(self, extra=None):
+        self.binary.unlink()
+        self.binary = self.bundle / "openjdk-21-windows-x64.tar.gz"
+        with tarfile.open(self.binary, "w:gz") as tar:
+            for name in ("jdk/bin/java.exe", "jdk/bin/javac.exe"):
+                info = tarfile.TarInfo(name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+            if extra is not None:
+                tar.addfile(extra, io.BytesIO(b"x" * extra.size))
+        p = self.bundle / "provenance.txt"
+        p.write_text(p.read_text().split("platform=")[0] + "platform=windows-x64\n")
+        self.update_hashes()
+
+    def test_windows_binary_stages_only_for_matching_platform(self):
+        self.windows_bundle()
+        dest = self.root / "win-jdk"
+        extract(self.bundle, 21, dest, platform="windows-x64")
+        self.assertTrue((dest / "bin/java.exe").is_file())
+        with self.assertRaises(ValueError):
+            verify(self.bundle, 21, platform="linux-x64")
+
+    def test_windows_platform_mismatch_rejected_even_with_valid_hashes(self):
+        self.windows_bundle()
+        p = self.bundle / "provenance.txt"
+        p.write_text(p.read_text().replace("platform=windows-x64", "platform=linux-x64"))
+        self.update_hashes()
+        with self.assertRaisesRegex(ValueError, "platform mismatch"):
+            verify(self.bundle, 21, platform="windows-x64")
+
+    def test_windows_path_alias_and_link_rejected(self):
+        for name in ("jdk/bin/JAVA.EXE", "jdk/bin/../outside", "jdk/bin/a:stream", "jdk/bin/NUL.txt", "jdk/bin/bad.", "jdk/bin/x\\escape"):
+            with self.subTest(name=name):
+                info = tarfile.TarInfo(name)
+                info.size = 1
+                self.windows_bundle(info)
+                with self.assertRaisesRegex(ValueError, "Windows archive"):
+                    extract(self.bundle, 21, self.root / "win-jdk", platform="windows-x64")
+        info = tarfile.TarInfo("jdk/bin/link")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "../out"
+        self.windows_bundle(info)
+        with self.assertRaisesRegex(ValueError, "Windows archive"):
+            extract(self.bundle, 21, self.root / "win-jdk", platform="windows-x64")
+
 
 if __name__ == "__main__":
     unittest.main()

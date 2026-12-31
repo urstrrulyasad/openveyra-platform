@@ -32,13 +32,13 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(bundle, major, manifest=ROOT / "runtime/sources.tsv"):
-    if major not in MAJORS:
-        raise ValueError("unsupported application JDK")
+def verify(bundle, major, manifest=ROOT / "runtime/sources.tsv", platform="linux-x64"):
+    if major not in MAJORS or platform not in {"linux-x64", "windows-x64"}:
+        raise ValueError("unsupported application JDK or platform")
     bundle = bundle.resolve(strict=True)
     if not bundle.is_dir():
         raise ValueError("artifact bundle is not a directory")
-    binary = f"openjdk-{major}-linux-x64.tar.gz"
+    binary = f"openjdk-{major}-{platform}.tar.gz"
     required = {binary, f"openjdk-{major}-source.tar.gz", "UPSTREAM-LICENSE", "provenance.txt",
                 "java-version.txt", "javac-version.txt", "smoke.txt"}
     recorded = {}
@@ -58,10 +58,13 @@ def verify(bundle, major, manifest=ROOT / "runtime/sources.tsv"):
     provenance = {}
     for line in (bundle / "provenance.txt").read_text().splitlines():
         key, sep, value = line.partition("=")
-        if sep and key in {"major", "repository", "tag", "commit"}:
+        if sep and key in {"major", "repository", "tag", "commit", "platform"}:
             if key in provenance:
                 raise ValueError("duplicate provenance key")
             provenance[key] = value
+    declared_platform = provenance.pop("platform", None)
+    if (platform == "windows-x64" and declared_platform != platform) or (declared_platform is not None and declared_platform != platform):
+        raise ValueError("source artifact platform mismatch")
     if provenance != {"major": str(major), "repository": remote, "tag": tag, "commit": pin}:
         raise ValueError("source artifact does not match checked-in source pin")
     if ("OpenJDK smoke passed: " + str(major)) not in (bundle / "smoke.txt").read_text().splitlines():
@@ -69,19 +72,40 @@ def verify(bundle, major, manifest=ROOT / "runtime/sources.tsv"):
     return bundle / binary, pin
 
 
-def extract(bundle, major, destination, manifest=ROOT / "runtime/sources.tsv"):
-    archive, pin = verify(bundle, major, manifest)
+def validate_windows_members(tar):
+    """Windows extraction prohibits links, device names, ADS, and path aliases."""
+    names = set()
+    for member in tar.getmembers():
+        path = pathlib.PurePosixPath(member.name)
+        if path.is_absolute() or not path.parts or not (member.isdir() or member.isfile()):
+            raise ValueError("unsafe Windows archive member")
+        for part in path.parts:
+            if (part in (".", "..") or part.endswith((".", " "))
+                    or re.search(r'[<>:"/\\|?*\x00-\x1f]', part)
+                    or re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", part)):
+                raise ValueError("unsafe Windows archive path")
+        canonical = "/".join(path.parts).casefold()
+        if canonical in names:
+            raise ValueError("duplicate Windows archive path")
+        names.add(canonical)
+
+
+def extract(bundle, major, destination, manifest=ROOT / "runtime/sources.tsv", platform="linux-x64"):
+    archive, pin = verify(bundle, major, manifest, platform)
     if destination.exists() or destination.is_symlink():
         raise ValueError("destination already exists")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         root = pathlib.Path(temp)
         with tarfile.open(archive, "r:gz") as tar:
+            if platform == "windows-x64":
+                validate_windows_members(tar)
             tar.extractall(root, filter="data")
         children = list(root.iterdir())
         if len(children) != 1 or not children[0].is_dir() or children[0].is_symlink():
             raise ValueError("native artifact must contain one JDK tree")
         tree = children[0]
-        if not (tree / "bin/java").is_file() or not (tree / "bin/javac").is_file():
+        suffix = ".exe" if platform == "windows-x64" else ""
+        if not (tree / f"bin/java{suffix}").is_file() or not (tree / f"bin/javac{suffix}").is_file():
             raise ValueError("artifact does not contain a full JDK")
         shutil.move(str(tree), destination)
     print(f"Verified source-bundle consistency for JDK {major} at upstream {pin}")
@@ -92,5 +116,6 @@ if __name__ == "__main__":
     p.add_argument("--bundle", required=True, type=pathlib.Path)
     p.add_argument("--major", required=True, type=int)
     p.add_argument("--dest", required=True, type=pathlib.Path)
+    p.add_argument("--platform", choices=("linux-x64", "windows-x64"), default="linux-x64")
     args = p.parse_args()
-    extract(args.bundle, args.major, args.dest)
+    extract(args.bundle, args.major, args.dest, platform=args.platform)

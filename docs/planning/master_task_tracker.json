@@ -259,13 +259,13 @@
       "estimatedDays": 25,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Native Windows x64 JDK archives built from pinned SHAs, pass java/javac/jar/mvn/gradle/smoke + jtreg tier1.",
       "testRequirements": "Dedicated Windows CI runner build + clean VM smoke.",
       "securityImpact": "Requires Authenticode signing before production release.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "Native Windows source pipeline PR #43 (open), Actions run 52916980939: JDK 8 compiled from the checked-in upstream SHA and executed from its verified extracted archive; 11/17/21/25 builds active at evidence capture. No source-built Windows combined installer claimed.",
-      "blockers": "Remaining native Windows compile and same-run physical packaging jobs, jtreg/AQAvit, clean-machine qualification and signing.",
+      "evidence": "PR #43 run 52925393419: all five pinned OpenJDK 8/11/17/21/25 native Windows builds and extracted runtime smoke passed. All five native-source MSI/EXE packaging and installation/uninstallation jobs passed. 10 nonexpired run artifacts = five source/runtime bundles + five native installer bundles; corrected artifact export checks both native sources and SHA-256.",
+      "blockers": "Full jtreg/AQAvit, clean-machine qualification, native SBOM and commercial production signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -354,8 +354,8 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "Branding GitHub Pages delivered, source Linux matrix 52821939699 passed all five. Verified physical development installers: Windows MSI/EXE 52823923735, Linux DEB and live Linux coexistence 52915410516. Candidate workflow validation passes; no draft release dispatched. Native Windows source PR #43 in progress. Full Maven security branches passed, including OIDC and PostgreSQL.",
-      "blockers": "Native combined candidate packages and Windows source matrix, full qualification, production signing and public release.",
+      "evidence": "GitHub Pages branding delivered; native Linux source matrix 52925393436 and Windows source+installer matrix 52925393419 passed all five. Windows run uploaded five source/runtime and five native-source MSI/EXE bundles; development-only, not released. Linux development DEB coexistence 52915410516; Windows development coexistence 52927168630. Linux candidate validation passes; no release dispatched. PR #53 full Maven Java 17/21/25 CI 52928556163 passed.",
+      "blockers": "Linux native candidate installer execution, full qualification and production signing.",
       "contributionReadiness": "ready"
     },
     {
@@ -403,8 +403,8 @@
       "testRequirements": "Windows CI runner build + clean VM lifecycle tests.",
       "securityImpact": "ACL hardening, Authenticode signing, manifest verification.",
       "performanceImpact": "Standard keeps default JDK 21 only; offline bundles all 5 LTS JDKs.",
-      "evidence": "Real offline development Windows MSI and WiX Burn EXE include selected app JDK, private management runtime and Studio. Five-variant install/uninstall matrix passed 52823923735; PR #45 port/Studio guide matrix passed 52917742769. Vendor dev fixtures, not source-built production installers.",
-      "blockers": "Full native Windows source artifacts, clean VM concurrent install/upgrade/rollback, production signing.",
+      "evidence": "Real offline development MSI and WiX Burn EXE for all five selected JDKs. Native-source Windows run 52925393419 all five package jobs passed actual install/uninstall + live Studio/H2, selected app compiler and native private JDK 21 checks; five installer bundles uploaded. Development JDK 8/17/21 coexistence, repair and selective uninstall passed 52927168630.",
+      "blockers": "Clean-machine lifecycle, full cross-version upgrade/rollback, Windows service/enterprise provisioning and production signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -597,7 +597,7 @@
       "testRequirements": "JUnit adversarial tests (escalation, replay, bad schema, kill switch, tampered audit).",
       "securityImpact": "Core zero-trust boundary; free in Community Edition.",
       "performanceImpact": "Zero impact on host Java request path.",
-      "evidence": "SentinelEngine strict immutable scope/budget binding, parent-bound per-attempt authorization, versioned bounded checksum state, file-lock/atomic persistence of nonces/budgets/revocations/quarantine/kill/clock high-water; FlowSecurityIntegration local JDK 21 source and adversarial tests passed. Full Maven Java matrix pending.",
+      "evidence": "SentinelEngine strict immutable scope/budget binding, parent-bound per-attempt authorization, versioned bounded checksum state, file-lock/atomic persistence of nonces/budgets/revocations/quarantine/kill/clock high-water; FlowSecurityIntegration local JDK 21 source and adversarial tests passed. PR #53 merged 51b1c4b; full Maven and FlowSecurityIntegration on Java 17/21/25 passed in run 52928556163.",
       "blockers": "Trusted adapter-issued internal tokens only; signed external identity transport, cross-agent issuer/lineage, protected state provisioning, distributed and power-loss qualification remain.",
       "contributionReadiness": "ready"
     },
@@ -888,7 +888,7 @@
       "testRequirements": "Partial failure, compensation, tampered approval, recursion limit tests.",
       "securityImpact": "Prevents confused-deputy escalation.",
       "performanceImpact": "Async persistent engine.",
-      "evidence": "FlowEngine bounded trusted sequential execution, per-attempt authorization including retries and compensation, concurrent process-local dedup, length-prefixed parameter binding, unsigned approval denied and GovernanceApproval signed Enterprise gate wired to protected steps; no arbitrary action output. FlowSecurityIntegration local tests passed; CI pending.",
+      "evidence": "FlowEngine bounded trusted sequential execution, per-attempt authorization including retries and compensation, concurrent process-local dedup, length-prefixed parameter binding, unsigned approval denied and GovernanceApproval signed Enterprise gate wired to protected steps; no arbitrary action output. FlowSecurityIntegration local tests passed; PR #53 merged 51b1c4b; full Maven and FlowSecurityIntegration on Java 17/21/25 passed in run 52928556163.",
       "blockers": "Protected execution not exposed via API/Studio. Trusted handler registry, production tenant/license/key provisioning, parallel/branch/schedule/persistence/pause-resume/distributed admission and cross-agent signed delegation remain.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -991,7 +991,7 @@
       "testRequirements": "Keycloak/OpenLDAP CI + maker-checker tamper + RLS tests.",
       "securityImpact": "Zero-trust enterprise authorization.",
       "performanceImpact": "Minimal cached lookup.",
-      "evidence": "PR #51 merged 2c6b66b; CI 52926682192 Maven and GovernanceIntegration passed JDK 17/21/25. Real dual Ed25519 approval, exact entitlement and tenant/target/action/parameters/expiry binding, replay/race/restart and audit tests. FlowSecurityIntegration locally passed actual signed flow gate; new CI pending.",
+      "evidence": "PR #51 merged 2c6b66b; CI 52926682192 Maven and GovernanceIntegration passed JDK 17/21/25. Real dual Ed25519 approval, exact entitlement and tenant/target/action/parameters/expiry binding, replay/race/restart and audit tests. FlowSecurityIntegration locally passed actual signed flow gate; PR #53 merged 51b1c4b; full Maven and FlowSecurityIntegration on Java 17/21/25 passed in run 52928556163.",
       "blockers": "Not exposed by Studio/API. Trusted identity/key/clock/tenant/entitlement wiring, DB-backed HA replay and durable audit/action coordination, AD/LDAP/SAML/MFA, ABAC/JIT/break-glass, RLS/SIEM and qualification remain.",
       "contributionReadiness": "in_progress"
     },
@@ -1097,7 +1097,7 @@
       "testRequirements": "CI + dedicated lab hardware for 168h soak.",
       "securityImpact": "Verifies zero unauthorized actions & zero sensitive leaks.",
       "performanceImpact": "Measures p50/p95/p99/p99.9 & GC pauses.",
-      "evidence": "Subset qualification: all-five Linux native source and smoke tests 52821939699; actual dev installer matrices 52823923735/52915410516; Linux native sandbox positive and fail-closed 52919116947; real H2/Servlet and OIDC/PostgreSQL regressions 52919515406/52919515414/52919515413. Formal full qualification suite not complete.",
+      "evidence": "Subset qualification: native Linux source 52925393436 and native Windows source plus MSI/EXE 52925393419 passed all five. All ten Windows source/runtime and installer bundles uploaded. Development Windows three-version coexistence/repair/selective uninstall 52927168630; development Linux DEB coexistence 52915410516. Sentinel/Flow Java 17/21/25 adversarial CI 52928556163 and native sandbox 52928556150 passed. Formal full qualification suite not complete.",
       "blockers": "jtreg/AQAvit, cross-version Windows/Linux lifecycle, 20-framework matrix, complete escape/AI adversarial suite, independent hardware benchmarks and 168h soak.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -1288,13 +1288,13 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Compiled java.exe/javac.exe execute on Windows x64; vendor string, SHA-256, SBOM, provenance, and jtreg evidence attached.",
       "testRequirements": "Native VS Build Tools + Cygwin/MSYS2 Windows CI build + java/javac/Maven/Gradle verification.",
       "securityImpact": "Establishes authentic independently compiled Windows runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "PR #43 introduces native source build with Windows VS2022 and signed Cygwin setup. JDK 8 job passed in 52916980939; JDK 21 source job still running at evidence capture.",
-      "blockers": "Verified JDK 21 Windows binary, jtreg/AQAvit, SBOM and production qualification.",
+      "evidence": "PR #43 run 52925393419 JDK 21 native Windows source build, pinned SHA, extracted java.exe/javac.exe/JFR smoke and source/runtime/provenance artifact upload passed.",
+      "blockers": "Full jtreg/AQAvit, native SBOM, production qualification.",
       "contributionReadiness": "blocked_by_infra"
     },
     {
@@ -1337,13 +1337,13 @@
       "estimatedDays": 5,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Trimmed jlink runtime built from current security-patched OpenJDK; H2, crypto, networking, Studio, AI adapters verified on trimmed runtime.",
       "testRequirements": "Full enterprise smoke + license audit against trimmed runtime.",
       "securityImpact": "Eliminates unpatched Oracle JDK 17.0.1 from any production artifact.",
       "performanceImpact": "Compact ~40-50 MB private runtime.",
-      "evidence": "Physically bundled development private runtimes passed live Linux and Windows installer tests for all five variants (52915410516, 52823923735). Native-source Community candidate workflow builds management jlink from the pinned JDK 21 artifact; workflow validation only, no release draft or candidate artifacts.",
-      "blockers": "Actual candidate private runtime build/install, complete module and license qualification, signed release.",
+      "evidence": "PR #43 run 52925393419 passed all five native Windows packaging jobs: source-built JDK 21 jlink management runtime verified separately from application JVM, live Studio/H2/Community invariants and successful artifact collection. Native Linux candidate packaging workflow validation passed, not dispatched.",
+      "blockers": "Native Linux candidate execution, complete module and license qualification, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1387,13 +1387,13 @@
       "estimatedDays": 10,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Clean offline Windows install, java/javac, Studio launch, repair, upgrade, rollback, uninstall pass.",
       "testRequirements": "Clean Windows VM installer lifecycle matrix.",
       "securityImpact": "Authenticode signature required for production release.",
       "performanceImpact": "Offline install size bounded.",
-      "evidence": "Real offline WiX Burn EXE plus MSI for all five vendor development JDK variants passed build/install/uninstall in Actions runs 52823923735 and 52917742769. Native-source installer workflow PR #43 not yet merged.",
-      "blockers": "Native-source EXE/Burn matrix, clean VM repair/upgrade/rollback, Windows service and coexistence qualification, Authenticode.",
+      "evidence": "All five native Windows package jobs (52925393419) passed real offline Burn EXE and MSI install/uninstall, selected app Java/compiler, separate source-built private management runtime, live Studio/Community checks and final SHA-256/source/provenance upload. Development three-edition coexistence, MSI repair and selective Burn removal passed 52927168630.",
+      "blockers": "Clean-machine cross-version repair/upgrade/rollback and native-candidate coexistence, Windows service and production signing.",
       "contributionReadiness": "blocked_by_infra"
     },
     {

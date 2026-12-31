@@ -11,8 +11,8 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 40 |
-| `IN PROGRESS` | 9 |
+| `IMPLEMENTED` | 44 |
+| `IN PROGRESS` | 5 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -23,9 +23,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 8.3% |
-| `implementationOrHigherPct` | 75.0% |
+| `implementationOrHigherPct` | 81.7% |
 | `effortWeightedVerifiedPct` | 0.6% |
-| `effortWeightedImplOrHigherPct` | 73.7% |
+| `effortWeightedImplOrHigherPct` | 79.7% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 0.0% |
 | `communityVerificationPct` | 9.1% |
@@ -70,7 +70,7 @@
 |---|---|---|---|---|---:|---|---|---|
 | `OV-JDK-001` | 1 | OpenVeyra Runtime | Community | P0 | 12 | `IMPLEMENTED` | — | Pinned OpenJDK 21 and 25 Linux amd64 source-build pipeline with OpenVeyra vendor branding flags and jtreg tier1 smoke verification. |
 | `OV-JDK-002` | 1 | OpenVeyra Runtime | Community | P0 | 20 | `IMPLEMENTED` | OV-JDK-001 | Pinned upstream OpenJDK 8, 11, and 17 Linux amd64 source builds with version-specific runtime/patches/<major>/ queues. |
-| `OV-JDK-003` | 1 | OpenVeyra Runtime | Community | P0 | 25 | `IN PROGRESS` | OV-JDK-001 | Native Windows x64 OpenJDK source builds (VS Build Tools + Cygwin/MSYS2) for LTS 8, 11, 17, 21, and 25. |
+| `OV-JDK-003` | 1 | OpenVeyra Runtime | Community | P0 | 25 | `IMPLEMENTED` | OV-JDK-001 | Native Windows x64 OpenJDK source builds (VS Build Tools + Cygwin/MSYS2) for LTS 8, 11, 17, 21, and 25. |
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `IMPLEMENTED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
 | `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `IMPLEMENTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
 | `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
@@ -106,11 +106,11 @@
 | `OV-QA-001` | 11 | QA & Assurance | shared | P0 | 30 | `IN PROGRESS` | OV-SHIELD-004, OV-INSTALL-002, OV-INSTALL-003, OV-BANK-001 | jtreg, AQAvit, 20-framework matrix, installer lifecycle, fuzzing, adversarial AI/MCP/sandbox escape, failure injection, and 168-hour synthetic banking stability soak. |
 | `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `IMPLEMENTED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 | `OV-JDK-007` | 1 | OpenVeyra Runtime | shared | P0 | 10 | `IN PROGRESS` | OV-JDK-006 | Actual native Linux amd64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
-| `OV-JDK-008` | 1 | OpenVeyra Runtime | shared | P0 | 12 | `IN PROGRESS` | OV-JDK-006 | Actual native Windows x64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
+| `OV-JDK-008` | 1 | OpenVeyra Runtime | shared | P0 | 12 | `IMPLEMENTED` | OV-JDK-006 | Actual native Windows x64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `IMPLEMENTED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
-| `OV-JDK-010` | 2 | OpenVeyra Runtime | shared | P0 | 5 | `IN PROGRESS` | OV-JDK-007, OV-JDK-008 | Replace Oracle JDK 17.0.1 dev management runtime with current security-patched, appropriately licensed OpenVeyra/OpenJDK jlink runtime. |
+| `OV-JDK-010` | 2 | OpenVeyra Runtime | shared | P0 | 5 | `IMPLEMENTED` | OV-JDK-007, OV-JDK-008 | Replace Oracle JDK 17.0.1 dev management runtime with current security-patched, appropriately licensed OpenVeyra/OpenJDK jlink runtime. |
 | `OV-INSTALL-005` | 2 | Installer | shared | P0 | 3 | `IMPLEMENTED` | OV-ARCH-001 | Explicitly separate dev app-image launcher (-Format app-image) and portable bundle from real Windows EXE/MSI installers; forbid silent fallback. |
-| `OV-INSTALL-006` | 2 | Installer | shared | P0 | 10 | `IN PROGRESS` | OV-JDK-008, OV-INSTALL-002, OV-INSTALL-005 | Real offline Windows EXE installer bootstrapper (WiX Burn) bundling selected app JDK, private mgmt runtime, platform modules, and Studio. |
+| `OV-INSTALL-006` | 2 | Installer | shared | P0 | 10 | `IMPLEMENTED` | OV-JDK-008, OV-INSTALL-002, OV-INSTALL-005 | Real offline Windows EXE installer bootstrapper (WiX Burn) bundling selected app JDK, private mgmt runtime, platform modules, and Studio. |
 | `OV-INSTALL-007` | 2 | Installer | shared | P1 | 6 | `IN PROGRESS` | OV-INSTALL-002, OV-INSTALL-003 | Qualify side-by-side OpenVeyra 8, 17, and 21 installed concurrently with isolated dirs, ports, services, upgrades, and uninstalls. |
 | `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `IMPLEMENTED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 | `OV-CLI-001` | 2 | OpenVeyra Runtime | Community | P0 | 6 | `IMPLEMENTED` | OV-JDK-009 | Minimal optional openveyra CLI with real live MXBean/jcmd diagnostics, OSV-separated scan, live optimize, explicit runtime identity, and manage subcommands. |
