@@ -67,6 +67,15 @@ def main():
             expect(len(alpha)==1 and alpha[0]["latest"]["liveThreads"]==5,"alpha isolated")
             expect(len(beta)==1 and beta[0]["latest"]["liveThreads"]==99,"beta isolated")
             expect(request("/api/v1/instances",a_read,extra={"Origin":"https://untrusted.example"})[0]==403,"cross origin rejected")
-            print("14 OIDC/TLS acceptance checks passed")
+            scrape_path="/api/v1/metrics/prometheus"
+            expect(request(scrape_path,a_write)[0]==401,"OIDC ingest scope cannot scrape")
+            a_status,a_metrics,_=request(scrape_path,a_read)
+            b_status,b_metrics,_=request(scrape_path,b_read)
+            expect(a_status==200 and b_status==200
+                   and b"openveyra_fleet_live_threads 5\n" in a_metrics
+                   and b"openveyra_fleet_live_threads 99\n" in b_metrics
+                   and identifier.encode() not in a_metrics and identifier.encode() not in b_metrics,
+                   "OIDC scrape remains tenant isolated with no identities")
+            print("16 OIDC/TLS acceptance checks passed")
         finally:stop(child);server.shutdown();server.server_close()
 if __name__=="__main__":main()

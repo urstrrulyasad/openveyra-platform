@@ -52,6 +52,12 @@ def main():
             expect(request(port,"/api/v1/instances",INGEST)[0]==401,"ingest token cannot read")
             expect(post(port,sample(),READ)==401,"read token cannot ingest")
             expect(snapshot(port)==[],"empty initial inventory")
+            scrape_path="/api/v1/metrics/prometheus"
+            expect(request(port,scrape_path)[0]==401,"scrape requires read token")
+            expect(request(port,scrape_path,INGEST)[0]==401,"ingest credential cannot scrape")
+            status, body, headers=request(port,scrape_path,READ)
+            expect(status==200 and b"openveyra_fleet_instances 0\n" in body
+                   and "version=0.0.4" in headers["Content-Type"],"empty authenticated metrics exposition")
             expect(request(port,"/api/v1/metrics",INGEST,b"{}")[0]==400,"reject malformed schema")
             expect(request(port,"/api/v1/metrics",INGEST,b"x"*4097)[0]==413,"reject oversized request")
             expect(request(port,"/api/v1/metrics",INGEST,b"{}",extra={"Content-Type":"text/plain"})[0]==415,"reject invalid media type")
@@ -85,6 +91,13 @@ def main():
             for _ in range(65): assert post(port,item)==204
             data=snapshot(port)
             expect(len([i for i in data if i["latest"]["instanceId"]==item["instanceId"]][0]["history"])==60,"bounded per-instance history")
+            status, body, headers=request(port,scrape_path,READ)
+            expected_threads=sum(i["latest"]["liveThreads"] for i in data)
+            expect(status==200 and f"openveyra_fleet_live_threads {expected_threads}\n".encode() in body
+                   and f"openveyra_fleet_instances {len(data)}\n".encode() in body
+                   and all(i["latest"]["instanceId"].encode() not in body for i in data)
+                   and INGEST.encode() not in body and READ.encode() not in body,
+                   "scrape counts latest sample per instance with no identities or credentials")
             for _ in range(62): assert post(port,sample())==204
             expect(len(snapshot(port))==64,"bounded fleet inventory")
             expect(post(port,sample())==429,"reject new instance above capacity")

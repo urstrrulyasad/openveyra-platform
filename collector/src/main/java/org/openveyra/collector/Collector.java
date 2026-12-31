@@ -93,6 +93,12 @@ public final class Collector implements AutoCloseable {
                 if (!authorized(x, ingestToken)) return;
                 ingest(x); return;
             }
+            if (path.equals("/api/v1/metrics/prometheus")) {
+                if (!method.equals("GET")) { methodNotAllowed(x, "GET"); return; }
+                if (!authorized(x, readToken)) return;
+                send(x, 200, FleetPrometheus.MEDIA_TYPE, prometheus().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
             if (path.equals("/api/v1/instances")) {
                 if (!method.equals("GET")) { methodNotAllowed(x, "GET"); return; }
                 if (!authorized(x, readToken)) return;
@@ -213,6 +219,18 @@ public final class Collector implements AutoCloseable {
         q.addLast(s);
         return true;
     }
+    private synchronized String prometheus() {
+        expire(System.currentTimeMillis());
+        FleetPrometheus aggregate = new FleetPrometheus();
+        for (var history : instances.values()) {
+            var v = history.getLast().values();
+            aggregate.add(v.get("heapUsedBytes"), v.get("heapCommittedBytes"), v.get("heapMaxBytes"),
+                    v.get("liveThreads"), v.get("gcCollections"), v.get("gcCollectionTimeMs"),
+                    v.get("processCpuTimeNs"));
+        }
+        return aggregate.render();
+    }
+
     private synchronized String snapshot() {
         expire(System.currentTimeMillis());
         StringJoiner result = new StringJoiner(",", "{\"instances\":[", "]}");
@@ -250,3 +268,60 @@ public final class Collector implements AutoCloseable {
     }
 }
 
+
+/** Fixed-cardinality, label-free metrics shared by local and persistent collectors. */
+final class FleetPrometheus {
+    static final String MEDIA_TYPE = "text/plain; version=0.0.4; charset=utf-8";
+    private long instances, knownHeapMax, knownCpu;
+    private java.math.BigInteger used = java.math.BigInteger.ZERO;
+    private java.math.BigInteger committed = java.math.BigInteger.ZERO;
+    private java.math.BigInteger max = java.math.BigInteger.ZERO;
+    private java.math.BigInteger threads = java.math.BigInteger.ZERO;
+    private java.math.BigInteger gcCount = java.math.BigInteger.ZERO;
+    private java.math.BigInteger gcMs = java.math.BigInteger.ZERO;
+    private java.math.BigInteger cpuNs = java.math.BigInteger.ZERO;
+
+    void add(long heapUsed, long heapCommitted, long heapMax, long liveThreads,
+             long gcCollections, long gcMillis, long processCpuNs) {
+        if (heapUsed < 0 || heapCommitted < heapUsed || heapMax < -1
+                || (heapMax >= 0 && heapMax < heapCommitted)
+                || liveThreads < 0 || gcCollections < 0 || gcMillis < 0 || processCpuNs < -1)
+            throw new IllegalArgumentException("Invalid fleet sample");
+        instances++;
+        used = used.add(java.math.BigInteger.valueOf(heapUsed));
+        committed = committed.add(java.math.BigInteger.valueOf(heapCommitted));
+        threads = threads.add(java.math.BigInteger.valueOf(liveThreads));
+        gcCount = gcCount.add(java.math.BigInteger.valueOf(gcCollections));
+        gcMs = gcMs.add(java.math.BigInteger.valueOf(gcMillis));
+        if (heapMax >= 0) {
+            knownHeapMax++;
+            max = max.add(java.math.BigInteger.valueOf(heapMax));
+        }
+        if (processCpuNs >= 0) {
+            knownCpu++;
+            cpuNs = cpuNs.add(java.math.BigInteger.valueOf(processCpuNs));
+        }
+    }
+
+    String render() {
+        StringBuilder out = new StringBuilder(2048);
+        metric(out, "instances", instances);
+        metric(out, "heap_used_bytes", used);
+        metric(out, "heap_committed_bytes", committed);
+        metric(out, "heap_max_known_bytes", max);
+        metric(out, "heap_max_reporting_instances", knownHeapMax);
+        metric(out, "live_threads", threads);
+        // These are gauges, not counters: fleet membership can change and JVMs restart.
+        metric(out, "gc_collections", gcCount);
+        metric(out, "gc_collection_seconds", new java.math.BigDecimal(gcMs).movePointLeft(3).toPlainString());
+        metric(out, "process_cpu_known_seconds", new java.math.BigDecimal(cpuNs).movePointLeft(9).toPlainString());
+        metric(out, "process_cpu_reporting_instances", knownCpu);
+        return out.toString();
+    }
+
+    private static void metric(StringBuilder out, String name, Object value) {
+        String key = "openveyra_fleet_" + name;
+        out.append("# TYPE ").append(key).append(" gauge\n")
+            .append(key).append(' ').append(value).append('\n');
+    }
+}

@@ -68,6 +68,44 @@ class EnterpriseH2Test {
     }
 
     @Test
+    void prometheusIsLatestOnlyTenantScopedAndRetentionBounded() {
+        JdbcDataSource ds = h2(temp.resolve("prometheus"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        JdbcFleetStore store = new JdbcFleetStore(new JdbcTemplate(ds), false, 60_000L, 10, 10, 100);
+        long now = System.currentTimeMillis();
+        String id = UUID.randomUUID().toString();
+        assertTrue(store.save("alpha", sample(id, now - 1)));
+        var latest = sample(id, now);
+        var values = new java.util.HashMap<>(latest.values());
+        values.put("liveThreads", 12L);
+        assertTrue(store.save("alpha", new Collector.Sample(id, now, java.util.Map.copyOf(values))));
+        assertTrue(store.save("beta", sample(id, now)));
+        // Store a historical row after the recent samples: scrape must still exclude it.
+        assertTrue(store.save("alpha", sample(UUID.randomUUID().toString(), now - 120_000)));
+        String a = store.prometheus("alpha"), b = store.prometheus("beta");
+        assertTrue(a.contains("openveyra_fleet_instances 1\n"));
+        assertTrue(a.contains("openveyra_fleet_live_threads 12\n"));
+        assertTrue(b.contains("openveyra_fleet_live_threads 5\n"));
+        assertFalse(a.contains(id));
+        assertFalse(b.contains(id));
+        assertFalse(a.contains("alpha"));
+        assertTrue(store.prometheus("empty").contains("openveyra_fleet_instances 0\n"));
+        assertTrue(store.recentAudit("alpha").contains("\"action\":\"prometheus\""));
+    }
+
+    @Test
+    void prometheusNumericsDoNotOverflowAndUnknownValuesAreExplicit() {
+        FleetPrometheus fleet = new FleetPrometheus();
+        fleet.add(Long.MAX_VALUE, Long.MAX_VALUE, -1, 1, 1, 123, -1);
+        fleet.add(Long.MAX_VALUE, Long.MAX_VALUE, -1, 1, 1, 877, 1_000_000_000);
+        String text = fleet.render();
+        assertTrue(text.contains("openveyra_fleet_heap_used_bytes 18446744073709551614\n"));
+        assertTrue(text.contains("openveyra_fleet_heap_max_reporting_instances 0\n"));
+        assertTrue(text.contains("openveyra_fleet_process_cpu_reporting_instances 1\n"));
+        assertTrue(text.contains("openveyra_fleet_process_cpu_known_seconds 1.000000000\n"));
+    }
+
+    @Test
     void tenantRateLimiterPreventsNoisyNeighborStarvation() {
         TenantRateLimiter limiter = new TenantRateLimiter(2, 4, 4);
         assertTrue(limiter.permitAt("alpha", 10L));
