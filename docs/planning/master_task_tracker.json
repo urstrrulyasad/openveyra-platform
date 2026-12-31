@@ -1538,7 +1538,7 @@
       "testRequirements": "H2BackupServiceTest PASS.",
       "securityImpact": "Prevents corrupt live-file backups and tampered restores.",
       "performanceImpact": "Online non-destructive H2 backup.",
-      "evidence": "enterprise/src/main/java/org/openveyra/collector/H2BackupService.java. Follow-on offline H2 restore into new directory, per-invocation private native backup staging, mandatory MAC key, single bounded MVStore ZIP with CRC and SQL schema probes before atomic publication; new H2 integration tests added, actual H2 CI required.",
+      "evidence": "enterprise/src/main/java/org/openveyra/collector/H2BackupService.java. Follow-on offline H2 restore into new directory, per-invocation private native backup staging, mandatory MAC key, single bounded MVStore ZIP with CRC and SQL schema probes before atomic publication; new H2 integration tests added, actual H2 CI required. Added installed private-runtime local stopped-H2 maintenance CLI (backup, HMAC verify, restore into new directory), hidden passphrase and optional custom DB user/password, encrypted random recovery key, exact schema verification and no live service mutation. Local CLI compile and unbundled refusal passed; real H2 roundtrip, password/tamper and installed CI pending.",
       "blockers": "Secure admin endpoint/CLI wiring, custom database credentials, crash-termination and recovery cutover qualification; live H2 CI pending.",
       "contributionReadiness": "in_progress"
     }

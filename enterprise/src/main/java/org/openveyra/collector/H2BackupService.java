@@ -57,7 +57,14 @@ final class H2BackupService {
 
     static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey)
             throws IOException, SQLException {
+        restoreOnlineBackup(snapshotDir, targetDbDir, dbName, macKey, "sa", "");
+    }
+
+    static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey,
+                                    String dbUser, String dbPassword) throws IOException, SQLException {
         requireKey(macKey);
+        if (dbUser == null || !dbUser.matches("[a-zA-Z0-9_.-]{1,64}") || dbPassword == null
+                || dbPassword.length() > 4096) throw new SecurityException("Invalid database credentials");
         if (dbName == null || !dbName.matches("[a-zA-Z0-9_-]{1,80}"))
             throw new SecurityException("Invalid database base name");
         Path target = targetDbDir.toAbsolutePath().normalize();
@@ -81,7 +88,7 @@ final class H2BackupService {
             // IFEXISTS prevents a malformed archive from being accepted as a newly created empty database.
             String url = "jdbc:h2:file:" + database.resolve(dbName)
                     + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r";
-            try (Connection conn = DriverManager.getConnection(url, "sa", "")) {
+            try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
                 verifyOpenVeyraSchema(conn);
             }
             RecoveryManager.publishNewDirectory(database, target);
