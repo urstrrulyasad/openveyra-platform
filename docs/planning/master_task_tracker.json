@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "97e1afbea4f27f28e5d884344250dc4e62bf41b0",
+  "auditedCommit": "514ea99fa33bcb479cb9c3f7b8dc1a68518d6624",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -216,7 +216,7 @@
       "testRequirements": ".github/workflows/openjdk-source.yml + jtreg tier1.",
       "securityImpact": "Pinned upstream SHAs prevent unreviewed source drift.",
       "performanceImpact": "Baseline parity vs upstream OpenJDK.",
-      "evidence": "Native Linux amd64 OpenJDK 8/11/17/21/25 pinned source builds, checksums, provenance and runtime smoke all passed in Actions run 52821939699. No jtreg/AQAvit or official compatibility claim.",
+      "evidence": "Native Linux amd64 OpenJDK 8/11/17/21/25 pinned source builds, checksums, provenance and runtime smoke passed 52958491057 on reconciled PR #43. No full jtreg/AQAvit or official compatibility claim.",
       "blockers": "Full runtime qualification, reproducibility and production signing.",
       "contributionReadiness": "ready_on_linux"
     },
@@ -240,7 +240,7 @@
       "testRequirements": "Per-major build + Maven/Gradle + jtreg tier1.",
       "securityImpact": "Quarterly upstream security patch tracking required.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "All five current registry GA tags and exact pinned commits resolved and compiled on Linux in Actions run 52821939699 (5/5 source and smoke jobs successful). Weekly read-only upstream drift check passed in run 52828412216.",
+      "evidence": "All five pinned application JDK majors compiled and passed runtime smoke on Linux in reconciled PR #43 run 52958491057. Weekly read-only upstream drift monitor also passed 52958491068. Registry pins are not a guarantee of a supported security maintenance cadence.",
       "blockers": "Full jtreg/AQAvit, supported security maintenance cadence, production qualification.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -264,7 +264,7 @@
       "testRequirements": "Dedicated Windows CI runner build + clean VM smoke.",
       "securityImpact": "Requires Authenticode signing before production release.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "PR #43 run 52925393419: all five pinned OpenJDK 8/11/17/21/25 native Windows builds and extracted runtime smoke passed. All five native-source MSI/EXE packaging and installation/uninstallation jobs passed. 10 nonexpired run artifacts = five source/runtime bundles + five native installer bundles; corrected artifact export checks both native sources and SHA-256.",
+      "evidence": "Reconciled PR #43, merged 514ea99: native Windows 8/11/17/21/25 source builds, real selected JDK and source-built management runtime probes, native-source MSI/EXE package installation/uninstallation all passed run 52958491030 (11/11 jobs). Artifacts are unsigned development previews, not production releases.",
       "blockers": "Full jtreg/AQAvit, clean-machine qualification, native SBOM and commercial production signing.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -354,7 +354,7 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "GitHub Pages branding delivered; native Linux source matrix 52925393436 and Windows source+installer matrix 52925393419 passed all five. Windows run uploaded five source/runtime and five native-source MSI/EXE bundles; development-only, not released. Linux development DEB coexistence 52915410516; Windows development coexistence 52927168630. Linux candidate validation passes; no release dispatched. PR #53 full Maven Java 17/21/25 CI 52928556163 passed.",
+      "evidence": "Reconciled PR #43 merged 514ea99 after all seven PR workflows passed, including native Linux source 52958491057, native Windows source + installers 52958491030 and candidate validation 52958491085. PR #57 run 52961136943 passed bounded transient Maven resolution retry tests (no test failures retried). PR #58 DEB/dev qualification 52962367036 and Pages deployment 52963155402 succeeded. No production release dispatched.",
       "blockers": "Linux native candidate installer execution, full qualification and production signing.",
       "contributionReadiness": "ready"
     },
@@ -403,7 +403,7 @@
       "testRequirements": "Windows CI runner build + clean VM lifecycle tests.",
       "securityImpact": "ACL hardening, Authenticode signing, manifest verification.",
       "performanceImpact": "Standard keeps default JDK 21 only; offline bundles all 5 LTS JDKs.",
-      "evidence": "Real offline development MSI and WiX Burn EXE for all five selected JDKs. Native-source Windows run 52925393419 all five package jobs passed actual install/uninstall + live Studio/H2, selected app compiler and native private JDK 21 checks; five installer bundles uploaded. Development JDK 8/17/21 coexistence, repair and selective uninstall passed 52927168630.",
+      "evidence": "Reconciled PR #43 run 52958491030: all five native source MSI/EXE package and install/uninstall jobs passed including real app/management JVM and Studio/H2. PR #54 run 52959149847 tested Windows Start Menu per-user Studio first run, credential ACLs, stopping/restarting private processes, actual MSI and 8/17/21 coexistence. Windows service and full clean-machine upgrade/rollback remain.",
       "blockers": "Clean-machine lifecycle, full cross-version upgrade/rollback, Windows service/enterprise provisioning and production signing.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -430,7 +430,7 @@
       "testRequirements": "Linux CI runner dpkg/systemd lifecycle tests.",
       "securityImpact": "Non-root user, hardened systemd unit, GPG signing.",
       "performanceImpact": "None on Java workloads.",
-      "evidence": "Real physically bundled vendor DEVELOPMENT Linux DEBs for all five majors passed 52915410516, including systemd 8/17/21 coexistence, credential/file isolation, same-version reinstall and selective purge. Candidate native-source packaging workflow merged but not dispatched. PR #45 Linux install matrix 52917742782 five bundle jobs passed; separate side-by-side rerun pending.",
+      "evidence": "PR #58 run 52962367036 passed all five physically bundled development DEBs and JDK8/17/21 side-by-side, root-only generated credentials, same-version reinstall and selective purge. Native Linux source builds passed #43, candidate package workflow validated but not dispatched. Native-source candidate packaging and cross-version/OS lifecycle still pending.",
       "blockers": "Native candidate packaging matrix, clean Debian/Ubuntu versioned upgrade/downgrade, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -471,13 +471,13 @@
       "estimatedDays": 12,
       "complexity": "medium",
       "owner": "ai-agent",
-      "status": "IMPLEMENTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Real metrics + health counters + OTLP/Prometheus verified under <2% overhead; fail-open; opt-in external egress.",
       "testRequirements": "JUnit tests + JDK 17/21/25 integration + overhead benchmark.",
       "securityImpact": "Allowlisted metric keys only; no tokens/PII.",
       "performanceImpact": "<2% CPU overhead target.",
-      "evidence": "agent/src/main/java/org/openveyra/agent/TelemetryAgent.java (PR #21 baseline).",
-      "blockers": "None",
+      "evidence": "PR #55 run 52959665774 and Java matrix: modern atomic health snapshot and both agent loopback proxy bypass/fail-open integration. PR #56 run 52960366913 with real H2/PostgreSQL and 52960366900 OIDC: tenant-scoped authenticated fixed-cardinality /api/v1/metrics/prometheus. No OTLP export or full memory-pool metrics/overhead acceptance yet.",
+      "blockers": "OTLP, metaspace/non-heap/direct buffer metrics, opt-in exporter qualification, measured overhead below 2%.",
       "contributionReadiness": "ready"
     },
     {
@@ -808,13 +808,13 @@
       "estimatedDays": 18,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "IMPLEMENTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Works 100% offline; Banking Mode blocks external providers; zero raw secrets/dumps leave gateway; all responses schema-validated.",
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
       "performanceImpact": "Async only — zero sync request-path impact.",
-      "evidence": "ai-gateway/ AiGateway + ProviderCatalog (14 approved providers) + HttpAiTransport (no redirects, 64 KiB cap, timeouts): AiGatewayTest + HttpAiTransportAndCatalogTest PASS (mock loopback HTTP). Live commercial/Ollama qualification pending.",
-      "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
+      "evidence": "Existing mock loopback prototype. Gateway hardening added fixed catalog origins, literal loopback, safe signal-only observations, no proxy or redirects, credential transport checks, streaming 64 KiB cap and response deadline, strict permutation parser. Local source compile and 9 real mock HTTP boundary checks passed; Maven CI pending. Provider-specific API envelope/auth adapters not live-qualified.",
+      "blockers": "Actual provider-specific request/response envelopes, resource-specific endpoint/auth policies, DNS connection-pinning, secure provider configuration, live commercial/Ollama evaluation.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -911,13 +911,13 @@
       "estimatedDays": 40,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IMPLEMENTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "WCAG AA, strict CSP, no secrets in browser storage, headless CLI parity, lazy-loaded routes.",
       "testRequirements": "Angular unit + Playwright E2E + axe + manual screen reader check.",
       "securityImpact": "CSRF/Origin protection, token hygiene.",
       "performanceImpact": "Lazy-loaded modules.",
-      "evidence": "console/src/main.ts wired to real /api/v1/instances, /api/v1/audit, and /api/v1/platform/* (Fleet, JDKs, Agents, AI Providers, Shield & Sentinel, Audit); metrics.test.ts 3/3 PASS. Remaining 18 Studio sections & Playwright run against new tabs pending.",
-      "blockers": "Backend APIs from Phases 1-7.",
+      "evidence": "Real Fleet/JDK/Agents/AI/Shield & Sentinel/Audit views are wired to backend APIs. PR #54 Windows first-run Studio and #58 Linux installed credentials verified; public branding site deployed run 52963155402. Remaining Studio sections, accessibility and browser acceptance pending.",
+      "blockers": "Complete remaining sections and backend APIs, WCAG AA, Playwright and headless parity.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1070,8 +1070,8 @@
       "testRequirements": "Air-gapped VM egress test + Banking Mode negative tests.",
       "securityImpact": "Core banking differentiator; available in Community Edition.",
       "performanceImpact": "<2% observe / <5% protect.",
-      "evidence": "Live OPENVEYRA_BANKING_MODE=true test verified: /api/v1/platform/overview bankingMode=true, shieldMode=PROTECT, attach/heapDump=false, 11/14 external AI providers blocked. Air-gapped VM egress capture & Adoption Kit docs pending.",
-      "blockers": "OV-SHIELD-003, OV-SENTINEL-001, OV-VAULT-001, OV-UPDATE-001.",
+      "evidence": "Installer defaults use loopback local Studio and Banking Mode. PR #54 Windows per-user credentials/ACLs verified and PR #58 Linux root credentials/systemd qualification passed. Live banking tests block external AI and report protect/attach restrictions. No independent air-gapped egress capture or certification claim.",
+      "blockers": "Full air-gapped egress capture, signed offline update lifecycle and adoption kit, independent assurance.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1269,7 +1269,7 @@
       "testRequirements": "installers-and-jdk.yml / openjdk-source.yml Linux build + jtreg smoke suite.",
       "securityImpact": "Establishes authentic independently compiled runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "Native JDK 21 source compilation and Java/Javac/JFR smoke succeeded in Actions run 52815508240. Binary, source, checksum and provenance artifacts generated; full qualification not verified.",
+      "evidence": "JDK 21 native Linux source build, Java/Javac/JFR smoke, checksum and provenance passed reconciled source matrix 52958491057. Full native SBOM and jtreg/AQAvit qualification remain.",
       "blockers": "SBOM, jtreg/AQAvit, branding/legal clearance and release qualification pending.",
       "contributionReadiness": "blocked_by_infra"
     },
@@ -1293,7 +1293,7 @@
       "testRequirements": "Native VS Build Tools + Cygwin/MSYS2 Windows CI build + java/javac/Maven/Gradle verification.",
       "securityImpact": "Establishes authentic independently compiled Windows runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "PR #43 run 52925393419 JDK 21 native Windows source build, pinned SHA, extracted java.exe/javac.exe/JFR smoke and source/runtime/provenance artifact upload passed.",
+      "evidence": "Reconciled PR #43 run 52958491030: JDK 21 native Windows source build and real java.exe/javac.exe/JFR smoke, source/runtime/provenance plus installer package passed.",
       "blockers": "Full jtreg/AQAvit, native SBOM, production qualification.",
       "contributionReadiness": "blocked_by_infra"
     },
@@ -1342,7 +1342,7 @@
       "testRequirements": "Full enterprise smoke + license audit against trimmed runtime.",
       "securityImpact": "Eliminates unpatched Oracle JDK 17.0.1 from any production artifact.",
       "performanceImpact": "Compact ~40-50 MB private runtime.",
-      "evidence": "PR #43 run 52925393419 passed all five native Windows packaging jobs: source-built JDK 21 jlink management runtime verified separately from application JVM, live Studio/H2/Community invariants and successful artifact collection. Native Linux candidate packaging workflow validation passed, not dispatched.",
+      "evidence": "Reconciled PR #43 run 52958491030 passed all five Windows native-source package jobs with source-built JDK 21 jlink management runtime separately from application JVM. Live Studio/H2 and Community invariants checked. Native Linux candidate workflow validated, not dispatched.",
       "blockers": "Native Linux candidate execution, complete module and license qualification, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -1417,8 +1417,8 @@
       "testRequirements": "Automated side-by-side Windows & Linux VM test.",
       "securityImpact": "Prevents unintended runtime replacement.",
       "performanceImpact": "Minimal",
-      "evidence": "Linux JDK 8/17/21 development DEB coexistence including systemd/credential/file permissions/reinstall/selective purge passed 52915410516. PR #52 merged a045607; Windows 52927168630 actual JDK 8 MSI, 17 Burn, 21 MSI co-install passed private management process/port/H2/data/cross-token isolation, MSI repair, selective Burn uninstall with remaining processes unaffected. Not actual Windows service/ACL qualification.",
-      "blockers": "Cross-version rollback/upgrade, native-source candidate coexistence, Windows service and per-user ACL qualification, clean-machine lifecycle remain.",
+      "evidence": "PR #58 Linux JDK8/17/21 DEB side-by-side with root-only generated credential files, same-version reinstall and selective purge passed run 52962367036. PR #54 Windows run 52959149847 passed JDK8/17/21 coexistence and JDK21 private per-user Studio startup/ACL/lifecycle with actual MSI. Native-source coexistence and cross-version upgrade/rollback not yet established.",
+      "blockers": "Cross-version rollback/upgrade, native-source candidate coexistence, Windows service and full clean-machine lifecycle remain.",
       "contributionReadiness": "needs_verification"
     },
     {

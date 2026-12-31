@@ -46,22 +46,42 @@ class HttpAiTransportAndCatalogTest {
     void mockHttpProviderValidatesOrderAndRejectsOversizedAndRedirect() throws Exception {
         // NOTE: Mock loopback HTTP test only — NOT a live cloud/Ollama model qualification.
         HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        srv.createContext("/ok", ex -> {
-            byte[] out = "{\"orderedObservationIds\":[2,1]}".getBytes(StandardCharsets.UTF_8);
-            ex.sendResponseHeaders(200, out.length);
-            ex.getResponseBody().write(out);
-            ex.close();
+        var mode = new java.util.concurrent.atomic.AtomicReference<>("ok");
+        var received = new java.util.concurrent.atomic.AtomicReference<String>();
+        var redirects = new java.util.concurrent.atomic.AtomicInteger();
+        var slowRelease = new java.util.concurrent.CountDownLatch(1);
+        var slowHeadersSent = new java.util.concurrent.CountDownLatch(1);
+        srv.createContext("/api/chat", ex -> {
+            received.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            try {
+                switch (mode.get()) {
+                    case "ok" -> {
+                        byte[] out = "{\"orderedObservationIds\":[2,1]}".getBytes(StandardCharsets.UTF_8);
+                        ex.sendResponseHeaders(200, out.length);
+                        ex.getResponseBody().write(out);
+                    }
+                    case "huge" -> {
+                        byte[] out = new byte[AiGateway.MAX_RESPONSE_BYTES + 100];
+                        ex.sendResponseHeaders(200, out.length);
+                        ex.getResponseBody().write(out);
+                    }
+                    case "redir" -> {
+                        ex.getResponseHeaders().set("Location", "/other");
+                        ex.sendResponseHeaders(302, -1);
+                    }
+                    case "slow" -> {
+                        ex.sendResponseHeaders(200, 0);
+                        ex.getResponseBody().write('{');
+                        ex.getResponseBody().flush();
+                        slowHeadersSent.countDown();
+                        try { slowRelease.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+                        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    }
+                }
+            } finally { ex.close(); }
         });
-        srv.createContext("/huge", ex -> {
-            byte[] out = new byte[AiGateway.MAX_RESPONSE_BYTES + 100];
-            ex.sendResponseHeaders(200, out.length);
-            ex.getResponseBody().write(out);
-            ex.close();
-        });
-        srv.createContext("/redir", ex -> {
-            ex.getResponseHeaders().set("Location", "http://127.0.0.1:" + srv.getAddress().getPort() + "/ok");
-            ex.sendResponseHeaders(302, -1);
-            ex.close();
+        srv.createContext("/other", ex -> {
+            redirects.incrementAndGet(); ex.sendResponseHeaders(200, -1); ex.close();
         });
         srv.start();
         try {
@@ -78,18 +98,31 @@ class HttpAiTransportAndCatalogTest {
                     new AiGateway.Observation(2, "deadlock", Map.of("count", 1L))
             );
 
-            var okCfg = new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:" + port + "/ok"), "mock", true, null, 256);
+            var okCfg = new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:" + port + "/api/chat"), "mock", true, null, 256);
             var t1 = new SentinelEngine.ScopedToken("t1", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n1", 2);
             assertEquals(List.of(2, 1), gw.triage(t1, okCfg, obs, transport, now).orderedIds());
 
-            var hugeCfg = new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:" + port + "/huge"), "mock", true, null, 256);
+            assertFalse(received.get().contains("pct"));
+            assertFalse(received.get().contains("count"));
+            mode.set("huge");
+            var hugeCfg = okCfg;
             var t2 = new SentinelEngine.ScopedToken("t2", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n2", 2);
             assertTrue(gw.triage(t2, hugeCfg, obs, transport, now).usedFallback());
 
-            var redirCfg = new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:" + port + "/redir"), "mock", true, null, 256);
+            mode.set("redir");
+            var redirCfg = okCfg;
             var t3 = new SentinelEngine.ScopedToken("t3", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n3", 2);
             assertTrue(gw.triage(t3, redirCfg, obs, transport, now).usedFallback());
+            assertEquals(0, redirects.get());
+            mode.set("slow");
+            var t4 = new SentinelEngine.ScopedToken("t4", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n4", 2);
+            long started = System.nanoTime();
+            assertTrue(gw.triage(t4, okCfg, obs, new HttpAiTransport(java.time.Duration.ofSeconds(1)), now).usedFallback());
+            assertEquals(0, slowHeadersSent.getCount(), "Server must have sent headers and started a partial body");
+            assertTrue(java.time.Duration.ofNanos(System.nanoTime() - started).compareTo(java.time.Duration.ofSeconds(3)) < 0);
+
         } finally {
+            slowRelease.countDown();
             srv.stop(0);
         }
     }

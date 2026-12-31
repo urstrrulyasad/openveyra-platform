@@ -12,7 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
+
 
 /**
  * Zero-trust, provider-independent BYOAI gateway.
@@ -23,6 +23,10 @@ import java.util.stream.Collectors;
  */
 public final class AiGateway {
     public static final int MAX_RESPONSE_BYTES = 65_536;
+    public static final int MAX_OBSERVATIONS = 128;
+    private static final Set<String> SAFE_SIGNALS = Set.of("heap_pressure", "deadlock",
+            "thread_pressure", "cpu_saturation", "high_gc", "allocation_pressure",
+            "latency_regression", "pool_pressure", "vulnerability_review");
 
     public record Observation(int id, String signal, Map<String, Long> metrics) {}
 
@@ -62,12 +66,24 @@ public final class AiGateway {
             List<Observation> observations,
             ProviderTransport transport,
             Instant now) {
-        List<Integer> deterministicOrder = observations.stream().map(Observation::id).toList();
-        if (observations.isEmpty()) {
+        List<Integer> deterministicOrder;
+        List<Observation> safe;
+        try {
+            deterministicOrder = validateIds(observations);
+            safe = safeObservations(observations);
+        } catch (IllegalArgumentException e) {
+            return new TriageResult("deterministic-fallback", List.of(), true, "invalid observation metadata");
+        }
+        if (deterministicOrder.isEmpty()) {
             return new TriageResult("deterministic", List.of(), false, "no observations");
         }
         if (config == null || transport == null) {
             return new TriageResult("deterministic", deterministicOrder, false, "no AI provider configured");
+        }
+        try {
+            validateConfig(config);
+        } catch (IllegalArgumentException e) {
+            return new TriageResult("deterministic-fallback", deterministicOrder, true, "provider configuration denied");
         }
 
         SentinelEngine.Capability requiredCap = config.localOnly()
@@ -80,19 +96,23 @@ public final class AiGateway {
         if (bankingMode && !config.localOnly()) {
             return new TriageResult("deterministic-fallback", deterministicOrder, true, "Banking Mode blocks external AI");
         }
+        if (config.vaultSecretName() != null && !config.vaultSecretName().isBlank()
+                && !(transport instanceof HttpAiTransport)) {
+            // A caller-supplied transport is never a credential authority.
+            return new TriageResult("deterministic-fallback", deterministicOrder, true, "credential transport denied");
+        }
         if (!config.localOnly()) {
             try {
-                InetAddress resolved = InetAddress.getByName(config.endpoint().getHost());
-                ShieldEngine.ShieldEvent ssrf = shield.checkOutboundUri(config.endpoint(), resolved);
-                if (ssrf.action() == ShieldEngine.Action.BLOCK) {
-                    audit.append(now.toEpochMilli(), config.providerId(), "AI_ENDPOINT", "DENY", ssrf.reason());
-                    return new TriageResult("deterministic-fallback", deterministicOrder, true, "SSRF blocked: " + ssrf.reason());
+                for (InetAddress resolved : InetAddress.getAllByName(config.endpoint().getHost())) {
+                    ShieldEngine.ShieldEvent ssrf = shield.checkOutboundUri(config.endpoint(), resolved);
+                    if (!publicAddress(resolved) || ssrf.action() != ShieldEngine.Action.ALLOW) {
+                        audit.append(now.toEpochMilli(), config.providerId(), "AI_ENDPOINT", "DENY", "nonpublic or denied address");
+                        return new TriageResult("deterministic-fallback", deterministicOrder, true, "SSRF blocked");
+                    }
                 }
             } catch (Exception e) {
                 return new TriageResult("deterministic-fallback", deterministicOrder, true, "endpoint validation failed");
             }
-        } else if (!isLoopback(config.endpoint())) {
-            return new TriageResult("deterministic-fallback", deterministicOrder, true, "local-only provider must bind loopback");
         }
 
         String apiKey = null;
@@ -105,7 +125,7 @@ public final class AiGateway {
         }
 
         try {
-            byte[] raw = transport.call(config, apiKey, observations);
+            byte[] raw = transport.call(config, apiKey, safe);
             if (raw == null || raw.length > MAX_RESPONSE_BYTES) {
                 return new TriageResult("deterministic-fallback", deterministicOrder, true, "oversized or empty AI response");
             }
@@ -114,6 +134,7 @@ public final class AiGateway {
             audit.append(now.toEpochMilli(), token.agentId(), "AI_TRIAGE", "ALLOW", "provider=" + config.providerId());
             return new TriageResult("ai-ordered", parsed, false, "validated model ordering");
         } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             audit.append(now.toEpochMilli(), token.agentId(), "AI_TRIAGE", "FALLBACK", e.getClass().getSimpleName());
             return new TriageResult("deterministic-fallback", deterministicOrder, true, "invalid or malicious AI output");
         }
@@ -129,21 +150,83 @@ public final class AiGateway {
         if (inside.isEmpty()) {
             throw new IllegalArgumentException("Empty AI ordering");
         }
-        String[] parts = inside.split(",");
+        String[] parts = inside.split(",", -1);
         List<Integer> result = new java.util.ArrayList<>(parts.length);
         for (String p : parts) {
-            result.add(Integer.parseInt(p.trim()));
+            String value = p.trim();
+            if (!value.matches("[1-9][0-9]{0,9}")) throw new IllegalArgumentException("Invalid observation ID");
+            result.add(Integer.parseInt(value));
         }
         Set<Integer> expectedSet = new HashSet<>(expectedIds);
-        if (result.size() != expectedIds.size() || !new HashSet<>(result).equals(expectedSet)) {
+        if (result.size() != expectedIds.size() || expectedSet.size() != expectedIds.size()
+                || !new HashSet<>(result).equals(expectedSet)) {
             throw new IllegalArgumentException("AI omitted, duplicated, or invented observation IDs");
         }
         return result;
     }
 
-    private static boolean isLoopback(URI uri) {
-        if (uri == null || uri.getHost() == null) return false;
-        String host = uri.getHost();
-        return "127.0.0.1".equals(host) || "localhost".equals(host) || "::1".equals(host) || "[::1]".equals(host);
+    private static List<Integer> validateIds(List<Observation> observations) {
+        if (observations == null || observations.size() > MAX_OBSERVATIONS)
+            throw new IllegalArgumentException("Invalid observation count");
+        Set<Integer> seen = new HashSet<>();
+        List<Integer> result = new java.util.ArrayList<>(observations.size());
+        for (Observation o : observations) {
+            if (o == null || o.id() <= 0 || !seen.add(o.id()))
+                throw new IllegalArgumentException("Invalid or duplicate ID");
+            result.add(o.id());
+        }
+        return List.copyOf(result);
+    }
+
+    /** Only fixed signal codes and local ephemeral IDs reach any provider transport. */
+    static List<Observation> safeObservations(List<Observation> observations) {
+        validateIds(observations);
+        List<Observation> result = new java.util.ArrayList<>(observations.size());
+        for (Observation o : observations) {
+            if (o.signal() == null || !SAFE_SIGNALS.contains(o.signal()))
+                throw new IllegalArgumentException("Unapproved signal");
+            result.add(new Observation(o.id(), o.signal(), Map.of()));
+        }
+        return List.copyOf(result);
+    }
+
+    static ProviderCatalog.ProviderSpec validateConfig(ProviderConfig c) {
+        if (c == null || c.providerId() == null || c.model() == null
+                || !c.model().matches("[A-Za-z0-9_.:/-]{1,128}")
+                || c.maxTokensPerCall() < 1 || c.maxTokensPerCall() > 4096)
+            throw new IllegalArgumentException("Invalid provider configuration");
+        var spec = ProviderCatalog.get(c.providerId());
+        URI uri = c.endpoint();
+        if (uri == null || uri.getHost() == null || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || c.localOnly() != spec.localOnly())
+            throw new IllegalArgumentException("Provider origin denied");
+        if (spec.localOnly()) {
+            String host = uri.getHost();
+            if (!"http".equals(uri.getScheme()) || !("127.0.0.1".equals(host) || "[::1]".equals(host))
+                    || uri.getPort() < 1 || uri.getPort() > 65535
+                    || !spec.defaultEndpoint().getRawPath().equals(uri.getRawPath())
+                    || (c.vaultSecretName() != null && !c.vaultSecretName().isBlank()))
+                throw new IllegalArgumentException("Local provider requires literal loopback and catalog path");
+        } else {
+            // Resource-specific endpoints need an explicit future approval and
+            // connection-pinning mechanism; placeholders are not approved destinations.
+            if (Set.of("azure-openai", "aws-bedrock", "custom-openai-compatible").contains(c.providerId())
+                    || !"https".equals(uri.getScheme()) || !spec.defaultEndpoint().equals(uri)
+                    || c.vaultSecretName() == null || !c.vaultSecretName().matches("[A-Za-z0-9_.-]{1,128}"))
+                throw new IllegalArgumentException("External provider configuration denied");
+        }
+        return spec;
+    }
+
+    static boolean publicAddress(InetAddress address) {
+        if (ShieldEngine.isDisallowedIp(address)) return false;
+        byte[] b = address.getAddress();
+        if (b.length == 16) return (b[0] & 0xe0) == 0x20; // exclude ULA and non-global IPv6
+        if (b.length == 4) {
+            int first = b[0] & 255;
+            return first != 0 && first < 224;
+        }
+        return false;
     }
 }

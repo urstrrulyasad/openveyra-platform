@@ -41,7 +41,11 @@ class AiGatewayTest {
         SentinelEngine.ScopedToken t1 = new SentinelEngine.ScopedToken(
                 "t1", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n1", 2);
         AiGateway.TriageResult ok = gw.triage(t1, local, obs,
-                (cfg, key, items) -> "{\"orderedObservationIds\":[2,1]}".getBytes(StandardCharsets.UTF_8), now);
+                (cfg, key, items) -> {
+                    assertNull(key);
+                    assertTrue(items.stream().allMatch(item -> item.metrics().isEmpty()));
+                    return "{\"orderedObservationIds\":[2,1]}".getBytes(StandardCharsets.UTF_8);
+                }, now);
         assertFalse(ok.usedFallback());
         assertEquals(List.of(2, 1), ok.orderedIds());
 
@@ -62,7 +66,7 @@ class AiGatewayTest {
 
         // Banking Mode blocks external AI provider
         AiGateway.ProviderConfig ext = new AiGateway.ProviderConfig(
-                "ext-ai", URI.create("https://api.example.com/v1/chat"), "model-x", false, "api_key", 512);
+                "openai", ProviderCatalog.get("openai").defaultEndpoint(), "model-x", false, "api_key", 512);
         SentinelEngine.ScopedToken t4 = new SentinelEngine.ScopedToken(
                 "t4", "diag", Set.of(SentinelEngine.Capability.INVOKE_EXTERNAL_AI), now.plusSeconds(60), "n4", 2);
         AiGateway.TriageResult blocked = gw.triage(t4, ext, obs,
@@ -83,7 +87,7 @@ class AiGatewayTest {
 
         // SSRF metadata endpoint blocked
         AiGateway.ProviderConfig ssrfCfg = new AiGateway.ProviderConfig(
-                "evil", URI.create("http://169.254.169.254/latest/meta-data/"), "m", false, null, 256);
+                "openai", URI.create("http://169.254.169.254/latest/meta-data/"), "m", false, "api_key", 256);
         SentinelEngine.ScopedToken t1 = new SentinelEngine.ScopedToken(
                 "t1", "diag", Set.of(SentinelEngine.Capability.INVOKE_EXTERNAL_AI), now.plusSeconds(60), "n1", 2);
         AiGateway.TriageResult res = gw.triage(t1, ssrfCfg, obs, (c, k, o) -> {
@@ -91,11 +95,11 @@ class AiGatewayTest {
             return new byte[0];
         }, now);
         assertTrue(res.usedFallback());
-        assertTrue(res.reason().contains("SSRF"));
+        assertTrue(res.reason().contains("denied"));
 
         // Local-only provider pointing to non-loopback rejected
         AiGateway.ProviderConfig nonLoop = new AiGateway.ProviderConfig(
-                "fake-local", URI.create("http://example.com:11434/api/chat"), "m", true, null, 256);
+                "ollama", URI.create("http://example.com:11434/api/chat"), "m", true, null, 256);
         SentinelEngine.ScopedToken t2 = new SentinelEngine.ScopedToken(
                 "t2", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "n2", 2);
         AiGateway.TriageResult res2 = gw.triage(t2, nonLoop, obs, (c, k, o) -> {
@@ -103,5 +107,44 @@ class AiGatewayTest {
             return new byte[0];
         }, now);
         assertTrue(res2.usedFallback());
+    }
+
+    @Test
+    void rejectsMalformedOrderAndDataOrProviderPolicyBypass() throws Exception {
+        for (String bad : List.of("{\"orderedObservationIds\":[1,2,]}",
+                "{\"orderedObservationIds\":[+1,2]}", "{\"orderedObservationIds\":[01,2]}",
+                "{\"orderedObservationIds\":[1,1]}", "{\"orderedObservationIds\":[1,2],\"tool\":\"execute\"}")) {
+            assertThrows(IllegalArgumentException.class, () -> AiGateway.parseAndValidateOrder(bad, List.of(1,2)));
+        }
+        assertThrows(IllegalArgumentException.class, () -> AiGateway.parseAndValidateOrder(
+                "{\"orderedObservationIds\":[1,1]}", List.of(1,1)));
+        assertFalse(AiGateway.publicAddress(java.net.InetAddress.getByName("fc00::1")));
+        assertFalse(AiGateway.publicAddress(java.net.InetAddress.getByName("100.64.0.1")));
+
+        AuditLedger audit = new AuditLedger();
+        SentinelEngine sentinel = new SentinelEngine(audit, false);
+        LocalVault vault = new LocalVault(LocalVault.deriveKey("strong-vault-pass!".toCharArray(), LocalVault.generateSalt()), audit);
+        AiGateway gw = new AiGateway(sentinel, vault, new ShieldEngine(ShieldEngine.ShieldPolicy.bankingDefault(temp)), audit, false);
+        Instant now = Instant.parse("2026-12-30T12:00:00Z");
+        var valid = List.of(new AiGateway.Observation(1, "heap_pressure", Map.of("sensitive_metric_name", 1234L)));
+        var local = new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:11434/api/chat"), "m", true, null, 256);
+        var token = new SentinelEngine.ScopedToken("t", "diag", Set.of(SentinelEngine.Capability.INVOKE_LOCAL_AI), now.plusSeconds(60), "nonce", 2);
+        var denied = (AiGateway.ProviderTransport) (cfg, key, items) -> {
+            fail("Untrusted metadata/config must not reach transport"); return null;
+        };
+        assertTrue(gw.triage(token, local, List.of(new AiGateway.Observation(1, "private_account_identifier", Map.of())), denied, now).usedFallback());
+        assertTrue(gw.triage(token, local, List.of(valid.get(0), valid.get(0)), denied, now).usedFallback());
+        for (var invalid : List.of(
+                new AiGateway.ProviderConfig("openai", local.endpoint(), "m", true, null, 256),
+                new AiGateway.ProviderConfig("unknown", local.endpoint(), "m", true, null, 256),
+                new AiGateway.ProviderConfig("ollama", URI.create("http://localhost:11434/api/chat"), "m", true, null, 256),
+                new AiGateway.ProviderConfig("ollama", URI.create("http://127.0.0.1:11434/admin"), "m", true, null, 256),
+                new AiGateway.ProviderConfig("ollama", local.endpoint(), "m", true, "secret", 256),
+                new AiGateway.ProviderConfig("ollama", local.endpoint(), "m", true, null, 0))) {
+            assertTrue(gw.triage(token, invalid, valid, denied, now).usedFallback());
+        }
+        var external = new AiGateway.ProviderConfig("openai", ProviderCatalog.get("openai").defaultEndpoint(), "m", false, "secret", 256);
+        var extToken = new SentinelEngine.ScopedToken("t-ext", "diag", Set.of(SentinelEngine.Capability.INVOKE_EXTERNAL_AI), now.plusSeconds(60), "nonce-ext", 2);
+        assertTrue(gw.triage(extToken, external, valid, denied, now).usedFallback());
     }
 }
