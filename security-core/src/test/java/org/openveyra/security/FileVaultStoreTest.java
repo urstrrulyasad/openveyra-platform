@@ -33,8 +33,7 @@ class FileVaultStoreTest {
         assertTrue(audit.verifyIntegrity());
 
         SecretKey wrongKey = LocalVault.deriveKey("wrong-passphrase-value-9999".toCharArray(), salt);
-        LocalVault wrongVault = store.loadInto(wrongKey, audit);
-        assertThrows(GeneralSecurityException.class, () -> wrongVault.getScopedInternal("openai", "api-key"));
+        assertThrows(GeneralSecurityException.class, () -> store.loadInto(wrongKey, audit));
     }
 
     @Test
@@ -44,7 +43,88 @@ class FileVaultStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.save(Map.of("openai/api-key", "sk-plaintext")));
 
         Files.writeString(vaultPath, "BAD-HEADER\nopenai/api-key=v1:abcd\n");
+        FileVaultStore.restrictOwnerOnly(vaultPath);
         assertThrows(SecurityException.class, store::loadRaw);
+    }
+
+    @Test
+    void rejectsDuplicateOversizedAndTamperedCiphertext(@TempDir Path dir) throws Exception {
+        var key = LocalVault.deriveKey("vault-test-long-passphrase".toCharArray(), LocalVault.generateSalt());
+        var vault = new LocalVault(key);
+        vault.putScoped("test", "api-key", "mock-test-secret".toCharArray());
+        var store = new FileVaultStore(dir.resolve("vault.dat"));
+        String sealed = vault.exportScopedSealed("test", "api-key");
+        store.save(Map.of("test/api-key", sealed));
+        String original = Files.readString(store.vaultFile());
+        Files.writeString(store.vaultFile(), original + "test/api-key=" + sealed + "\n");
+        assertThrows(SecurityException.class, store::loadRaw);
+        Files.writeString(store.vaultFile(), "A".repeat(FileVaultStore.MAX_BYTES + 1));
+        assertThrows(SecurityException.class, store::loadRaw);
+        byte[] decoded = java.util.Base64.getDecoder().decode(sealed.substring(3));
+        decoded[decoded.length - 1] ^= 1;
+        String corrupt = "v1:" + java.util.Base64.getEncoder().encodeToString(decoded);
+        Files.writeString(store.vaultFile(), FileVaultStore.FORMAT_HEADER + "\ntest/api-key=" + corrupt + "\n");
+        assertThrows(GeneralSecurityException.class, () -> store.loadInto(key, null));
+    }
+
+    @Test
+    void refusesPublicPermissionsAndLinksWithoutTouchingLinkTargets(@TempDir Path dir) throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(dir).supportsFileAttributeView("posix"));
+        var key = LocalVault.deriveKey("vault-test-long-passphrase".toCharArray(), LocalVault.generateSalt());
+        var vault = new LocalVault(key);
+        vault.putScoped("test", "api-key", "mock-test-secret".toCharArray());
+        var payload = Map.of("test/api-key", vault.exportScopedSealed("test", "api-key"));
+        Path target = dir.resolve("unrelated.txt");
+        Files.writeString(target, "keep this unchanged");
+        // The old predictable temporary name can be attacker-controlled.
+        Path oldTemp = dir.resolve(".vault.dat.tmp");
+        Files.createSymbolicLink(oldTemp, target);
+        var store = new FileVaultStore(dir.resolve("vault.dat"));
+        store.save(payload);
+        assertEquals("keep this unchanged", Files.readString(target));
+        assertEquals(payload, store.loadRaw());
+        Files.setPosixFilePermissions(store.vaultFile(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        assertThrows(SecurityException.class, store::loadRaw);
+        assertThrows(SecurityException.class, () -> store.save(payload));
+        FileVaultStore.restrictOwnerOnly(store.vaultFile());
+        Path linked = dir.resolve("alias.dat");
+        Files.createLink(linked, store.vaultFile());
+        assertThrows(SecurityException.class, store::loadRaw);
+        Files.delete(linked);
+        assertEquals(payload, store.loadRaw());
+        Files.delete(store.vaultFile());
+        Files.createSymbolicLink(store.vaultFile(), target);
+        assertThrows(SecurityException.class, () -> store.save(payload));
+        assertThrows(SecurityException.class, store::loadRaw);
+        assertEquals("keep this unchanged", Files.readString(target));
+    }
+
+    @Test
+    void keyRotationDoesNotRaceWithReadsOrWrites() throws Exception {
+        var key = LocalVault.deriveKey("vault-test-long-passphrase".toCharArray(), LocalVault.generateSalt());
+        var vault = new LocalVault(key);
+        vault.put("credential", "mock-test-secret".toCharArray());
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(6);
+        try {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 20; i++) {
+                tasks.add(executor.submit(() -> {
+                    try {
+                        vault.put("credential", "mock-test-secret".toCharArray());
+                        assertEquals("mock-test-secret", vault.getInternal("credential"));
+                    } catch (GeneralSecurityException e) { throw new AssertionError(e); }
+                }));
+                tasks.add(executor.submit(() -> {
+                    try {
+                        byte[] bytes = new byte[32];
+                        new java.security.SecureRandom().nextBytes(bytes);
+                        vault.rotateMasterKey(new javax.crypto.spec.SecretKeySpec(bytes, "AES"));
+                    } catch (GeneralSecurityException e) { throw new AssertionError(e); }
+                }));
+            }
+            for (var future : tasks) future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("mock-test-secret", vault.getInternal("credential"));
+        } finally { executor.shutdownNow(); }
     }
 
     @Test

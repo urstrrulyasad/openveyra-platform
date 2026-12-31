@@ -55,16 +55,15 @@ public interface KeyProtector {
             return unlockOrCreate(false);
         }
 
-        public SecretKey unlockOrCreate(boolean createIfMissing) throws GeneralSecurityException {
+        public synchronized SecretKey unlockOrCreate(boolean createIfMissing) throws GeneralSecurityException {
             if (!isAvailable()) {
                 throw new GeneralSecurityException("Windows DPAPI is only available on Windows (fail-closed)");
             }
             try {
+                FileVaultStore.checkPath(keyBlobPath.getParent(), createIfMissing);
                 if (java.nio.file.Files.exists(keyBlobPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    if (java.nio.file.Files.isSymbolicLink(keyBlobPath)) {
-                        throw new GeneralSecurityException("Refusing DPAPI key blob symlink");
-                    }
-                    String protectedB64 = java.nio.file.Files.readString(keyBlobPath, java.nio.charset.StandardCharsets.UTF_8).trim();
+                    String protectedB64 = new String(FileVaultStore.readPrivateBounded(keyBlobPath, 16_384),
+                            java.nio.charset.StandardCharsets.US_ASCII).trim();
                     byte[] raw = runDpapi("unprotect", protectedB64);
                     if (raw.length != 32) {
                         throw new GeneralSecurityException("Unwrapped DPAPI master key must be 32 bytes");
@@ -78,20 +77,25 @@ public interface KeyProtector {
                 if (!createIfMissing) {
                     throw new GeneralSecurityException("DPAPI key blob missing: " + keyBlobPath.getFileName());
                 }
+                // Cross-process create-only lease: never overwrite a key blob
+                // generated concurrently by another OpenVeyra process.
+                java.nio.file.Path lock = keyBlobPath.resolveSibling(keyBlobPath.getFileName() + ".creating");
+                java.nio.file.Files.createFile(lock);
                 byte[] fresh = new byte[32];
-                new java.security.SecureRandom().nextBytes(fresh);
                 try {
+                    FileVaultStore.restrictOwnerOnly(lock);
+                    if (java.nio.file.Files.exists(keyBlobPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                        return unlockOrCreate(false);
+                    new java.security.SecureRandom().nextBytes(fresh);
                     String b64Plain = java.util.Base64.getEncoder().encodeToString(fresh);
-                    String protectedB64 = new String(runDpapi("protect", b64Plain), java.nio.charset.StandardCharsets.UTF_8);
-                    java.nio.file.Path parent = keyBlobPath.getParent();
-                    if (parent != null) java.nio.file.Files.createDirectories(parent);
-                    java.nio.file.Files.writeString(keyBlobPath, protectedB64, java.nio.charset.StandardCharsets.UTF_8);
-                    FileVaultStore.restrictOwnerOnly(keyBlobPath);
+                    byte[] protectedB64 = runDpapi("protect", b64Plain);
+                    FileVaultStore.writePrivateAtomic(keyBlobPath, protectedB64, false);
                     return new javax.crypto.spec.SecretKeySpec(fresh, "AES");
                 } finally {
                     java.util.Arrays.fill(fresh, (byte) 0);
+                    java.nio.file.Files.deleteIfExists(lock);
                 }
-            } catch (java.io.IOException | InterruptedException e) {
+            } catch (java.io.IOException | InterruptedException | SecurityException | IllegalArgumentException e) {
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 throw new GeneralSecurityException("Windows DPAPI operation failed", e);
             }
@@ -108,8 +112,13 @@ public interface KeyProtector {
                     + ("protect".equals(op)
                         ? "$out=[System.Security.Cryptography.ProtectedData]::Protect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"
                         : "$out=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))");
-            Process proc = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-                    .redirectErrorStream(false)
+            String systemRoot = System.getenv("SystemRoot");
+            if (systemRoot == null || systemRoot.isBlank()) throw new GeneralSecurityException("Windows system root unavailable");
+            java.nio.file.Path powershell = java.nio.file.Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            if (!powershell.isAbsolute() || !java.nio.file.Files.isRegularFile(powershell))
+                throw new GeneralSecurityException("Windows PowerShell unavailable");
+            Process proc = new ProcessBuilder(powershell.toString(), "-NoProfile", "-NonInteractive", "-Command", script)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start();
             try (java.io.OutputStream stdin = proc.getOutputStream()) {
                 stdin.write(inputB64.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -119,7 +128,10 @@ public interface KeyProtector {
                 proc.destroyForcibly();
                 throw new GeneralSecurityException("Windows DPAPI helper timed out");
             }
-            String stdout = new String(proc.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
+            byte[] output = proc.getInputStream().readNBytes(16_385);
+            if (output.length > 16_384) throw new GeneralSecurityException("DPAPI response exceeded bound");
+            String stdout = new String(output, java.nio.charset.StandardCharsets.US_ASCII).trim();
+            java.util.Arrays.fill(output, (byte)0);
             if (proc.exitValue() != 0 || stdout.isEmpty()) {
                 throw new GeneralSecurityException("Windows DPAPI " + op + " failed (exit=" + proc.exitValue() + ")");
             }
