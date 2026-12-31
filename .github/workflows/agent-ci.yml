@@ -1,10 +1,13 @@
 name: OpenVeyra foundation and local MVP CI
 on:
   push:
-    branches: [main, 'feature/**']
+    branches: [main]
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: foundation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -19,7 +22,8 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
-      - run: mvn -B clean verify
+      - run: bash tests/test_maven_ci_retry.sh
+      - run: bash scripts/mvn-ci.sh -B clean verify
       - run: bash scripts/test-agent.sh
       - run: bash scripts/test-observe.sh
       - run: bash scripts/test-governance.sh
@@ -53,7 +57,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B clean verify
+      - run: bash scripts/mvn-ci.sh -B clean verify
       - run: bash scripts/build-local.sh
       - run: python3 tests/enterprise_e2e.py
   runtime-diagnostics-benchmark:
@@ -67,7 +71,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B clean verify
+      - run: bash scripts/mvn-ci.sh -B clean verify
       - run: bash scripts/build-local.sh
       - run: python3 tests/test_runtime_capture.py
       - run: python3 tools/service_load.py
