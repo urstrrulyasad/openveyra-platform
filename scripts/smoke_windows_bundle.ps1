@@ -53,6 +53,8 @@ class Smoke {
     $env:OPENVEYRA_PORT = $Cfg.defaultPort
     $StudioUrl = & "$Install\openveyra.cmd" studio --no-browser
     if ($LASTEXITCODE -ne 0 -or ($StudioUrl -join ' ') -notlike "*http://127.0.0.1:$($Cfg.defaultPort)/console/index.html*") { throw 'Wrong installed Studio URL.' }
+    $env:OPENVEYRA_BANKING_MODE = 'true'
+    $env:OPENVEYRA_BIND_ADDRESS = '127.0.0.1'
     $env:OPENVEYRA_INGEST_TOKEN = 'synthetic-ci-only-ingest-token'
     $env:OPENVEYRA_READ_TOKEN = 'synthetic-ci-only-read-token'
     $MgmtJava = Join-Path $Install 'mgmt-runtime\bin\java.exe'
@@ -74,6 +76,12 @@ class Smoke {
     }
     $Agents = Invoke-RestMethod "$Base/api/v1/platform/agents" -Headers $Headers -TimeoutSec 10
     if ($Agents.Count -ne 9 -or @($Agents | Where-Object { $_.edition -ne 'Community' }).Count -ne 0) { throw 'Community agent catalog invariant failed.' }
+    $env:OV_SMOKE_READ_TOKEN = $env:OPENVEYRA_READ_TOKEN
+    $env:OV_SMOKE_INGEST_TOKEN = $env:OPENVEYRA_INGEST_TOKEN
+    try {
+        python "$Root\scripts\smoke_installed_community.py" --install $Install --major $JdkVersion --port $Cfg.defaultPort
+        if ($LASTEXITCODE -ne 0) { throw 'Installed Community application acceptance failed.' }
+    } finally { Remove-Item Env:OV_SMOKE_READ_TOKEN,Env:OV_SMOKE_INGEST_TOKEN -ErrorAction SilentlyContinue }
     Write-Host "Installed $Format development fixture: Java $JdkVersion, compiler, doctor, live Studio and Community invariants passed."
 } catch {
     Get-ChildItem -LiteralPath $Temp -File | Where-Object { $_.Extension -in @('.log','.out','.err') } | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 40 }

@@ -2,19 +2,27 @@
 
 **Open-source enterprise Java, without a mandatory subscription.**
 
-> **Status: runnable pre-alpha enterprise monitoring.** Merged PRs include PostgreSQL telemetry, local JFR diagnostics and benchmarks, Angular fleet console, OIDC/TLS tenant-scoped collector, and pinned experimental OpenJDK source pipeline. Follow [status tracker](STATUS.md) for exact CI and release readiness. Not a production-certified JVM; name provisional pending trademark clearance.
+> **Community Edition — engineering preview.** OpenVeyra packages a full OpenJDK application runtime and optional local Studio, telemetry and diagnostic tools in one installer per Java version. Native source builds and development installer tests have passed independently; public releases require the complete candidate matrix and maintainer review. Not production-certified or trademark-cleared.
 
-## Start here
+## Get OpenVeyra Community
 
-- [OpenVeyra website and documentation](https://urstrrulyasad.github.io/openveyra-platform/) — installation, downloads, security and contribution guides (publish via the Pages workflow).
+- [Official project website](https://urstrrulyasad.github.io/openveyra-platform/)
+- [Downloads and JDK choices](https://urstrrulyasad.github.io/openveyra-platform/downloads.html)
+- [GitHub Releases](https://github.com/urstrrulyasad/openveyra-platform/releases)
+- **[Community installation and usage](docs/COMMUNITY_QUICKSTART.md)**
 
-- [Implementation roadmap](ROADMAP.md) — release gates and scope
-- [Live issue tracker and backlog index](STATUS.md) — choose work and follow completion
-- [Contribution guide](CONTRIBUTING.md) — how to claim, build, test and submit work
-- [Proposed architecture](docs/ARCHITECTURE.md)
-- [Available tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-label%3A%22in+progress%22) | [Completed tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
+Choose JDK **8, 11, 17, 21 or 25** for Windows x64 (offline EXE/MSI) or Debian/Ubuntu amd64 (DEB). Each complete package includes the chosen application JDK, separate private Java 21 management runtime, embedded H2, Studio, and optional CLI/agent. Use ordinary `java` and `javac` immediately after installation. No separate Java download, database server, container platform, AI key or paid license is required to run Java. Management and monitoring are opt-in.
 
-## Run it locally
+The first Community candidate is a non-production engineering preview. If the release page is empty, a public installer is not yet available. The [native candidate workflow](docs/distribution/COMMUNITY_PREVIEW_RELEASE.md) builds and verifies all 15 installer files before preparing an optional draft; the release is not published automatically.
+
+## Contribute
+
+- [Implementation roadmap](ROADMAP.md) and [status tracker](STATUS.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Open tasks](https://github.com/urstrrulyasad/openveyra-platform/issues?q=is%3Aissue+is%3Aopen)
+
+## Build and run from source (contributors)
 
 Requires a full JDK 17+ and Python 3. On Bash (Linux/macOS/WSL):
 
@@ -22,9 +30,9 @@ Requires a full JDK 17+ and Python 3. On Bash (Linux/macOS/WSL):
 bash scripts/run-demo.sh
 ```
 
-Open the displayed local URL, enter the generated read token, and inspect real JVM metrics. See [Quickstart](docs/QUICKSTART.md). The demo collector is loopback-only and memory-backed. A second Spring Boot/PostgreSQL collector supports durable bounded telemetry, separate read/ingest tokens, and an audit trail; [enterprise setup and offline inventory, OSV matching and diagnostics](docs/ENTERPRISE.md). The optional [Angular console](docs/ANGULAR_CONSOLE.md), [OIDC/TLS tenant configuration](docs/OIDC_TLS.md), [runtime diagnostics and benchmarks](docs/RUNTIME_DIAGNOSTICS.md), and [OpenJDK source build](docs/OPENJDK_BUILD.md) are available. Full vulnerability remediation, runtime qualification and AI remain planned.
+Open the displayed local URL, enter the generated read token, and inspect real JVM metrics. See [Quickstart](docs/QUICKSTART.md). The demo collector is loopback-only and memory-backed. A second Spring Boot/PostgreSQL collector supports durable bounded telemetry, separate read/ingest tokens, and an audit trail; [enterprise setup and offline inventory, OSV matching and diagnostics](docs/ENTERPRISE.md). The optional [Angular console](docs/ANGULAR_CONSOLE.md), [OIDC/TLS tenant configuration](docs/OIDC_TLS.md), [runtime diagnostics and benchmarks](docs/RUNTIME_DIAGNOSTICS.md), and [OpenJDK source build](docs/OPENJDK_BUILD.md) are available. Offline advisory matching and scoped AI gateway components are implemented; production qualification and end-to-end configuration remain open.
 
-## Planned capabilities
+## Development direction
 
 - OpenJDK-based distributions and security patch pipeline
 - JVM agent, JFR/JMX profiling, fleet console and alerts

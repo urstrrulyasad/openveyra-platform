@@ -20,7 +20,7 @@ Linux and Windows native builds run from the same checked-out platform
 revision and pinned OpenJDK sources. The workflow verifies each source bundle,
 creates the private native JDK 21 jlink management image, builds the platform
 and Studio, and installs and smoke-tests all fifteen installer files on
-disposable CI runners. A final assembly job requires all ten platform/JDK
+disposable CI runners. The installed-product checks exercise real application-JDK telemetry, read/ingest role isolation, Banking Mode, PID diagnosis and offline advisory matching; Linux uses the installed systemd service and generated credentials. A final assembly job requires all ten platform/JDK
 manifests, the five DEBs, five MSIs, five EXEs, exact source pins, and matching
 per-file SHA-256 hashes. Identical corresponding source archives are deduplicated
 by full SHA-256, with distinct provenance and manifest references preserved.
@@ -47,7 +47,7 @@ Windows: run openveyra-community-0.1.0-rc.1-jdk21-windows-x64.exe or its MSI
 with the equivalent SHA-256 verification. The bundled Java is available under
 Program Files/OpenVeyra/jdk-21/app-jdk/bin. Start OpenVeyra JDK 21 Studio from
 the Start menu whenever required. Do not install both formats of the same
-package as separate JDKs. For full usage, see [Quickstart](../QUICKSTART.md).
+package as separate JDKs. For full usage, including direct Java execution and optional monitoring, see [Community Quickstart](../COMMUNITY_QUICKSTART.md).
 
 ## Qualification boundary
 

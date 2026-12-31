@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Build-time acceptance only: exercise installed JDK, telemetry and Community CLI.
+
+Credentials arrive via environment, never arguments or logs. Only the disposable
+hosted runner's loopback collector and a subprocess created by this test are used.
+Python is not a dependency of the installed product.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def command(args, expected=0, env=None):
+    result = subprocess.run([str(a) for a in args], env=env, capture_output=True,
+                            timeout=45, check=False)
+    require(result.returncode == expected,
+            f"Installed command failed (expected {expected}, exit {result.returncode})")
+    return result.stdout.decode("utf-8")
+
+
+def request(opener, port, path, token=None, body=None, expected=200):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers)
+    try:
+        with opener.open(req, timeout=15) as response:
+            require(response.status == expected, f"Unexpected HTTP status for {path}")
+            return response.read(2_000_000)
+    except urllib.error.HTTPError as exc:
+        require(exc.code == expected, f"Unexpected HTTP {exc.code} for {path}")
+        return b""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--install", type=Path, required=True)
+    parser.add_argument("--major", type=int, choices=(8, 11, 17, 21, 25), required=True)
+    parser.add_argument("--port", type=int, required=True)
+    args = parser.parse_args()
+    require(os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
+            "Disposable hosted runner required")
+    require(1 <= args.port <= 65535, "Invalid port")
+    read = os.environ["OV_SMOKE_READ_TOKEN"]
+    ingest = os.environ["OV_SMOKE_INGEST_TOKEN"]
+    require(read and ingest and read != ingest, "Distinct credentials required")
+    install = args.install.resolve(strict=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    java = install / "app-jdk" / "bin" / ("java" + suffix)
+    javac = install / "app-jdk" / "bin" / ("javac" + suffix)
+    mgmt = install / "mgmt-runtime" / "bin" / ("java" + suffix)
+    agent = install / "bin" / "openveyra-agent.jar"
+    cli = [mgmt, "-Dopenveyra.home=" + str(install), "-cp",
+           str(install / "bin" / "*"), "org.openveyra.cli.OpenVeyraCli"]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+    def get(path):
+        return json.loads(request(opener, args.port, path, read))
+
+    health = json.loads(request(opener, args.port, "/health"))
+    require(health == {"status": "UP", "storage": "h2-embedded"}, "Embedded H2 not healthy")
+    overview = get("/api/v1/platform/overview")
+    require(overview["bankingMode"] and overview["storageEngine"] == "h2-embedded",
+            "Standalone Banking Mode not active")
+    providers = get("/api/v1/platform/ai/providers")
+    require(providers and all(p["blockedByBankingMode"] == (not p["localOnly"])
+                              for p in providers), "External AI provider policy mismatch")
+    request(opener, args.port, "/api/v1/instances", expected=401)
+    request(opener, args.port, "/api/v1/instances", ingest, expected=401)
+    request(opener, args.port, "/api/v1/metrics", read, body=b"{}", expected=401)
+    baseline = {x["latest"]["instanceId"] for x in get("/api/v1/instances")["instances"]}
+
+    with tempfile.TemporaryDirectory(prefix="ov-app-test-") as temp:
+        work = Path(temp)
+        source = work / "Smoke.java"
+        source.write_text("""
+class Smoke {
+    public static void main(String[] args) throws Exception {
+        String v = System.getProperty("java.specification.version");
+        if (!v.replaceFirst("^1[.]", "").equals(args[0])) {
+            throw new AssertionError("Wrong installed application JDK");
+        }
+        // The parent controls lifetime; no port listener or file access.
+        System.in.read();
+    }
+}
+""", encoding="ascii")
+        env = os.environ.copy()
+        for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                     "OV_SMOKE_READ_TOKEN", "OV_SMOKE_INGEST_TOKEN", "OPENVEYRA_READ_TOKEN",
+                     "OPENVEYRA_INGEST_TOKEN", "OPENVEYRA_OTLP_ENDPOINT",
+                     "OPENVEYRA_RUNTIME_INVENTORY_DIR"):
+            env.pop(name, None)
+        env.update(OPENVEYRA_ENDPOINT=f"http://127.0.0.1:{args.port}/api/v1/metrics",
+                   OPENVEYRA_TOKEN=ingest, OPENVEYRA_INTERVAL_SECONDS="1")
+        command([javac, source], env=env)
+        target = subprocess.Popen([str(java), "-javaagent:" + str(agent), "-cp", str(work),
+                                   "Smoke", str(args.major)], env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            latest = None
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline:
+                require(target.poll() is None, "Installed Java agent workload exited early")
+                records = get("/api/v1/instances")["instances"]
+                fresh = [x for x in records if x["latest"]["instanceId"] not in baseline]
+                require(len(fresh) <= 1, "Unexpected additional JVM during isolated acceptance")
+                if fresh and len(fresh[0]["history"]) >= 2:
+                    latest = fresh[0]["latest"]
+                    break
+                time.sleep(1)
+            require(latest is not None and latest["heapUsedBytes"] >= 0 and latest["liveThreads"] > 0,
+                    "No real JVM telemetry reached embedded H2")
+            diagnosis = json.loads(command(cli + ["diagnose", "--pid", str(target.pid), "--json"]))
+            require(diagnosis["source"] == "jcmd" and diagnosis["targetPid"] == target.pid
+                    and diagnosis["vmVersion"] and not diagnosis["syncAi"],
+                    "Installed CLI did not diagnose the real application JVM")
+            command(cli + ["diagnose", "--pid", "0", "--json"], expected=1)
+        finally:
+            if target.stdin:
+                target.stdin.close()
+            try:
+                target.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                target.kill()
+                target.wait(timeout=5)
+
+        # Inventory and advisory coverage must be separate, and deterministic offline.
+        jar = work / "fixture.jar"
+        with zipfile.ZipFile(jar, "w") as archive:
+            archive.writestr("META-INF/maven/org.example/smoke/pom.properties",
+                             "groupId=org.example\nartifactId=smoke\nversion=1.0.0\n")
+        scan = json.loads(command(cli + ["scan", "--file", jar, "--json"]))
+        require(scan["sbomInventory"]["bomFormat"] == "CycloneDX"
+                and not scan["vulnerabilityScan"]["vulnerabilitiesEvaluated"],
+                "Inventory incorrectly claims vulnerability evaluation")
+        db = work / "osv.json"
+        db.write_text(json.dumps({"pkg:maven/org.example/smoke@1.0.0": "OV-SYNTHETIC-TEST"}),
+                      encoding="ascii")
+        matched = json.loads(command(cli + ["scan", "--file", jar, "--osv-db", db, "--json"], expected=3))
+        require(matched["vulnerabilityScan"]["vulnerabilitiesEvaluated"]
+                and matched["vulnerabilityScan"]["findingsCount"] == 1,
+                "Offline advisory fixture not detected")
+    print(f"Installed JDK {args.major}: authenticated real telemetry, PID diagnosis, "
+          "offline SBOM/advisory scan, and Banking Mode checks passed.")
+
+
+if __name__ == "__main__":
+    main()

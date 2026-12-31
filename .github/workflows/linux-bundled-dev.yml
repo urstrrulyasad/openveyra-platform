@@ -1,7 +1,7 @@
 name: Linux physically bundled development package
 on:
   pull_request:
-    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'tests/test_deb_service_layout.py', 'scripts/fetch_dev_jdk.py', 'scripts/smoke_side_by_side_deb.sh', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
+    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'tests/test_deb_service_layout.py', 'scripts/fetch_dev_jdk.py', 'scripts/smoke_side_by_side_deb.sh', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,44 +54,8 @@ jobs:
         run: |
           bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven \
             --app-jdk-home "$APP_JDK_HOME" --mgmt-runtime-home "$OV_MGMT_RUNTIME"
-      - name: Install, verify private runtime and live Studio, purge
-        shell: bash
-        run: |
-          major="${{ matrix.jdk }}"
-          install="/opt/openveyra/jdk-$major"
-          package="openveyra-$major"
-          launch="/usr/local/bin/$package"
-          port="$(python3 scripts/validate_build_registry.py --jdk-version "$major" | python3 -c 'import json,sys; print(json.load(sys.stdin)["defaultPort"])')"
-          server_pid=""
-          cleanup() {
-            rc=$?
-            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
-            if [[ "$rc" != 0 && -f "$RUNNER_TEMP/ov-server.log" ]]; then tail -80 "$RUNNER_TEMP/ov-server.log"; fi
-            sudo dpkg --purge "$package"
-          }
-          trap cleanup EXIT
-          sudo dpkg -i "target/dist/jdk$major/${package}_"*_amd64.deb
-          "$install/app-jdk/bin/java" -version
-          "$install/app-jdk/bin/javac" -version
-          "$install/mgmt-runtime/bin/java" -version
-          env -u JAVA_HOME "$launch" doctor --json > "$RUNNER_TEMP/ov-doctor.json"
-          cat "$RUNNER_TEMP/ov-doctor.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["healthy"] and d["appJdkBundled"] and d["managementRuntimeBundled"] and d["studioBundled"] and not d["externalDepsRequired"] and d["qualificationStatus"]=="DEV-FIXTURE-NOT-FOR-RELEASE"' "$RUNNER_TEMP/ov-doctor.json"
-          mkdir "$RUNNER_TEMP/ov-data"
-          (
-            cd "$RUNNER_TEMP/ov-data"
-            exec env OPENVEYRA_PORT="$port" OPENVEYRA_INGEST_TOKEN=synthetic-ci-only-ingest-token OPENVEYRA_READ_TOKEN=synthetic-ci-only-read-token \
-              "$install/mgmt-runtime/bin/java" -jar "$install/bin/openveyra-enterprise.jar"
-          ) > "$RUNNER_TEMP/ov-server.log" 2>&1 &
-          server_pid=$!
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent "http://127.0.0.1:$port/health" > /dev/null; then break; fi
-            kill -0 "$server_pid"
-            sleep 1
-          done
-          curl --fail --silent "http://127.0.0.1:$port/health"
-          curl --fail --silent "http://127.0.0.1:$port/console/index.html" > "$RUNNER_TEMP/ov-studio.html"
-          test -s "$RUNNER_TEMP/ov-studio.html"
+      - name: Exercise installed Community JDK, service, Studio, telemetry and CLI
+        run: bash scripts/smoke_community_deb.sh "${{ matrix.jdk }}" target/dist/jdk${{ matrix.jdk }}/*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk${{ matrix.jdk }}-linux-amd64
