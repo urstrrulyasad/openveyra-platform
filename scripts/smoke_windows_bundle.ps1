@@ -5,6 +5,7 @@ param(
 )
 # Disposable CI machines only; never automatically remove a customer installation.
 $ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable GitHub-hosted runner.' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Install = Join-Path $env:ProgramFiles "OpenVeyra\jdk-$JdkVersion"
 if (Test-Path -LiteralPath $Install) { throw 'Preexisting installation; refusing smoke test.' }
@@ -64,7 +65,14 @@ class Smoke {
     if (-not $Ready) { throw 'Private management service did not start.' }
     $Studio = Invoke-WebRequest "$Base/console/index.html" -TimeoutSec 10
     if ($Studio.StatusCode -ne 200 -or -not $Studio.Content) { throw 'Missing installed Studio.' }
-    Write-Host "Installed $Format development fixture: Java $JdkVersion, compiler, doctor and live Studio passed."
+    $Headers = @{ Authorization = 'Bearer synthetic-ci-only-read-token' }
+    $License = Invoke-RestMethod "$Base/api/v1/platform/license" -Headers $Headers -TimeoutSec 10
+    if ($License.edition -ne 'Community' -or $License.enterpriseActive -or -not ($License.standardJvmAllowed -and $License.essentialSecurityAllowed -and $License.auditReadAllowed)) {
+        throw 'Installed Community license/security invariant failed.'
+    }
+    $Agents = Invoke-RestMethod "$Base/api/v1/platform/agents" -Headers $Headers -TimeoutSec 10
+    if ($Agents.Count -ne 9 -or @($Agents | Where-Object { $_.edition -ne 'Community' }).Count -ne 0) { throw 'Community agent catalog invariant failed.' }
+    Write-Host "Installed $Format development fixture: Java $JdkVersion, compiler, doctor, live Studio and Community invariants passed."
 } catch {
     Get-ChildItem -LiteralPath $Temp -File | Where-Object { $_.Extension -in @('.log','.out','.err') } | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 40 }
     throw

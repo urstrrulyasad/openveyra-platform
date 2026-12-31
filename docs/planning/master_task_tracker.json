@@ -259,14 +259,14 @@
       "estimatedDays": 25,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Native Windows x64 JDK archives built from pinned SHAs, pass java/javac/jar/mvn/gradle/smoke + jtreg tier1.",
       "testRequirements": "Dedicated Windows CI runner build + clean VM smoke.",
       "securityImpact": "Requires Authenticode signing before production release.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "None",
-      "blockers": "Dedicated Windows x64 build runner with VS Build Tools + Cygwin.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "Native Windows source workflow added for all five GA-pinned majors: documented VS2022 upstream configure support, Cygwin detached signature gate, exact source tag/SHA verification, actual java.exe/javac.exe/JFR smoke, source/binary/archive checksums. Local syntax and source-bundle tests pass; Windows-native result pending.",
+      "blockers": "Native Windows source CI, jtreg/AQAvit, clean VM, production signing.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-JDK-004",
@@ -1269,7 +1269,7 @@
       "testRequirements": "installers-and-jdk.yml / openjdk-source.yml Linux build + jtreg smoke suite.",
       "securityImpact": "Establishes authentic independently compiled runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "Native JDK 21 source compilation and Java/Javac/JFR smoke succeeded in Actions run 52815508240. Binary, source, checksum and provenance artifacts generated; full qualification not verified.",
+      "evidence": "Actual all-five pinned native Linux source builds and smoke passed in Actions 52821939699, including JDK 21. Build artifacts have exact source commit, license and SHA256SUMS. Native SBOM, branding and jtreg/AQAvit pending.",
       "blockers": "SBOM, jtreg/AQAvit, branding/legal clearance and release qualification pending.",
       "contributionReadiness": "blocked_by_infra"
     },
@@ -1288,14 +1288,14 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Compiled java.exe/javac.exe execute on Windows x64; vendor string, SHA-256, SBOM, provenance, and jtreg evidence attached.",
       "testRequirements": "Native VS Build Tools + Cygwin/MSYS2 Windows CI build + java/javac/Maven/Gradle verification.",
       "securityImpact": "Establishes authentic independently compiled Windows runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "No compiled Windows OpenJDK binary produced yet.",
-      "blockers": "Requires Windows build runner with VS Build Tools, Cygwin/MSYS2, and boot JDK 20/21.",
-      "contributionReadiness": "blocked_by_infra"
+      "evidence": "JDK 21 included in native Windows source-build matrix and artifact validation/smoke. Native execution evidence pending; no vendor branding claim.",
+      "blockers": "Native source CI, SBOM, branding, Maven/Gradle application checks, jtreg/AQAvit.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-JDK-009",
@@ -1337,14 +1337,14 @@
       "estimatedDays": 5,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Trimmed jlink runtime built from current security-patched OpenJDK; H2, crypto, networking, Studio, AI adapters verified on trimmed runtime.",
       "testRequirements": "Full enterprise smoke + license audit against trimmed runtime.",
       "securityImpact": "Eliminates unpatched Oracle JDK 17.0.1 from any production artifact.",
       "performanceImpact": "Compact ~40-50 MB private runtime.",
-      "evidence": "Dev jlink runtime currently uses local Oracle JDK 17.0.1 (DEV-FIXTURE-NOT-FOR-RELEASE only).",
-      "blockers": "Requires current security-patched OpenJDK 17/21 binary.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "Native Linux JDK 21 source build passed (52821939699); release candidate workflow uses verified source-built JDK 21 jlink, and native Windows package workflow stages it too. End-to-end candidate workflow not yet verified.",
+      "blockers": "Actual native source-built private runtime package tests (Linux and Windows), full module/AI and licensing qualification.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-INSTALL-005",
@@ -1392,8 +1392,8 @@
       "testRequirements": "Clean Windows VM installer lifecycle matrix.",
       "securityImpact": "Authenticode signature required for production release.",
       "performanceImpact": "Offline install size bounded.",
-      "evidence": "PR #37 implements an actual bundled Windows MSI and offline WiX Burn EXE path, not an app-image; initial Windows MSI builds succeeded but WiX 5 renamed its Burn extension, corrected in 9fcbc63. Five-target MSI/EXE install/uninstall matrix awaiting rerun.",
-      "blockers": "Windows native OpenJDK sources, successful Burn/installer matrix, service configuration, side-by-side upgrade tests, signing and qualification.",
+      "evidence": "All five real Windows development MSI/Burn EXE fixtures passed install/uninstall and Studio smoke in Actions 52823923735. Native Windows source CI adds same-run independently compiled JDKs and Community license checks; native-source package and clean VM lifecycle results pending.",
+      "blockers": "Native source-built installer matrix, clean/offline VM service configuration, cross-version upgrade/rollback, Authenticode signing and qualification.",
       "contributionReadiness": "blocked_by_infra"
     },
     {
@@ -1417,8 +1417,8 @@
       "testRequirements": "Automated side-by-side Windows & Linux VM test.",
       "securityImpact": "Prevents unintended runtime replacement.",
       "performanceImpact": "Minimal",
-      "evidence": "Per-major Linux service users, root-owned config, safe stop on uninstall/reinstall, retained H2 and credentials; generated DEB layout unit test passes, side-by-side systemd 8/17/21 lifecycle test added to GitHub Actions. Actual systemd result, cross-version rollback and Windows VM validation pending.",
-      "blockers": "Live side-by-side Linux CI, versioned upgrade/downgrade and native Windows VM lifecycle tests.",
+      "evidence": "PR #42; Actions run 52915410516: five bundled development DEBs passed and real systemd side-by-side JDK 8/17/21 test passed, including isolated accounts, ports, cross-service credential/file denial, same-version reinstall and selective purge with H2 retention and unaffected service PIDs.",
+      "blockers": "Cross-version rollback/upgrade, native Windows side-by-side and clean-machine VM lifecycle tests remain pending.",
       "contributionReadiness": "needs_verification"
     },
     {

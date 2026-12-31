@@ -1,0 +1,180 @@
+name: Native Windows OpenJDK source builds
+on:
+  pull_request:
+    paths: ['runtime/build-openjdk-windows.sh', 'runtime/sources.tsv', 'runtime/build-openjdk.sh', 'scripts/install_cygwin_build_tools.ps1', '.github/workflows/windows-native-source.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/smoke_windows_bundle.ps1']
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          bash -n runtime/build-openjdk-windows.sh
+          python3 tests/test_openjdk_source.py
+          python3 tests/test_source_bundle.py
+          python3 tests/test_upstream_jdks.py
+  build:
+    needs: validate
+    runs-on: windows-2022
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ['8','11','17','21','25']
+    steps:
+      - name: Preserve checkout LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.major }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install verified native Cygwin tools
+        run: ./scripts/install_cygwin_build_tools.ps1
+      - name: Build exact upstream source with Visual Studio 2022
+        env:
+          OV_MAJOR: ${{ matrix.major }}
+          OPENVEYRA_BUILD_JOBS: '2'
+        run: |
+          $Pin = python scripts/validate_build_registry.py --jdk-version $env:OV_MAJOR --require-pinned
+          if ($LASTEXITCODE -ne 0) { throw 'Source registry validation failed.' }
+          $env:OV_PIN = ($Pin | ConvertFrom-Json).pinnedCommit
+          $env:OV_OUT = Join-Path $env:RUNNER_TEMP "native-jdk-$env:OV_MAJOR"
+          & 'C:\ov-cygwin\bin\bash.exe' --noprofile --norc -c 'export PATH=/usr/bin:/bin:/cygdrive/c/Windows/System32:/cygdrive/c/Windows; bash "$(cygpath -u "$GITHUB_WORKSPACE")/runtime/build-openjdk-windows.sh" "$OV_MAJOR" "$(cygpath -u "$OV_OUT")" "$OV_PIN"'
+          if ($LASTEXITCODE -ne 0) { throw 'Native source compilation failed.' }
+      - name: Verify artifact and run extracted Windows JDK
+        env:
+          OV_MAJOR: ${{ matrix.major }}
+        run: |
+          $Bundle = Join-Path $env:RUNNER_TEMP "native-jdk-$env:OV_MAJOR"
+          $Verify = Join-Path $env:RUNNER_TEMP 'ov-verify'
+          python scripts/verify_source_bundle.py --major $env:OV_MAJOR --bundle $Bundle --dest $Verify --platform windows-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Native source artifact verification failed.' }
+          & "$Verify\bin\java.exe" -version
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted JVM failed.' }
+          & "$Verify\bin\javac.exe" -version
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted compiler failed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-openjdk-${{ matrix.major }}-windows-x64
+          path: ${{ runner.temp }}/native-jdk-${{ matrix.major }}/
+          if-no-files-found: error
+          retention-days: 7
+  package-native:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        jdk: ['8','11','17','21','25']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-openjdk-${{ matrix.jdk }}-windows-x64
+          path: target/app-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-openjdk-21-windows-x64
+          path: target/management-source
+      - name: Verify and stage native application and management JDKs
+        run: |
+          $App = Join-Path $env:RUNNER_TEMP 'ov-source-app'
+          $Management = Join-Path $env:RUNNER_TEMP 'ov-source-jdk21'
+          python scripts/verify_source_bundle.py --major "${{ matrix.jdk }}" --platform windows-x64 --bundle target/app-source --dest $App
+          if ($LASTEXITCODE -ne 0) { throw 'Application source artifact rejected.' }
+          python scripts/verify_source_bundle.py --major 21 --platform windows-x64 --bundle target/management-source --dest $Management
+          if ($LASTEXITCODE -ne 0) { throw 'Management source artifact rejected.' }
+          "OV_APP_JDK=$App" >> $env:GITHUB_ENV
+          "OV_MGMT_JDK=$Management" >> $env:GITHUB_ENV
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Prepare the WiX 5 toolchain
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX install failed.' }
+          wix extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX Burn extension install failed.' }
+      - name: Build private management runtime and embedded Studio
+        run: |
+          $Mgmt = Join-Path $env:RUNNER_TEMP 'ov-management'
+          & "$env:OV_MGMT_JDK\bin\jlink.exe" --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.security.jgss,java.sql,java.xml,jdk.attach,jdk.crypto.ec,jdk.jfr,jdk.unsupported,jdk.management,jdk.management.agent,jdk.jcmd,jdk.zipfs,jdk.localedata --strip-debug --no-header-files --no-man-pages --compress=2 --output $Mgmt
+          if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
+          "OV_MGMT_RUNTIME=$Mgmt" >> $env:GITHUB_ENV
+          Push-Location console
+          try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+            npm run test:unit
+            if ($LASTEXITCODE -ne 0) { throw 'Studio unit tests failed.' }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { throw 'Studio build failed.' }
+          } finally { Pop-Location }
+          if (-not (Test-Path console/dist/browser/index.html)) { throw 'Studio build missing.' }
+          New-Item -ItemType Directory -Force enterprise/src/main/resources/web/console | Out-Null
+          Copy-Item console/dist/browser/* enterprise/src/main/resources/web/console/ -Recurse -Force
+      - run: mvn -B clean verify
+      - name: Build physical MSI and offline EXE from independently compiled JDKs
+        run: |
+          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME
+      - name: Install and uninstall both actual installer formats
+        run: |
+          $Dir = "target/dist/jdk${{ matrix.jdk }}"
+          foreach ($Format in @('msi','exe')) {
+            $File = @(Get-ChildItem "$Dir/DEV-BUNDLED-NOT-FOR-RELEASE-*.$Format")
+            if ($File.Count -ne 1) { throw "Missing unique $Format installer." }
+            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format
+          }
+      - name: Record installer source and platform checksums
+        env:
+          MAJOR: ${{ matrix.jdk }}
+        run: |
+          New-Item -ItemType Directory -Path native-package | Out-Null
+          $folder = "target/dist/jdk$env:MAJOR"
+          Copy-Item "$folder/DEV-BUNDLED-NOT-FOR-RELEASE-*.msi" native-package/
+          Copy-Item "$folder/DEV-BUNDLED-NOT-FOR-RELEASE-*.exe" native-package/
+          Copy-Item "target/app-source/openjdk-$env:MAJOR-source.tar.gz" native-package/
+          Copy-Item target/app-source/UPSTREAM-LICENSE "native-package/UPSTREAM-LICENSE-jdk$env:MAJOR.txt"
+          Copy-Item target/app-source/provenance.txt "native-package/provenance-jdk$env:MAJOR.txt"
+          Copy-Item target/app-source/SHA256SUMS "native-package/native-build-evidence-jdk$env:MAJOR.txt"
+          Copy-Item LICENSE "native-package/PLATFORM-LICENSE-jdk$env:MAJOR.txt"
+          $app = (python scripts/validate_build_registry.py --jdk-version $env:MAJOR --require-pinned | ConvertFrom-Json).pinnedCommit
+          if ($LASTEXITCODE -ne 0) { throw 'Application source registry failed.' }
+          $mgmt = (python scripts/validate_build_registry.py --jdk-version 21 --require-pinned | ConvertFrom-Json).pinnedCommit
+          if ($LASTEXITCODE -ne 0) { throw 'Management source registry failed.' }
+          $files = @(Get-ChildItem -LiteralPath native-package -File | Where-Object { $_.Extension -in @('.msi','.exe') })
+          if ($files.Count -ne 2) { throw 'Expected exactly one MSI and one EXE.' }
+          $installers = @($files | ForEach-Object { @{ name=$_.Name; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() } })
+          @{edition='Community'; qualification='ENGINEERING-PREVIEW-NOT-FOR-PRODUCTION'; platformCommit=$env:GITHUB_SHA; applicationJdkMajor=[int]$env:MAJOR; applicationSourceCommit=$app; managementSourceCommit=$mgmt; installers=$installers} |
+            ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 "native-package/manifest-jdk$env:MAJOR-windows.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-dev-installers-jdk${{ matrix.jdk }}-windows-x64
+          path: native-package/
+          if-no-files-found: error
+          retention-days: 7
