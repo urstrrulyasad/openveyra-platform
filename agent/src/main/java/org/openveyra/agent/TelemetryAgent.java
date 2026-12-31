@@ -82,6 +82,13 @@ public final class TelemetryAgent {
             int interval = parseInterval(System.getenv("OPENVEYRA_INTERVAL_SECONDS"));
             String id = UUID.randomUUID().toString();
             HttpClient client = newClient(uri);
+            LocalOtlpExporter optional = null;
+            String otlpEndpoint = System.getenv("OPENVEYRA_OTLP_ENDPOINT");
+            if (otlpEndpoint != null && !otlpEndpoint.isBlank()) {
+                try { optional = new LocalOtlpExporter(URI.create(otlpEndpoint)); }
+                catch (Exception e) { System.err.println("[openveyra] optional OTLP export disabled: invalid loopback endpoint"); }
+            }
+            final LocalOtlpExporter otlp = optional;
             ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "openveyra-telemetry");
                 t.setDaemon(true);
@@ -89,7 +96,9 @@ public final class TelemetryAgent {
             });
             scheduler.scheduleWithFixedDelay(() -> {
                 try {
-                    sendOnce(client, uri, token, sample(id));
+                    String payload = sample(id);
+                    sendOnce(client, uri, token, payload);
+                    if (otlp != null) otlp.publish(id, payload);
                 } catch (Exception | LinkageError ignored) {
                     // A failed sample must not cancel future scheduled sends.
                     recordOutcome(0, System.currentTimeMillis());
@@ -182,7 +191,9 @@ public final class TelemetryAgent {
                 com.sun.management.OperatingSystemMXBean os) cpuNanos = os.getProcessCpuTime();
         // id is generated locally as a UUID. No application identifiers, hostnames or dumps.
         String operations = operationMetrics();
-        return "{\"schemaVersion\":" + (operations.isEmpty() ? 1 : 2) + ",\"instanceId\":\"" + id +
+        String memory = memoryPoolMetrics();
+        int schemaVersion = memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4);
+        return "{\"schemaVersion\":" + schemaVersion + ",\"instanceId\":\"" + id +
                 "\",\"timestampEpochMs\":" + System.currentTimeMillis() +
                 ",\"uptimeMs\":" + runtime.getUptime() +
                 ",\"heapUsedBytes\":" + heap.getUsed() +
@@ -191,7 +202,55 @@ public final class TelemetryAgent {
                 ",\"liveThreads\":" + threads.getThreadCount() +
                 ",\"gcCollections\":" + gcCount +
                 ",\"gcCollectionTimeMs\":" + gcMillis +
-                ",\"processCpuTimeNs\":" + cpuNanos + operations + "}";
+                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + "}";
+    }
+
+    // Explicit opt-in preserves the strict v1/v2 contract with older collectors.
+    // Pool names are used only for local selection; never sent on the wire.
+    static String memoryPoolMetrics() {
+        try {
+            if (!Boolean.getBoolean("openveyra.observe.memory.enabled")) return "";
+            MemoryUsage nonHeap = ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();
+            MemoryUsage metaspace = null;
+            for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+                if ("Metaspace".equals(pool.getName()) && pool.getType() == MemoryType.NON_HEAP) {
+                    metaspace = pool.getUsage();
+                    break;
+                }
+            }
+            long directUsed = -1, directCapacity = -1, directCount = -1;
+            for (BufferPoolMXBean pool : ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)) {
+                if ("direct".equals(pool.getName())) {
+                    directUsed = boundedMetric(pool.getMemoryUsed());
+                    directCapacity = boundedMetric(pool.getTotalCapacity());
+                    directCount = boundedMetric(pool.getCount());
+                    break;
+                }
+            }
+            return memoryUsage("nonHeap", nonHeap) + memoryUsage("metaspace", metaspace)
+                    + ",\"directBufferUsedBytes\":" + directUsed
+                    + ",\"directBufferCapacityBytes\":" + directCapacity
+                    + ",\"directBufferCount\":" + directCount;
+        } catch (Exception | LinkageError ignored) {
+            // Keep ordinary telemetry operational if optional MXBeans are unavailable.
+            return "";
+        }
+    }
+
+    private static String memoryUsage(String prefix, MemoryUsage usage) {
+        long used = usage == null ? -1 : boundedMetric(usage.getUsed());
+        long committed = usage == null ? -1 : boundedMetric(usage.getCommitted());
+        long max = usage == null ? -1 : boundedMetric(usage.getMax());
+        // All usage fields are unavailable if the used/committed pair cannot be represented.
+        if (used < 0 || committed < used) { used = -1; committed = -1; max = -1; }
+        if (max >= 0 && max < committed) max = -1;
+        return ",\"" + prefix + "UsedBytes\":" + used
+                + ",\"" + prefix + "CommittedBytes\":" + committed
+                + ",\"" + prefix + "MaxBytes\":" + max;
+    }
+
+    private static long boundedMetric(long value) {
+        return value >= 0 && value <= 9_007_199_254_740_991L ? value : -1;
     }
 
     // Only the known local MBean and exact numeric fields can enter the wire format.

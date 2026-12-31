@@ -2,6 +2,9 @@ export interface Sample {
   instanceId:string; receivedAtEpochMs:number; timestampEpochMs:number; uptimeMs:number;
   heapUsedBytes:number; heapCommittedBytes:number; heapMaxBytes:number; liveThreads:number;
   gcCollections:number; gcCollectionTimeMs:number; processCpuTimeNs:number; schemaVersion:number;
+  nonHeapUsedBytes?:number; nonHeapCommittedBytes?:number; nonHeapMaxBytes?:number;
+  metaspaceUsedBytes?:number; metaspaceCommittedBytes?:number; metaspaceMaxBytes?:number;
+  directBufferUsedBytes?:number; directBufferCapacityBytes?:number; directBufferCount?:number;
 }
 const operationPrefixes = ['http','jdbc','pool','kafkaPublish','kafkaConsume'] as const;
 const operationLabels = ['HTTP','JDBC','Connection acquisition','Kafka publish','Kafka consume'] as const;
@@ -18,7 +21,7 @@ function validOperations(m:Record<string,unknown>):boolean {
   });
 }
 export function operationRows(sample:Sample):OperationRow[] {
-  if(sample.schemaVersion!==2)return [];
+  if(sample.schemaVersion!==2&&sample.schemaVersion!==4)return [];
   const m=sample as unknown as Record<string,number>;
   if(!validOperations(m))return [];
   return operationPrefixes.map((prefix,i)=>{
@@ -31,6 +34,24 @@ export function operationRows(sample:Sample):OperationRow[] {
     return {label:operationLabels[i],count,errors,meanMs:count?(m[prefix+'TotalMicros']/count/1000).toFixed(2):'—',
       maxMs:count?(m[prefix+'MaxMicros']/1000).toFixed(2):'—',p95};
   });
+}
+const memoryFields = ['nonHeapUsedBytes','nonHeapCommittedBytes','nonHeapMaxBytes',
+  'metaspaceUsedBytes','metaspaceCommittedBytes','metaspaceMaxBytes',
+  'directBufferUsedBytes','directBufferCapacityBytes','directBufferCount'] as const;
+function validMemory(m:Record<string,unknown>):boolean {
+  if(!memoryFields.every(k=>typeof m[k]==='number'&&Number.isSafeInteger(m[k])&&Number(m[k])>=-1))return false;
+  return ['nonHeap','metaspace'].every(p=>{
+    const used=Number(m[p+'UsedBytes']),committed=Number(m[p+'CommittedBytes']),max=Number(m[p+'MaxBytes']);
+    return used===-1?committed===-1&&max===-1:committed>=used&&(max===-1||max>=committed);
+  });
+}
+export interface MemoryRow {label:string; used:string; committed:string; maximum:string}
+export function memoryRows(sample:Sample):MemoryRow[] {
+  if((sample.schemaVersion!==3&&sample.schemaVersion!==4)||!validMemory(sample as unknown as Record<string,unknown>))return [];
+  return [
+    {label:'Non-heap',used:mib(sample.nonHeapUsedBytes??-1),committed:mib(sample.nonHeapCommittedBytes??-1),maximum:mib(sample.nonHeapMaxBytes??-1)},
+    {label:'Metaspace',used:mib(sample.metaspaceUsedBytes??-1),committed:mib(sample.metaspaceCommittedBytes??-1),maximum:mib(sample.metaspaceMaxBytes??-1)},
+  ];
 }
 export interface Instance {latest:Sample; history:Sample[]}
 export interface Alert {signal:string;detail:string}
@@ -53,7 +74,7 @@ export function validateFleet(raw:unknown):Instance[] {
   const valid=(v:unknown):v is Sample=>{
     if(!v||typeof v!=='object')return false;
     const m=v as Record<string,unknown>;
-    return typeof m['instanceId']==='string'&&/^[0-9a-f-]{36}$/.test(m['instanceId'])&&(m['schemaVersion']===1||(m['schemaVersion']===2&&validOperations(m)))&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&Number(m['heapUsedBytes'])>=0&&Number(m['heapCommittedBytes'])>=Number(m['heapUsedBytes']);
+    return typeof m['instanceId']==='string'&&/^[0-9a-f-]{36}$/.test(m['instanceId'])&&(m['schemaVersion']===1||(m['schemaVersion']===2&&validOperations(m))||(m['schemaVersion']===3&&validMemory(m))||(m['schemaVersion']===4&&validMemory(m)&&validOperations(m)))&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&Number(m['heapUsedBytes'])>=0&&Number(m['heapCommittedBytes'])>=Number(m['heapUsedBytes']);
   };
   for(const v of raw.instances){if(!v||!valid(v.latest)||!Array.isArray(v.history)||v.history.length>60||!v.history.every((m:unknown)=>valid(m)&&m.instanceId===v.latest.instanceId))throw Error('Invalid telemetry response');}
   return raw.instances as Instance[];

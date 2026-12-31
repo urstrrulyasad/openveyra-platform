@@ -94,6 +94,30 @@ class EnterpriseH2Test {
     }
 
     @Test
+    void memoryPoolsPersistAndScrapeOnlyKnownLatestTenantSamples() {
+        JdbcDataSource ds = h2(temp.resolve("memory-pools"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        JdbcFleetStore store = new JdbcFleetStore(new JdbcTemplate(ds), false, 60_000L, 10, 10, 100);
+        long now = System.currentTimeMillis();
+        String id = UUID.randomUUID().toString();
+        String baseline = sample(id, now).json().replaceFirst(",\"receivedAtEpochMs\":[0-9]+", "")
+                .replace("\"schemaVersion\":1", "\"schemaVersion\":3");
+        String v3 = baseline.substring(0, baseline.length()-1)
+                + ",\"nonHeapUsedBytes\":10,\"nonHeapCommittedBytes\":20,\"nonHeapMaxBytes\":-1"
+                + ",\"metaspaceUsedBytes\":1,\"metaspaceCommittedBytes\":2,\"metaspaceMaxBytes\":-1"
+                + ",\"directBufferUsedBytes\":40,\"directBufferCapacityBytes\":30,\"directBufferCount\":2}";
+        assertTrue(store.save("alpha", sample(id, now-1)));
+        assertTrue(store.save("alpha", Collector.parse(v3, now)));
+        assertTrue(store.save("beta", sample(id, now)));
+        assertTrue(store.snapshot("alpha").contains("\"directBufferUsedBytes\":40"));
+        assertTrue(store.prometheus("alpha").contains("openveyra_fleet_direct_buffer_used_bytes 40\n"));
+        assertTrue(store.prometheus("alpha").contains("openveyra_fleet_non_heap_max_bytes_reporting_instances 0\n"));
+        assertTrue(store.prometheus("beta").contains("openveyra_fleet_direct_buffer_used_bytes_reporting_instances 0\n"));
+        assertThrows(IllegalArgumentException.class, () -> Collector.parse(v3.replace("\"metaspaceUsedBytes\":1",
+                "\"metaspaceUsedBytes\":3"), now));
+    }
+
+    @Test
     void prometheusNumericsDoNotOverflowAndUnknownValuesAreExplicit() {
         FleetPrometheus fleet = new FleetPrometheus();
         fleet.add(Long.MAX_VALUE, Long.MAX_VALUE, -1, 1, 1, 123, -1);

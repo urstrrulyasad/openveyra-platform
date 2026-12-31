@@ -16,7 +16,7 @@ elif [[ "${OPENVEYRA_ALLOW_EMBEDDED_COMPILER:-0}" == 1 ]]; then
 else
   echo "Install a full JDK 17+ (javac and jar)." >&2; exit 1
 fi
-"${compiler[@]}" -d "$tmp/agent" agent/src/main/java/org/openveyra/agent/TelemetryAgent.java
+"${compiler[@]}" -d "$tmp/agent" agent/src/main/java/org/openveyra/agent/*.java
 "${compiler[@]}" -d "$tmp/collector" collector/src/main/java/org/openveyra/collector/Collector.java
 "${compiler[@]}" -d "$tmp/demo" demo/src/main/java/org/openveyra/demo/DemoWorkload.java
 cp -R collector/src/main/resources/. "$tmp/collector/"

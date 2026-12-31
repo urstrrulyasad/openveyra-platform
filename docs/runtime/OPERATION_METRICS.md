@@ -51,8 +51,9 @@ overflow the counter budget are skipped.
 No routes, hosts, identifiers beyond the existing random JVM instance ID,
 SQL text/bind values, message contents, exception text/classes, or arbitrary
 labels are captured. The local MBean exposes only fixed numeric fields.
-Telemetry version 2 is accepted only with the complete numeric allowlist and
-consistent histogram/count values. Legacy v1 remains supported. The maximum
+Telemetry version 2 (or version 4 when memory metrics are also enabled) is
+accepted only with the complete numeric allowlist and consistent
+histogram/count values. Legacy v1 remains supported. The maximum
 ingest body remains 4096 bytes. Use the existing authenticated collector
 configuration; no new endpoint or remote egress is added.
 
@@ -68,7 +69,9 @@ validation and the approximate percentile display.
 
 The extension is Java 17+ only. HTTP, pool and Kafka require explicit
 integration, not zero-configuration framework instrumentation. No distributed
-tracing, OTLP exporter, Prometheus server, JDK 8/11 operation metrics,
-or qualified <2% overhead claim is made by this work. An application already
+tracing, JDK 8/11 operation metrics, or qualified <2% overhead claim is made.
+[Prometheus](PROMETHEUS_EXPORT.md) exposes JVM fleet gauges, and
+[optional local OTLP](MEMORY_AND_OTLP.md) exports only JVM gauges, not these
+operation histograms. An application already
 controlling its own JVM can forge its local metrics; a telemetry producer is
 not a security trust root.

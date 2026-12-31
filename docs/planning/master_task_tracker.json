@@ -476,8 +476,8 @@
       "testRequirements": "JUnit tests + JDK 17/21/25 integration + overhead benchmark.",
       "securityImpact": "Allowlisted metric keys only; no tokens/PII.",
       "performanceImpact": "<2% CPU overhead target.",
-      "evidence": "PR #55 run 52959665774 and Java matrix: modern atomic health snapshot and both agent loopback proxy bypass/fail-open integration. PR #56 run 52960366913 with real H2/PostgreSQL and 52960366900 OIDC: tenant-scoped authenticated fixed-cardinality /api/v1/metrics/prometheus. No OTLP export or full memory-pool metrics/overhead acceptance yet.",
-      "blockers": "OTLP, metaspace/non-heap/direct buffer metrics, opt-in exporter qualification, measured overhead below 2%.",
+      "evidence": "PR #55 modern atomic health and both agent loopback proxy bypass/fail-open; PR #56 tenant-scoped Prometheus with H2/PostgreSQL. Follow-on Java 17+ opt-in nonheap/metaspace/direct-buffer MXBeans, backward-compatible v3/v4 schema, Studio and fixed-cardinality Prometheus memory metrics plus local-only opt-in OTLP HTTP/JSON exporter. Local Java source/target 17 compile, v1/v2/v3/v4 authenticated HTTP with real direct allocation, Node 5/5 tests, real javaagent workload (204 primary plus local OTLP), JSON verification and outage/redirect/external endpoint negative tests passed; full Maven CI pending. Corrected standalone source-list script; full foundation 52967767337, PostgreSQL/OIDC, Angular, runtime inventory, candidate validation, Linux, registry, and Windows 52967767320 all passed on PR #61. Main reconciliation CI pending.",
+      "blockers": "Real OpenTelemetry Collector interoperability and quantified <2% overhead on dedicated hardware; remote OTLP export intentionally disabled until explicitly approved secure configuration.",
       "contributionReadiness": "ready"
     },
     {
@@ -813,7 +813,7 @@
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
       "performanceImpact": "Async only — zero sync request-path impact.",
-      "evidence": "PR #59 merged after full foundation run 52965002163 and all five-JDK registry/installers checks 52965002156 passed. Gateway fixed origins, literal loopback, signal allowlist, no arbitrary credential transport, no redirects/proxy, 64 KiB streaming cap/deadline and strict permutation verified. Follow-on codecs for OpenAI-compatible, Anthropic and Ollama wire messages and ordinal ID remap implemented; fixture CI pending. Catalog distinguishes codec support from configuration/live qualification.",
+      "evidence": "PR #59 merged with foundation 52965002163 and registry 52965002156 green. PR #60 merged f71576c after all eight workflows passed: foundation 52965766801 Java 17/21/25 + real PostgreSQL, Angular 52965766832, native candidate validation 52965766768, Windows installers 52965766772, Linux installers 52965766734, registry 52965766765, OIDC 52965766726 and migration 52965766788. Fixed-origin OpenAI-compatible, Anthropic and Ollama codecs, ephemeral ordinal ID remapping, bounded JSON, no model tools and honest catalog status verified with mock fixtures. No live AI provider calls or admin credential provisioning.",
       "blockers": "Secure admin credential provisioning, resource-specific Azure/Bedrock/custom endpoint/auth policies, DNS connection-pinning, billing/concurrency controls, live commercial/Ollama evaluation.",
       "contributionReadiness": "blocked_by_deps"
     },
