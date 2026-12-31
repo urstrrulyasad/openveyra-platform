@@ -15,7 +15,7 @@ Do **NOT** claim security properties beyond what is listed and verified below.
 
 | Control | Current Mechanism | Verified? | Remaining Limitation |
 |---|---|---|---|
-| Deserialization (JEP 290) | `ShieldAgent` (`-javaagent:`) global `ObjectInputFilter` + `ShieldRuntimeGuards.deserializeSafely` | Live JVM probe verified (`URI` rejected, `String` allowed) | Java 17+ only; does not overwrite an existing app-configured filter; custom serializers/non-JDK formats need separate coverage |
+| Deserialization (JEP 290) | `ShieldAgent` (`-javaagent:`) global `ObjectInputFilter` + `ShieldRuntimeGuards.deserializeSafely` | Live Java 17+ probe and Java 8/11 opt-in legacy JEP 290 probes PASS (52919619216) | Legacy protection explicitly refuses startup if an existing global filter is configured; does not auto-attach or protect custom serializers/non-JDK formats/per-stream overrides |
 | SQL Injection | `ShieldJdbcDriver` (`jdbc:openveyra:`) proxy + `ShieldHttpFilter` | Real H2 regression + unit tests verify blocking **before** delegate execution; protect mode restricts common raw delegate access | Requires opt-in JDBC URL prefix or manual `wrap()`; does NOT automatically intercept unmodified drivers; heuristic regex fallback on non-parameterized SQL is NOT a replacement for parameterized queries |
 | HTTP Request Guard | `ShieldHttpFilter` (`OncePerRequestFilter`) | Repeated-value regression + live Spring Boot counter verified | Only protects OpenVeyra's own management app today; third-party Tomcat/MVC/WebFlux/Netty adapters pending |
 | JNDI / Process / SSRF / Path / Crypto / RateLimit | `ShieldEngine` + `ShieldRuntimeGuards` | Unit tests PASS | Sink interception inside unmodified third-party apps requires bytecode/container instrumentation (`OV-SHIELD-004`) |
@@ -35,4 +35,5 @@ OpenVeyra currently holds **ZERO** official certifications. Do NOT claim:
 - Independent **VAPT** sign-off
 - **SLSA Level 3** provenance or production Authenticode/GPG signing
 - Competitive benchmark superiority over Azul or Oracle without independently reproducible third-party evidence
+
 
