@@ -7,8 +7,16 @@ permissions:
   contents: read
 jobs:
   native-linux-sandbox:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            require_execution: '1'
+          - os: ubuntu-24.04
+            require_execution: '0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,13 +31,34 @@ jobs:
           bash -n packaging/sandbox/linux-isolate.sh
           python3 tests/test_sandbox_filter.py
           python3 tests/test_deb_service_layout.py
+      # Jammy's distro bubblewrap lacks bounded tmpfs support. Build a pinned
+      # upstream test fixture on that disposable runner; this is not shipped.
+      - uses: actions/checkout@v4
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          repository: containers/bubblewrap
+          ref: 9ca3b05ec787acfb4b17bed37db5719fa777834f
+          path: .ci-bubblewrap
+          persist-credentials: false
+      - name: Build non-setuid test fixture from pinned source
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C .ci-bubblewrap rev-parse HEAD)" = 9ca3b05ec787acfb4b17bed37db5719fa777834f
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build libcap-dev libselinux1-dev
+          meson setup .ci-bubblewrap-build .ci-bubblewrap -Dman=disabled -Dtests=false -Dbash_completion=disabled -Dzsh_completion=disabled
+          meson compile -C .ci-bubblewrap-build
+          sudo install -m 0755 -o root -g root .ci-bubblewrap-build/bwrap /usr/bin/bwrap
       - name: Prepare isolated test fixture, not a customer install
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test ! -e /opt/openveyra/jdk-21
           test ! -e /var/lib/openveyra/jdk-21
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          if [[ "${{ matrix.os }}" == ubuntu-24.04 ]]; then
+            sudo apt-get install -y bubblewrap
+          fi
           # A hosted image may make /opt writable to the runner for tool caches.
           # Tighten only that directory on this disposable host: never weaken
           # the Java trusted-ancestor check or kernel namespace restrictions.
@@ -47,6 +76,7 @@ jobs:
       - name: Full Maven verification including actual unprivileged namespace escape tests
         env:
           OPENVEYRA_TEST_LINUX_SANDBOX: '1'
+          OPENVEYRA_TEST_REQUIRE_SANDBOX_EXECUTION: ${{ matrix.require_execution }}
           SYNTHETIC_SANDBOX_SECRET: 'test-fixture-only'
         run: mvn -B clean verify
       - name: Confirm integration test was executed and passed
@@ -56,4 +86,10 @@ jobs:
           p='security-core/target/surefire-reports/TEST-org.openveyra.security.AgentSandboxBoundaryTest.xml'
           root=ET.parse(p).getroot()
           assert root.attrib['tests']=='2' and root.attrib['failures']=='0' and root.attrib['errors']=='0' and root.attrib['skipped']=='0'
+          outcomes = [node.text or '' for node in root.iter('system-out')]
+          if '${{ matrix.require_execution }}' == '1':
+              assert any('SANDBOX_BOUNDARY_PROBE_PASSED' in value for value in outcomes), outcomes
+          else:
+              assert any('SANDBOX_BOUNDARY_PROBE_PASSED' in value or 'SANDBOX_HOST_DENIED_FAIL_CLOSED' in value for value in outcomes), outcomes
+          print(*outcomes, sep='\n')
           PY
