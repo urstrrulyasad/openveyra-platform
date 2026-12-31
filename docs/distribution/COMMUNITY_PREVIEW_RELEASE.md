@@ -1,27 +1,64 @@
-# Community Edition: native Linux engineering previews
+# Community Edition: native Windows and Linux engineering previews
 
-Each installer contains **one selected application JDK** (8, 11, 17, 21 or 25), a separate source-built Java 21 management runtime, Community tooling, embedded H2 and Studio. No preinstalled Java or separate Java download is required. The private management runtime never replaces the selected application JDK.
+The Community candidate workflow builds **one platform installer per selected
+application JDK**. Available targets are JDK 8, 11, 17, 21 and 25 for Windows
+x64 (offline EXE and MSI) and Linux amd64 (DEB). Each installer physically
+bundles its chosen Java runtime and the separate Java 21 management runtime.
+No system Java or external database is mandatory.
 
 ## Build the candidate matrix
 
-In GitHub Actions, choose **Community Edition native Linux release candidates**, select the `main` branch and choose a candidate such as `0.1.0-rc.1`. The candidate version must match the platform POM's base version. Set **Create a draft** if you want a draft GitHub prerelease after all five installers pass. Leaving it off only generates workflow artifacts.
+In GitHub Actions, choose [Community Edition native Windows and Linux release
+candidates](https://github.com/urstrrulyasad/openveyra-platform/actions/workflows/community-preview.yml),
+select the main branch, and enter a candidate such as 0.1.0-rc.1. The version
+must match the platform POM base version. A native build can be lengthy and
+consume CI build minutes/storage. Set **Create a draft** only if you want an
+unsigned draft prerelease after the complete matrix succeeds. Leaving it off
+creates verified workflow artifacts only; nothing is published automatically.
 
-The workflow builds each application runtime from its configured upstream source pin, verifies native artifact provenance and checksums, derives a private management runtime from the native Java 21 build, compiles Studio and the platform, and creates five bundled Linux amd64 DEBs. Each is installed and smoke-tested in a disposable runner without relying on an external Java runtime. A manifest binds the package to the platform and upstream source revisions. Corresponding OpenJDK source archives and notices accompany the packages. A draft is created only when every job succeeds; an existing release is not overwritten.
+Linux and Windows native builds run from the same checked-out platform
+revision and pinned OpenJDK sources. The workflow verifies each source bundle,
+creates the private native JDK 21 jlink management image, builds the platform
+and Studio, and installs and smoke-tests all fifteen installer files on
+disposable CI runners. A final assembly job requires all ten platform/JDK
+manifests, the five DEBs, five MSIs, five EXEs, exact source pins, and matching
+per-file SHA-256 hashes. Identical corresponding source archives are deduplicated
+by full SHA-256, with distinct provenance and manifest references preserved.
+A draft is never created for a partial matrix or by overwriting an existing
+release. PR-triggered validation uses synthetic fixtures, not native candidate
+compilation or release publication.
 
-## Install in an isolated evaluation environment
+## Install the engineering preview
 
-Download the appropriate JDK-major DEB from a successful candidate workflow's artifacts. Verify its SHA-256 against the manifest (or the aggregate SHA256SUMS attached to a draft release). For example, for Java 21:
+Choose the intended JDK major and OS from a successful candidate's complete
+matrix artifact or the authorized draft. Verify the SHA-256 manifest and
+corresponding source/provenance. For example, for JDK 21:
 
-```sh
-sudo apt install ./openveyra-community-0.1.0-rc.1-jdk21-linux-amd64.deb
+Linux (Debian/Ubuntu amd64):
+
+```bash
+sha256sum -c SHA256SUMS
+sudo dpkg -i openveyra-community-0.1.0-rc.1-jdk21-linux-amd64.deb
 /opt/openveyra/jdk-21/app-jdk/bin/java -version
-openveyra-21 doctor --json
-openveyra-21 status
-openveyra-21 studio
+sudo systemctl start openveyra-21
 ```
 
-Follow the documented configuration and authentication instructions for the management service. Use the per-major executable for side-by-side installations. Remove the package using `sudo apt purge openveyra-21`.
+Windows: run openveyra-community-0.1.0-rc.1-jdk21-windows-x64.exe or its MSI
+with the equivalent SHA-256 verification. The bundled Java is available under
+Program Files/OpenVeyra/jdk-21/app-jdk/bin. Start OpenVeyra JDK 21 Studio from
+the Start menu whenever required. Do not install both formats of the same
+package as separate JDKs. For full usage, see [Quickstart](../QUICKSTART.md).
 
-## Qualification boundaries
+## Qualification boundary
 
-This is an **unsigned engineering preview, not a public production release**. Installer internal versions remain the development platform base version, so these builds are not production upgrades. Checksums verify integrity, not a producer's cryptographic identity. Native Windows EXE/MSI, release signing, security-patched source baselines, complete corresponding-source and license review, compatibility suites (including any applicable commercial TCK), independent security assurance, and clean-machine lifecycle qualification remain separate gates. Do not use a candidate in banking production.
+This workflow creates an **unsigned engineering preview, not a public
+production release**. Installer internal versions remain the development
+platform base version; the candidate file name does not make it a production
+upgrade. Checksums establish integrity, not the producer's cryptographic
+identity. Native-source compilation and development installer validation have
+passed independently, but the unified manual matrix remains unexecuted until
+explicitly run. Production signing, security maintenance, corresponding-source
+and license review, full compatibility suites (including any applicable
+commercial TCK), independent security assurance and clean-machine lifecycle
+qualification remain separate gates. Do not use these packages in banking
+production.
