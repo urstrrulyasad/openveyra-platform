@@ -125,7 +125,21 @@ public final class ShieldJdbcDriver implements Driver {
                     && args != null && args.length > 0 && args[0] instanceof String sql) {
                 checkSql(guards, sql, false);
             }
-            Object result = invoke(delegate, method, args);
+            Object result;
+            // Record only actual execution, not prepare/addBatch or rejected SQL.
+            if (name.startsWith("execute") && (EXEC_METHODS.contains(name)
+                    || "executeBatch".equals(name) || "executeLargeBatch".equals(name))) {
+                long start = RuntimeObservation.start();
+                boolean failed = true;
+                try {
+                    result = invoke(delegate, method, args);
+                    failed = false;
+                } finally {
+                    RuntimeObservation.finish(RuntimeObservation.Kind.JDBC, start, failed);
+                }
+            } else {
+                result = invoke(delegate, method, args);
+            }
             if (guards.protectMode() && result instanceof ResultSet rs) {
                 return wrapResultSet(rs, (Statement) proxy);
             }

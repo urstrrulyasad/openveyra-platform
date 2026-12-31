@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {alerts,heapPct,validateFleet} from '../src/metrics.ts';
+import {alerts,heapPct,validateFleet,operationRows} from '../src/metrics.ts';
 const sample={instanceId:'00000000-0000-0000-0000-000000000001',schemaVersion:1,receivedAtEpochMs:1,timestampEpochMs:1,uptimeMs:0,heapUsedBytes:90,heapCommittedBytes:95,heapMaxBytes:100,liveThreads:5,gcCollections:1,gcCollectionTimeMs:0,processCpuTimeNs:1};
 test('heap and GC advisory thresholds use observed metrics',()=>{const end={...sample,uptimeMs:10000,gcCollectionTimeMs:1000};assert.equal(heapPct(end),90);assert.equal(alerts({latest:end,history:[sample,end]}).length,2)});
 test('unknown heap max and empty history stay unknown',()=>{assert.equal(heapPct({...sample,heapMaxBytes:-1}),null);assert.equal(alerts({latest:{...sample,heapMaxBytes:-1},history:[]}).length,0)});
 test('reject malformed fleet and mixed instance history',()=>{assert.throws(()=>validateFleet({instances:[{latest:sample,history:[{...sample,instanceId:'00000000-0000-0000-0000-000000000002'}]}]}));assert.throws(()=>validateFleet({instances:[{latest:{...sample,heapUsedBytes:100},history:[]}]}));assert.deepEqual(validateFleet({instances:[]}),[])});
+
+
+test('v2 operation aggregates are validated and displayed without labels from the wire',()=>{
+  const v2={...sample,schemaVersion:2} as typeof sample & Record<string,number|string>;
+  for(const p of ['http','jdbc','pool','kafkaPublish','kafkaConsume'])
+    for(const s of ['Count','Errors','TotalMicros','MaxMicros','Le1ms','Le10ms','Le100ms','Le1000ms','Over1000ms'])v2[p+s]=0;
+  Object.assign(v2,{jdbcCount:2,jdbcErrors:1,jdbcTotalMicros:6000,jdbcMaxMicros:5000,jdbcLe1ms:1,jdbcLe10ms:1});
+  assert.equal(validateFleet({instances:[{latest:v2,history:[v2]}]}).length,1);
+  assert.deepEqual(operationRows(v2)[1],{label:'JDBC',count:2,errors:1,meanMs:'3.00',maxMs:'5.00',p95:'1–10 ms'});
+  assert.deepEqual(operationRows(sample),[]);
+  assert.throws(()=>validateFleet({instances:[{latest:{...v2,jdbcLe10ms:2},history:[]}]}));
+});

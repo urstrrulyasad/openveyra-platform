@@ -1,7 +1,7 @@
 import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
-import {alerts,heapPct,mib,validateFleet} from './metrics';
+import {alerts,heapPct,mib,validateFleet,operationRows} from './metrics';
 import type {Instance} from './metrics';
 
 type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
@@ -46,7 +46,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <div class="inventory"><div class="section-head"><h2>Instances</h2><button class="secondary" (click)="refresh()" [disabled]="busy()">Refresh</button></div>
  <label for="search">Filter by instance ID</label><input id="search" type="search" [value]="filter()" (input)="filter.set($any($event.target).value)">
  @if(filtered().length===0){<p class="muted">No matching telemetry instances.</p>}
- @for(vm of filtered();track vm.latest.instanceId){<button class="instance" [class.active]="selected()?.latest?.instanceId===vm.latest.instanceId" (click)="selection.set(vm.latest.instanceId)" [attr.aria-pressed]="selected()?.latest?.instanceId===vm.latest.instanceId">
+ @for(vm of filtered();track vm.latest.instanceId){<button class="instance" [class.active]="selectedId()===vm.latest.instanceId" (click)="selection.set(vm.latest.instanceId)" [attr.aria-pressed]="selectedId()===vm.latest.instanceId">
  <span class="instance-id">{{vm.latest.instanceId}}</span><span>{{mib(vm.latest.heapUsedBytes)}} · {{vm.latest.liveThreads}} threads</span><span>{{vm.latest.receivedAtEpochMs | date:'mediumTime'}}</span></button>}
  </div>
  <div class="detail">
@@ -55,6 +55,12 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <div class="section-head"><h3>Heap utilization</h3><strong>{{heapLabel(vm)}}</strong></div>
  @if(heapPct(vm.latest)!==null){<progress max="100" [value]="heapPct(vm.latest) ?? 0" aria-label="Heap utilization"></progress>}
  <dl><div><dt>Heap used</dt><dd>{{mib(vm.latest.heapUsedBytes)}}</dd></div><div><dt>Heap maximum</dt><dd>{{mib(vm.latest.heapMaxBytes)}}</dd></div><div><dt>GC collections</dt><dd>{{vm.latest.gcCollections}}</dd></div><div><dt>GC time (ms)</dt><dd>{{vm.latest.gcCollectionTimeMs}}</dd></div></dl>
+ <h3>Application operation metrics</h3>
+ @if(vm.latest.schemaVersion===2){
+ <div class="scroll"><table><caption>Process-lifetime aggregate metrics; latency percentiles are histogram ranges</caption>
+ <thead><tr><th>Operation</th><th>Count</th><th>Errors</th><th>Mean (ms)</th><th>Max (ms)</th><th>p95 range</th></tr></thead>
+ <tbody>@for(row of operationRows(vm.latest);track row.label){<tr><td>{{row.label}}</td><td>{{row.count}}</td><td>{{row.errors}}</td><td>{{row.meanMs}}</td><td>{{row.maxMs}}</td><td>{{row.p95}}</td></tr>}</tbody></table></div>
+ } @else {<p class="muted">No opt-in application operation metrics received from this JVM.</p>}
  <h3>Advisory alerts</h3>
  @for(item of alerts(vm);track item.signal){<div class="warning"><strong>{{item.signal}}</strong><p>{{item.detail}}</p></div>} @empty {<p class="muted">No advisory thresholds triggered in available samples.</p>}
  <h3>Recent samples</h3><div class="scroll"><table><caption>Received time and recorded JVM measurements</caption><thead><tr><th scope="col">Time</th><th scope="col">Heap</th><th scope="col">Threads</th><th scope="col">GC time (ms)</th></tr></thead><tbody>
@@ -123,10 +129,11 @@ class ConsoleApp implements OnDestroy {
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
  readonly filtered=computed(()=>this.fleet().filter(x=>x.latest.instanceId.includes(this.filter().toLowerCase().trim())));
  readonly selected=computed(()=>this.filtered().find(x=>x.latest.instanceId===this.selection())??this.filtered()[0]??null);
+ readonly selectedId=computed(()=>this.selected()?.latest.instanceId??'');
  readonly totalHeap=computed(()=>mib(this.fleet().reduce((sum,x)=>sum+x.latest.heapUsedBytes,0)));
  readonly threadCount=computed(()=>this.fleet().reduce((sum,x)=>sum+x.latest.liveThreads,0));
  readonly alertCount=computed(()=>this.fleet().reduce((sum,x)=>sum+alerts(x).length,0));
- readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;
+ readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;readonly operationRows=operationRows;
  private token='';private generation=0;private timer:ReturnType<typeof setInterval>|undefined;private controller:AbortController|undefined;
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}
@@ -186,3 +193,4 @@ class ConsoleApp implements OnDestroy {
  ngOnDestroy(){this.logout()}
 }
 bootstrapApplication(ConsoleApp,{providers:[provideZonelessChangeDetection()]}).catch(()=>console.error('Console initialization failed'));
+
