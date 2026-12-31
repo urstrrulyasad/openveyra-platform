@@ -1,6 +1,18 @@
-# Run the OpenVeyra local MVP
+# OpenVeyra quick start
 
-This is a functional local telemetry vertical slice, **not a production release or an Azul replacement**. It does not include a modified JDK, Spring Boot, Angular, persistence, JFR capture, OSV scanning, compiler optimization or an AI model. The lightweight JDK HTTP collector and vanilla JavaScript dashboard allow real testing without third-party runtime dependencies. Planned enterprise architecture remains in ROADMAP.md.
+## Install the self-contained development package
+
+Select the application JDK major (8, 11, 17, 21 or 25). A physically bundled package includes its own Java compiler and JVM, private management runtime, platform components and Studio; no separate Java installation is needed.
+
+- [Windows installer and local Studio](distribution/WINDOWS_LOCAL_STUDIO.md) — select the installed JDK-specific Start Menu shortcut when Studio is needed.
+- [Linux bundled DEB](distribution/LINUX_DEV_BUNDLE.md) and [service lifecycle](distribution/LINUX_SERVICE_LIFECYCLE.md) — install the selected package and start its optional local service when needed.
+- [Public download and usage guide](https://urstrrulyasad.github.io/openveyra-platform/downloads.html).
+
+Development artifacts are unsigned previews for isolated evaluation, not certified or production-qualified releases. Standard Java execution does not require Studio, AI credentials, or a separate database.
+
+## Developer-only lightweight telemetry demo
+
+The following lightweight demo is a functional local telemetry vertical slice, **not the full bundled platform**. This intentionally JDK-only demo does not include the separate Spring Boot collector or Angular Studio, embedded persistence, or the other platform components. The lightweight JDK HTTP collector and vanilla JavaScript dashboard allow real testing without third-party runtime dependencies. The installed-package guides above cover the full development bundle.
 
 ## Requirements
 
@@ -42,4 +54,4 @@ Collector binds strictly to IPv4 loopback, rejects other Host or Origin values, 
 - 27 end-to-end API checks passed, including real agent telemetry, wrong-token and token-role isolation, schema validation, request size limits, origin/host protection, history and fleet capacity.
 - Dashboard asset retrieval and CSP checked; JS syntax checked. Playwright browser smoke test provided but local Chromium executable was missing; browser rendering not verified locally.
 - Maven XML parsed locally; [GitHub Actions run #22](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52713200734) completed successfully on Java 17, 21 and 25, including Maven build, full JDK agent tests, JAR build and 27 end-to-end API checks on each matrix job.
-- No performance claims or production readiness claims. Postgres/Spring Boot/Angular and other enterprise features remain backlog.
+- No performance or production readiness claims. This historical evidence covers the lightweight demo only; it is not a current assessment of the full platform.

@@ -8,6 +8,13 @@ case "$major" in 8|11|17|21|25) ;; *) exit 2;; esac
 install="/opt/openveyra/jdk-$major"
 package="openveyra-$major"
 launch="/usr/local/bin/$package"
+# The destructive acceptance fixture must never touch real operator state.
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] ||
+  { echo 'Requires a disposable GitHub-hosted test runner' >&2; exit 2; }
+if dpkg-query -s "$package" >/dev/null 2>&1 || id "$package" >/dev/null 2>&1; then
+  echo 'Refusing to touch preexisting installation or service identity' >&2; exit 2
+fi
+[[ ! -e "$install" && ! -e "/var/lib/openveyra/jdk-$major" && ! -e "/etc/openveyra/jdk-$major.env" && ! -L "/etc/openveyra/jdk-$major.env" ]]
 port="$(python3 "$ROOT/scripts/validate_build_registry.py" --jdk-version "$major" | python3 -c 'import json,sys; print(json.load(sys.stdin)["defaultPort"])')"
 temp="$(mktemp -d)"
 server_pid=""
@@ -20,6 +27,15 @@ cleanup() {
 }
 trap cleanup EXIT
 sudo dpkg -i "$deb"
+conf="/etc/openveyra/jdk-$major.env"
+[[ "$(sudo stat -c '%u:%a:%h' "$conf")" == 0:600:1 ]]
+read_token="$(sudo sed -n 's/^OPENVEYRA_READ_TOKEN=//p' "$conf")"
+ingest_token="$(sudo sed -n 's/^OPENVEYRA_INGEST_TOKEN=//p' "$conf")"
+[[ "$read_token" =~ ^[0-9a-f]{64}$ && "$ingest_token" =~ ^[0-9a-f]{64}$ && "$read_token" != "$ingest_token" ]]
+unset read_token ingest_token
+if [[ -d /run/systemd/system ]] && sudo systemctl is-active --quiet "$package"; then
+  echo 'Installer unexpectedly started service' >&2; exit 1
+fi
 "$install/app-jdk/bin/java" -version
 "$install/app-jdk/bin/javac" -version
 cat > "$temp/Smoke.java" <<'JAVA'

@@ -85,6 +85,7 @@ User=${SERVICE_USER}
 Group=${SERVICE_USER}
 WorkingDirectory=${DATA_DIR}
 Environment=OPENVEYRA_BIND_ADDRESS=127.0.0.1
+Environment=OPENVEYRA_BANKING_MODE=true
 Environment=OPENVEYRA_PORT=${DEFAULT_PORT}
 EnvironmentFile=/etc/openveyra/jdk-${JDK_MAJOR}.env
 ExecStart=${JAVA_LAUNCHER} -Dopenveyra.home=${INSTALL_DIR} -jar ${INSTALL_DIR}/bin/openveyra-enterprise.jar
@@ -118,11 +119,11 @@ Description: OpenVeyra JDK ${JDK_MAJOR} development fixture (${LABEL})
  Not qualified for production distribution.
 EOF
 
-# Never silently start a service before the operator has configured credentials.
+# Provision private credentials, but never silently start or enable a service.
 # Service identities are unique per JDK major, so one collector cannot read another's state.
 cat > "$STAGE/DEBIAN/postinst" <<EOF
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
@@ -136,6 +137,39 @@ chown --no-dereference "${SERVICE_USER}:${SERVICE_USER}" "${DATA_DIR}"
 chmod 0750 "${DATA_DIR}"
 test ! -L "${DATA_DIR}/agent-workspaces"
 install -d -m 0700 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${DATA_DIR}/agent-workspaces"
+ENV_FILE="/etc/openveyra/jdk-${JDK_MAJOR}.env"
+EOF
+cat >> "$STAGE/DEBIAN/postinst" <<'EOF'
+# The service's credentials are unique per installed JDK. Work only inside
+# a physical root-controlled directory and never replace operator state.
+config_dir=/etc/openveyra
+umask 077
+if [[ ! -e "$config_dir" && ! -L "$config_dir" ]]; then
+  install -d -m 0750 -o root -g root "$config_dir"
+fi
+[[ -d "$config_dir" && ! -L "$config_dir" && "$(stat -c %u "$config_dir")" == 0 ]] ||
+  { echo 'Unsafe OpenVeyra configuration directory' >&2; exit 1; }
+dir_mode="$(stat -c %a "$config_dir")"
+[[ "$dir_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$dir_mode & 8#022) == 0 )) ||
+  { echo 'Writable OpenVeyra configuration directory refused' >&2; exit 1; }
+if [[ ! -e "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
+  tmp="$(mktemp "$config_dir/.credentials.XXXXXXXX")"
+  trap 'rm -f -- "$tmp"' EXIT
+  ingest="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
+  read_token="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
+  [[ "$ingest" =~ ^[0-9a-f]{64}$ && "$read_token" =~ ^[0-9a-f]{64}$ && "$ingest" != "$read_token" ]]
+  printf 'OPENVEYRA_INGEST_TOKEN=%s\nOPENVEYRA_READ_TOKEN=%s\n' "$ingest" "$read_token" > "$tmp"
+  unset ingest read_token
+  chmod 0600 "$tmp"
+  # Publish atomically without overwrite. A racing existing file fails closed.
+  ln -T -- "$tmp" "$ENV_FILE"
+  rm -f -- "$tmp"
+  trap - EXIT
+fi
+[[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && "$(stat -c '%u:%a:%h' "$ENV_FILE")" == 0:600:1 ]] ||
+  { echo 'Unsafe existing OpenVeyra credentials file; review permissions and ownership' >&2; exit 1; }
+# Preserve existing credentials on repair, upgrade, or reinstall; malformed
+# values are rejected by the collector on explicit service start.
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
 fi

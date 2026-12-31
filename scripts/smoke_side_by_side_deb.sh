@@ -7,7 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 artifact_dir="${1:?directory containing per-major package folders}"
 majors=(8 17 21)
-declare -A deb port
+declare -A deb port read_tokens ingest_tokens credential_hashes
 for m in "${majors[@]}"; do
   # Do not touch preexisting package, account, credentials or persisted state.
   if dpkg-query -s "openveyra-$m" >/dev/null 2>&1 || id "openveyra-$m" >/dev/null 2>&1; then
@@ -35,8 +35,11 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
-sudo install -d -m 0755 /etc/openveyra
-
+# Supply bearer headers through curl's stdin rather than its process arguments.
+authenticated_get() {
+  local secret="$1"; shift
+  printf 'header = "Authorization: Bearer %s"\n' "$secret" | curl --config - "$@"
+}
 ready() {
   local m="$1" url="http://127.0.0.1:${port[$1]}"
   for attempt in $(seq 1 60); do
@@ -46,13 +49,19 @@ ready() {
   sudo systemctl is-active --quiet "openveyra-$m"
   curl -fsS "$url/health" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["status"]=="UP" and d["storage"]=="h2-embedded"'
   curl -fsS "$url/console/index.html" >/dev/null
-  curl -fsS -H "Authorization: Bearer synthetic-ci-only-read-token-$m" "$url/api/v1/instances" >/dev/null
+  authenticated_get "${read_tokens[$m]}" -fsS "$url/api/v1/instances" >/dev/null
 }
 for m in "${majors[@]}"; do
   sudo dpkg -i "${deb[$m]}"
-  sudo install -m 0600 /dev/null "/etc/openveyra/jdk-$m.env"
-  printf 'OPENVEYRA_INGEST_TOKEN=synthetic-ci-only-ingest-token-%s\nOPENVEYRA_READ_TOKEN=synthetic-ci-only-read-token-%s\n' "$m" "$m" |
-    sudo tee "/etc/openveyra/jdk-$m.env" >/dev/null
+  conf="/etc/openveyra/jdk-$m.env"
+  [[ "$(sudo stat -c '%u:%a:%h' "$conf")" == 0:600:1 ]]
+  read_tokens[$m]="$(sudo sed -n 's/^OPENVEYRA_READ_TOKEN=//p' "$conf")"
+  ingest_tokens[$m]="$(sudo sed -n 's/^OPENVEYRA_INGEST_TOKEN=//p' "$conf")"
+  [[ "${read_tokens[$m]}" =~ ^[0-9a-f]{64}$ && "${ingest_tokens[$m]}" =~ ^[0-9a-f]{64}$ ]]
+  [[ "${read_tokens[$m]}" != "${ingest_tokens[$m]}" ]]
+  credential_hashes[$m]="$(sudo sha256sum "$conf" | awk '{print $1}')"
+  if sudo systemctl is-active --quiet "openveyra-$m"; then echo 'Installer unexpectedly started service' >&2; exit 1; fi
+  if sudo -u "openveyra-$m" test -r "$conf"; then echo 'Service account can read root credentials file' >&2; exit 1; fi
   test "$(sudo stat -c %U "/var/lib/openveyra/jdk-$m")" = "openveyra-$m"
   test "$(sudo systemctl show --property=User --value "openveyra-$m")" = "openveyra-$m"
   sudo systemctl start "openveyra-$m"
@@ -66,33 +75,39 @@ for m in "${majors[@]}"; do
     if sudo -u "openveyra-$other" test -r "/var/lib/openveyra/jdk-$m/data/openveyra.mv.db"; then
       echo "Cross-service data access detected" >&2; exit 1
     fi
-    status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer synthetic-ci-only-read-token-$other" "http://127.0.0.1:${port[$m]}/api/v1/instances")"
+    [[ "${read_tokens[$m]}" != "${read_tokens[$other]}" && "${read_tokens[$m]}" != "${ingest_tokens[$other]}" ]]
+    [[ "${ingest_tokens[$m]}" != "${read_tokens[$other]}" && "${ingest_tokens[$m]}" != "${ingest_tokens[$other]}" ]]
+    status="$(authenticated_get "${read_tokens[$other]}" -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port[$m]}/api/v1/instances")"
     [[ "$status" == 401 || "$status" == 403 ]]
   done
+  status="$(authenticated_get "${ingest_tokens[$m]}" -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port[$m]}/api/v1/instances")"
+  [[ "$status" == 401 ]]
+  authenticated_get "${read_tokens[$m]}" -fsS "http://127.0.0.1:${port[$m]}/api/v1/platform/overview" | python3 -c 'import sys,json; assert json.load(sys.stdin)["bankingMode"] is True'
   sudo test -s "/var/lib/openveyra/jdk-$m/data/openveyra.mv.db"
 done
 echo 'All three installed JDKs, actual systemd services, H2 stores, and credentials isolated.'
 # Reinstall only JDK 17. Its service is stopped by prerm; a deliberate start
 # exercises persisted H2 state and leaves 8 and 21 running throughout.
 audit_url="http://127.0.0.1:${port[17]}/api/v1/audit"
-audit_token='Authorization: Bearer synthetic-ci-only-read-token-17'
-before="$(curl -fsS -H "$audit_token" "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
+before="$(authenticated_get "${read_tokens[17]}" -fsS "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
 [[ "$before" -gt 0 ]]
 pid8="$(systemctl show --property=MainPID --value openveyra-8)"
 pid21="$(systemctl show --property=MainPID --value openveyra-21)"
 sudo dpkg -i "${deb[17]}"
+[[ "$(sudo sha256sum /etc/openveyra/jdk-17.env | awk '{print $1}')" == "${credential_hashes[17]}" ]]
 if sudo systemctl is-active --quiet openveyra-17; then echo "Expected JDK 17 service to be stopped" >&2; exit 1; fi
 ready 8
 ready 21
 sudo systemctl start openveyra-17
 ready 17
-after="$(curl -fsS -H "$audit_token" "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
+after="$(authenticated_get "${read_tokens[17]}" -fsS "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
 [[ "$after" -gt "$before" ]]
 sudo dpkg --purge openveyra-17
 if sudo systemctl is-active --quiet openveyra-17; then echo "Expected JDK 17 service to be stopped" >&2; exit 1; fi
 [[ ! -e /opt/openveyra/jdk-17/app-jdk/bin/java ]]
 sudo test -s /var/lib/openveyra/jdk-17/data/openveyra.mv.db
 sudo test -s /etc/openveyra/jdk-17.env
+[[ "$(sudo sha256sum /etc/openveyra/jdk-17.env | awk '{print $1}')" == "${credential_hashes[17]}" ]]
 ready 8
 ready 21
 [[ "$(systemctl show --property=MainPID --value openveyra-8)" == "$pid8" ]]
