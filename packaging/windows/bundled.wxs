@@ -9,11 +9,23 @@
         <Directory Id="INSTALLFOLDER" Name="jdk-$(var.JdkVersion)" />
       </Directory>
     </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="OpenVeyraMenu" Name="OpenVeyra">
+        <Component Id="StudioShortcutComponent" Guid="*">
+          <Shortcut Id="StudioShortcut" Name="OpenVeyra JDK $(var.JdkVersion) Studio"
+                    Target="[INSTALLFOLDER]openveyra.cmd" Arguments="studio" WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKLM" Key="Software\OpenVeyra\Jdk$(var.JdkVersion)"
+                         Name="StudioShortcut" Type="integer" Value="1" KeyPath="yes" />
+          <RemoveFolder Id="RemoveOpenVeyraMenu" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
     <ComponentGroup Id="BundledPayload" Directory="INSTALLFOLDER">
       <Files Include="$(var.StageDir)\**" />
     </ComponentGroup>
     <Feature Id="Community" Title="OpenVeyra Community development preview" Level="1">
       <ComponentGroupRef Id="BundledPayload" />
+      <ComponentRef Id="StudioShortcutComponent" />
     </Feature>
   </Package>
 </Wix>

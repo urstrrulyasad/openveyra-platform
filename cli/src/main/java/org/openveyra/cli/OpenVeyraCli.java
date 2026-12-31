@@ -77,7 +77,7 @@ public final class OpenVeyraCli {
         out.println("  --version              Display platform, application JDK, and management runtime identity");
         out.println("  --help                 Display available commands");
         out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
-        out.println("  studio [--port <p>]    Open the installed OpenVeyra Studio URL");
+        out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  scan --file <jar>      Generate CycloneDX SBOM (add --osv-db <file> for vuln matching)");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
@@ -136,6 +136,43 @@ public final class OpenVeyraCli {
         } catch (IllegalArgumentException e) {
             err.println("Studio port must be an integer from 1 through 65535.");
             return 2;
+        }
+        boolean stop = hasFlag(args, "--stop"), start = hasFlag(args, "--start");
+        boolean noBrowser = hasFlag(args, "--no-browser");
+        if (start && stop) {
+            err.println("Choose either Studio start or stop.");
+            return 2;
+        }
+        if ((start || stop) && !LocalWindowsStudio.windows()) {
+            err.println("Explicit Studio start/stop is supported by the installed Windows package; use the configured local service on Linux.");
+            return 2;
+        }
+        if (LocalWindowsStudio.windows() && (start || stop || !noBrowser)) {
+            try {
+                Path base = RuntimeIdentity.resolveInstallBase();
+                var info = RuntimeIdentity.detect(VERSION);
+                boolean installed = "OK".equals(packageHealth(info, base));
+                if (installed) {
+                    var launcher = new LocalWindowsStudio(base, info.selectedJdkMajor(), port);
+                    if (stop) {
+                        out.println(launcher.stop() ? "Stopped local OpenVeyra Studio." : "No managed local Studio process.");
+                        return 0;
+                    }
+                    var result = launcher.start();
+                    out.println(result.reused() ? "Local OpenVeyra Studio already running." : "Started local OpenVeyra Studio.");
+                    out.println("Read token file (private to this Windows user): " + result.readTokenPath());
+                } else if (start || stop) {
+                    err.println("A physically bundled Windows package with Studio and private runtime is required.");
+                    return 1;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                err.println("Local Studio operation interrupted.");
+                return 1;
+            } catch (Exception e) {
+                err.println("Local Studio start/stop refused: " + e.getMessage());
+                return 1;
+            }
         }
         String url = "http://127.0.0.1:" + port + "/console/index.html";
         out.println("OpenVeyra Studio URL: " + url);

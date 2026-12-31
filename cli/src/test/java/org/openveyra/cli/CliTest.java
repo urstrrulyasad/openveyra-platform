@@ -220,4 +220,14 @@ class CliTest {
         assertEquals(2, OpenVeyraCli.run(new String[]{"studio", "--port", "8080@example.invalid", "--no-browser"}, out, out));
     }
 
+    @Test
+    void windowsStudioChecksExactLoopbackListenerAndOwner() {
+        assertTrue(LocalWindowsStudio.listenerMatches(List.of(
+                "TCP 127.0.0.1:18021 0.0.0.0:0 LISTENING 1234",
+                "TCP 127.0.0.1:18021 127.0.0.1:51234 ESTABLISHED 1234"), 18021, 1234));
+        assertFalse(LocalWindowsStudio.listenerMatches(List.of("TCP 127.0.0.1:18021 0.0.0.0:0 LISTENING 4321"), 18021, 1234));
+        assertFalse(LocalWindowsStudio.listenerMatches(List.of("TCP 0.0.0.0:18021 0.0.0.0:0 LISTENING 1234"), 18021, 1234));
+        assertFalse(LocalWindowsStudio.listenerMatches(List.of("TCP 127.0.0.1:18021 0.0.0.0:0 LISTENING 1234",
+                "TCP 127.0.0.1:18021 0.0.0.0:0 LISTENING 1234"), 18021, 1234));
+    }
 }
