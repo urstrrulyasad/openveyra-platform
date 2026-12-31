@@ -32,6 +32,14 @@ def main():
             expect(request(p,"/api/v1/instances",READ,extra={"Origin":"https://untrusted.example"})[0]==403,"enterprise origin restriction")
             identifier=str(uuid.uuid4());payload=sample(identifier)
             expect(request(p,"/api/v1/metrics",INGEST,json.dumps(payload).encode())[0]==204,"PostgreSQL ingest")
+            scrape_path="/api/v1/metrics/prometheus"
+            expect(request(p,scrape_path)[0]==401,"PostgreSQL scrape requires token")
+            expect(request(p,scrape_path,INGEST)[0]==401,"PostgreSQL ingest token cannot scrape")
+            status, exposition, headers=request(p,scrape_path,READ)
+            expect(status==200 and b"openveyra_fleet_instances 1\n" in exposition
+                   and b"openveyra_fleet_live_threads 5\n" in exposition
+                   and identifier.encode() not in exposition and "version=0.0.4" in headers["Content-Type"],
+                   "PostgreSQL latest aggregate read without identities")
             child=subprocess.Popen(["java","-Xmx128m",f"-javaagent:{agent}","-jar",str(demo)],env=dict(os.environ,OPENVEYRA_ENDPOINT=f"http://127.0.0.1:{p}/api/v1/metrics",OPENVEYRA_TOKEN=INGEST,OPENVEYRA_INTERVAL_SECONDS="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             for _ in range(100):
                 result=json.loads(request(p,"/api/v1/instances",READ)[1])["instances"]

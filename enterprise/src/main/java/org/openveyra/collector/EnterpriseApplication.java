@@ -1,5 +1,7 @@
 package org.openveyra.collector;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -269,6 +272,7 @@ public class EnterpriseApplication {
 interface FleetStore {
     boolean save(String tenant, Collector.Sample sample);
     String snapshot(String tenant);
+    String prometheus(String tenant);
     String recentAudit(String tenant);
     String engineName();
 }
@@ -282,6 +286,7 @@ final class JdbcFleetStore implements FleetStore {
     private final int maxHistory;
     private final int auditMaxRows;
     private final Object localLock = new Object();
+    private static final ObjectMapper METRICS_JSON = new ObjectMapper();
 
     JdbcFleetStore(JdbcTemplate db, boolean postgres, long retentionMs, int maxInstances, int maxHistory, int auditMaxRows) {
         this(db, null, postgres, retentionMs, maxInstances, maxHistory, auditMaxRows);
@@ -353,6 +358,43 @@ final class JdbcFleetStore implements FleetStore {
             audit(tenant, "READ", "inventory", null);
             return result.toString();
         });
+    }
+
+    @Override
+    public String prometheus(String tenant) {
+        if (tenant == null) throw new IllegalArgumentException("Tenant required");
+        return inTx(() -> {
+            if (postgres) db.execute("SELECT pg_advisory_xact_lock(73196021)");
+            long cutoff = System.currentTimeMillis() - retentionMs;
+            FleetPrometheus aggregate = new FleetPrometheus();
+            // Only the latest retained sample per instance for the authenticated tenant.
+            // Do not materialize the entire history, or expose identity labels.
+            db.query("SELECT payload FROM telemetry_sample WHERE tenant_id=? AND received_ms>=? "
+                    + "AND seq IN (SELECT MAX(seq) FROM telemetry_sample WHERE tenant_id=? "
+                    + "AND received_ms>=? GROUP BY instance_id)",
+                    rs -> {
+                        try {
+                            JsonNode payload = METRICS_JSON.readTree(rs.getString(1));
+                            aggregate.add(metric(payload, "heapUsedBytes"), metric(payload, "heapCommittedBytes"),
+                                    metric(payload, "heapMaxBytes"), metric(payload, "liveThreads"),
+                                    metric(payload, "gcCollections"), metric(payload, "gcCollectionTimeMs"),
+                                    metric(payload, "processCpuTimeNs"));
+                        } catch (IOException | IllegalArgumentException e) {
+                            // Never emit a partial or malformed scrape if stored data is invalid.
+                            throw new IllegalStateException("Stored telemetry is invalid");
+                        }
+                    }, tenant, cutoff, tenant, cutoff);
+            audit(tenant, "READ", "prometheus", null);
+            return aggregate.render();
+        });
+    }
+
+    private static long metric(JsonNode payload, String key) {
+        if (payload == null || !payload.isObject()) throw new IllegalArgumentException("Invalid metrics");
+        JsonNode value = payload.path(key);
+        if (!value.isIntegralNumber() || !value.canConvertToLong())
+            throw new IllegalArgumentException("Invalid metrics");
+        return value.longValue();
     }
 
     @Override
@@ -433,6 +475,8 @@ final class TenantRateLimiter {
 class EnterpriseMetrics {
     private final FleetStore fleet;
     private final TenantRateLimiter limiter;
+    // Independent bounded allowance for a potentially more expensive read query.
+    private final TenantRateLimiter scrapeLimiter = new TenantRateLimiter(2, 20, 64);
 
     EnterpriseMetrics(FleetStore fleet, Environment env) {
         this.fleet = fleet;
@@ -463,6 +507,15 @@ class EnterpriseMetrics {
     @GetMapping(path = "/api/v1/instances", produces = "application/json")
     public ResponseEntity<String> list(HttpServletRequest request) {
         return ResponseEntity.ok(fleet.snapshot((String) request.getAttribute("openveyra.tenant")));
+    }
+
+    @GetMapping(path = "/api/v1/metrics/prometheus", produces = FleetPrometheus.MEDIA_TYPE)
+    public ResponseEntity<String> prometheus(HttpServletRequest request) {
+        String tenant = (String) request.getAttribute("openveyra.tenant");
+        if (tenant == null) return ResponseEntity.status(401).build();
+        if (!scrapeLimiter.permit(tenant)) return ResponseEntity.status(429).build();
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(FleetPrometheus.MEDIA_TYPE))
+                .body(fleet.prometheus(tenant));
     }
 
     @GetMapping(path = "/api/v1/audit", produces = "application/json")
