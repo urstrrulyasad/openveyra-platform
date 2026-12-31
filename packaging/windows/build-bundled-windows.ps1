@@ -68,7 +68,7 @@ try {
     @(
         '@echo off',
         ('if not defined OPENVEYRA_PORT set "OPENVEYRA_PORT={0}"' -f $Config.defaultPort),
-        '"%~dp0mgmt-runtime\bin\java.exe" "-Dopenveyra.home=%~dp0." -jar "%~dp0bin\openveyra-cli.jar" %*'
+        '"%~dp0mgmt-runtime\bin\java.exe" "-Dopenveyra.home=%~dp0." -cp "%~dp0bin\*" org.openveyra.cli.OpenVeyraCli %*'
     ) | Set-Content -Encoding ascii -LiteralPath "$Stage\openveyra.cmd"
     $Msi = Join-Path $Out "DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-$Version-jdk$Major-windows-x64.msi"
     & $Wix.Source build -arch x64 (Join-Path $PSScriptRoot 'bundled.wxs') -d "ProductVersion=$Version" -d "JdkVersion=$Major" -d "UpgradeCode=$($Config.windowsUpgradeCode)" -d "StageDir=$Stage" -o $Msi
