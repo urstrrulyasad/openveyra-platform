@@ -30,12 +30,20 @@ jobs:
           test ! -e /var/lib/openveyra/jdk-21
           sudo apt-get update
           sudo apt-get install -y bubblewrap
-          sudo install -d -m 0755 /opt/openveyra/jdk-21/bin /var/lib/openveyra/jdk-21
+          # A hosted image may make /opt writable to the runner for tool caches.
+          # Tighten only that directory on this disposable host: never weaken
+          # the Java trusted-ancestor check or kernel namespace restrictions.
+          test "$(realpath -e /opt)" = /opt
+          sudo chown root:root /opt
+          sudo chmod go-w /opt
+          sudo install -d -m 0755 -o root -g root /opt/openveyra/jdk-21/bin /var/lib/openveyra/jdk-21
           cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror packaging/sandbox/seccomp-filter.c -o "$RUNNER_TEMP/ov-filter"
           sudo install -m 0755 "$RUNNER_TEMP/ov-filter" /opt/openveyra/jdk-21/bin/openveyra-seccomp-filter
           sudo install -m 0755 packaging/sandbox/linux-isolate.sh /opt/openveyra/jdk-21/bin/openveyra-linux-isolate
           sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/openveyra/jdk-21/agent-workspaces
           printf 'synthetic host fixture only' | sudo tee /var/lib/openveyra/jdk-21/host-secret >/dev/null
+          namei -l /opt/openveyra/jdk-21/bin/openveyra-linux-isolate /opt/openveyra/jdk-21/bin/openveyra-seccomp-filter /usr/bin/bwrap /usr/bin/prlimit
+          /usr/bin/bwrap --version
       - name: Full Maven verification including actual unprivileged namespace escape tests
         env:
           OPENVEYRA_TEST_LINUX_SANDBOX: '1'
