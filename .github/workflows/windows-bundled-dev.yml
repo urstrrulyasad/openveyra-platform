@@ -1,7 +1,7 @@
 name: Windows physically bundled development installers
 on:
   pull_request:
-    paths: ['build.ps1','packaging/windows/**','scripts/smoke_windows_bundle.ps1','cli/**','enterprise/**','console/**','.github/workflows/windows-bundled-dev.yml']
+    paths: ['build.ps1','packaging/windows/**','scripts/smoke_windows_bundle.ps1','scripts/smoke_windows_side_by_side.ps1','cli/**','enterprise/**','console/**','.github/workflows/windows-bundled-dev.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,3 +77,16 @@ jobs:
             target/dist/jdk${{ matrix.jdk }}/DEV-BUNDLED-NOT-FOR-RELEASE-*.exe
           if-no-files-found: error
           retention-days: 7
+  coexistence:
+    needs: bundle
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DEV-BUNDLED-NOT-FOR-RELEASE-jdk*-windows-x64
+          path: ${{ runner.temp }}/ov-coexist-fixtures
+          merge-multiple: false
+      - name: Co-install, repair, and selectively uninstall three JDK editions
+        run: ./scripts/smoke_windows_side_by_side.ps1 -ArtifactRoot "${{ runner.temp }}/ov-coexist-fixtures"
