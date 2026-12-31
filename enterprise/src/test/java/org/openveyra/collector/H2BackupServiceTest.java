@@ -66,4 +66,32 @@ class H2BackupServiceTest {
         assertThrows(SecurityException.class,
                 () -> H2BackupService.restoreOnlineBackup(snapDir, temp.resolve("bad"), "openveyra", wrongKey));
     }
+
+    @Test
+    void backupRestoreRefusesNullKeyExistingTargetAndUnsafeArchive() throws Exception {
+        SecretKey key = KeyGenerator.getInstance("HmacSHA256").generateKey();
+        Path existing = java.nio.file.Files.createDirectory(temp.resolve("existing"));
+        java.nio.file.Files.writeString(existing.resolve("keep"), "unchanged");
+        assertThrows(SecurityException.class, () ->
+                H2BackupService.createOnlineBackup(null, temp.resolve("unauthenticated"), null));
+        assertThrows(SecurityException.class, () ->
+                H2BackupService.restoreOnlineBackup(temp.resolve("missing"), existing, "openveyra", key));
+        assertEquals("unchanged", java.nio.file.Files.readString(existing.resolve("keep")));
+
+        Path zip = temp.resolve("openveyra-h2-online.zip");
+        try (var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(zip))) {
+            out.putNextEntry(new java.util.zip.ZipEntry("../untrusted.mv.db"));
+            out.write(new byte[]{1, 2, 3});
+            out.closeEntry();
+        }
+        Path snapshot = temp.resolve("signed");
+        org.openveyra.security.RecoveryManager.createAuthenticatedSnapshot(snapshot, java.util.List.of(zip), key);
+        Path target = temp.resolve("rejected");
+        assertThrows(SecurityException.class, () ->
+                H2BackupService.restoreOnlineBackup(snapshot, target, "openveyra", key));
+        assertFalse(java.nio.file.Files.exists(target));
+        assertFalse(java.nio.file.Files.exists(temp.resolve("untrusted.mv.db")));
+        assertThrows(SecurityException.class, () ->
+                H2BackupService.restoreOnlineBackup(snapshot, target, "openveyra;IFEXISTS=FALSE", key));
+    }
 }

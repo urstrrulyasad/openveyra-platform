@@ -692,8 +692,8 @@
       "testRequirements": "Corrupt backup & failed upgrade recovery tests.",
       "securityImpact": "Prevents stranded broken runtimes.",
       "performanceImpact": "None",
-      "evidence": "security-core/ RecoveryManager (HMAC-SHA256 authenticated manifest, symlink/path-traversal guard, atomic restore, tamper rejection) wired into OpenVeyraCli (recovery snapshot|verify|restore). Verified via CliTest 5/5 PASS and live OpenVeyra-jdk21.exe snapshot->verify->restore demo. H2 online BACKUP TO integration pending.",
-      "blockers": "OV-JDK-004, OV-UPDATE-001, OV-INSTALL-001.",
+      "evidence": "security-core/ RecoveryManager (HMAC-SHA256 authenticated manifest, symlink/path-traversal guard, atomic restore, tamper rejection) wired into OpenVeyraCli (recovery snapshot|verify|restore). Verified via CliTest 5/5 PASS and live OpenVeyra-jdk21.exe snapshot->verify->restore demo. H2 online BACKUP TO integration pending. Follow-on create-only whole-directory snapshot/restore: private staging, case-insensitive collision and unsafe path rejection, strict bounded single-read manifest, staged-byte digest verification, atomic publication with exclusive publisher marker. 16 real local Java 21 smoke checks and relative-path CLI snapshot/verify/restore passed; full Maven/Windows qualification pending.",
+      "blockers": "Real crash/power-loss and live rollback qualification; trusted protected key provisioning and policy anti-downgrade.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1538,8 +1538,8 @@
       "testRequirements": "H2BackupServiceTest PASS.",
       "securityImpact": "Prevents corrupt live-file backups and tampered restores.",
       "performanceImpact": "Online non-destructive H2 backup.",
-      "evidence": "enterprise/src/main/java/org/openveyra/collector/H2BackupService.java.",
-      "blockers": "Wire HTTP/CLI trigger and crash-termination test next.",
+      "evidence": "enterprise/src/main/java/org/openveyra/collector/H2BackupService.java. Follow-on offline H2 restore into new directory, per-invocation private native backup staging, mandatory MAC key, single bounded MVStore ZIP with CRC and SQL schema probes before atomic publication; new H2 integration tests added, actual H2 CI required.",
+      "blockers": "Secure admin endpoint/CLI wiring, custom database credentials, crash-termination and recovery cutover qualification; live H2 CI pending.",
       "contributionReadiness": "in_progress"
     }
   ]
