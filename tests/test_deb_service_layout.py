@@ -8,7 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-@unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb required")
+@unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("cc"), "dpkg-deb and C compiler required")
 class ServiceLayoutTest(unittest.TestCase):
     def test_major_specific_unit_and_maintainer_scripts(self):
         with tempfile.TemporaryDirectory() as path:
@@ -16,6 +16,7 @@ class ServiceLayoutTest(unittest.TestCase):
             builder = root / "packaging/linux/build-deb.sh"
             builder.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "packaging/linux/build-deb.sh", builder)
+            shutil.copytree(ROOT / "packaging/sandbox", root / "packaging/sandbox")
             for name in ("collector", "enterprise", "cli", "security-core", "shield-core", "ai-gateway", "agent-flow", "agent"):
                 target = root / name / "target"
                 target.mkdir(parents=True)
@@ -35,6 +36,10 @@ class ServiceLayoutTest(unittest.TestCase):
                     f = dest / "DEBIAN" / script
                     subprocess.run(["bash", "-n", str(f)], check=True)
                     self.assertTrue(f.stat().st_mode & 0o111)
+                binary_dir = dest / f"opt/openveyra/jdk-{major}/bin"
+                for binary in ("openveyra-linux-isolate", "openveyra-seccomp-filter"):
+                    self.assertTrue((binary_dir / binary).stat().st_mode & 0o111)
+                self.assertIn("Suggests: bubblewrap (>= 0.8)", (dest / "DEBIAN/control").read_text())
                 postinst = (dest / "DEBIAN/postinst").read_text()
                 self.assertIn(f'useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "openveyra-{major}"', postinst)
                 self.assertNotIn("chown -R", postinst)

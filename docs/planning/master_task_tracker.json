@@ -622,9 +622,9 @@
       "testRequirements": "Sandbox escape, SSRF, fork/RAM budget tests on Windows + Linux.",
       "securityImpact": "Eliminates in-process untrusted execution.",
       "performanceImpact": "Bounded per-agent CPU/RAM limits.",
-      "evidence": "security-core/ AgentSandbox (fail-closed UNAVAILABLE default, stripped env, timeout & output caps) + packaging/sandbox/linux-isolate.sh (unshare/prlimit/env -i) + packaging/sandbox/windows-isolate.ps1 (Job Object KILL_ON_JOB_CLOSE/ACTIVE_PROCESS/PROCESS_MEMORY; fails closed without verified AppContainer). SandboxLicenseRecoveryTest PASS. Full Windows AppContainer provisioning & Linux namespace escape tests in CI remain pending.",
-      "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "Replaced environment-only backend trust and raw ProcessBuilder execution with fixed root-owned Linux wrapper verification; Windows remains explicitly denied. Packaged cBPF generator, bwrap restricted root/read-only input, private namespaces, no credentials or network and concurrent bounded output. Live cBPF child test and generated DEB layout test pass locally; Linux namespace integration pending.",
+      "blockers": "Live Linux sandbox CI, Windows AppContainer/restricted-token boundary, cgroup resource accounting and independent escape review.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-VAULT-001",
@@ -1417,8 +1417,8 @@
       "testRequirements": "Automated side-by-side Windows & Linux VM test.",
       "securityImpact": "Prevents unintended runtime replacement.",
       "performanceImpact": "Minimal",
-      "evidence": "Per-major Linux service users, root-owned config, safe stop on uninstall/reinstall, retained H2 and credentials; generated DEB layout unit test passes, side-by-side systemd 8/17/21 lifecycle test added to GitHub Actions. Actual systemd result, cross-version rollback and Windows VM validation pending.",
-      "blockers": "Live side-by-side Linux CI, versioned upgrade/downgrade and native Windows VM lifecycle tests.",
+      "evidence": "PR #42; Actions run 52915410516: five bundled development DEBs passed and real systemd side-by-side JDK 8/17/21 test passed, including isolated accounts, ports, cross-service credential/file denial, same-version reinstall and selective purge with H2 retention and unaffected service PIDs.",
+      "blockers": "Cross-version rollback/upgrade, native Windows side-by-side and clean-machine VM lifecycle tests remain pending.",
       "contributionReadiness": "needs_verification"
     },
     {
@@ -1484,14 +1484,14 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Permitted worker runs cleanly; unauthorized FS, network, credential, and child-process attempts fail.",
       "testRequirements": "OS-level escape test suite on Windows and Linux.",
       "securityImpact": "Required gate before enabling untrusted executable agents.",
       "performanceImpact": "Per-worker process spawn overhead.",
-      "evidence": "Fail-closed wrappers exist (packaging/sandbox/{linux-isolate.sh,windows-isolate.ps1}); working AppContainer & escape suite pending.",
-      "blockers": "Requires privileged test setup / Linux CI namespace support.",
-      "contributionReadiness": "ready_for_contributor"
+      "evidence": "Actual cBPF child-process syscall denial/allow test passed locally; integration tests added for non-root Linux sandbox host FS/network/environment isolation, output/timeout and symlink denial. Windows placeholder refuses all execution regardless of environment flags.",
+      "blockers": "Successful real Linux namespace integration run, Windows AppContainer/restricted-token implementation and escape tests.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-VAULT-002",

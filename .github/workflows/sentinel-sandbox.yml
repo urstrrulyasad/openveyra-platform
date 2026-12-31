@@ -1,0 +1,51 @@
+name: Sentinel native sandbox boundary
+on:
+  pull_request:
+    paths: ['security-core/**','packaging/sandbox/**','packaging/linux/build-deb.sh','tests/test_sandbox_filter.py','.github/workflows/sentinel-sandbox.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-linux-sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Verify filter directly in disposable child
+        run: |
+          bash -n packaging/sandbox/linux-isolate.sh
+          python3 tests/test_sandbox_filter.py
+          python3 tests/test_deb_service_layout.py
+      - name: Prepare isolated test fixture, not a customer install
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test ! -e /opt/openveyra/jdk-21
+          test ! -e /var/lib/openveyra/jdk-21
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo install -d -m 0755 /opt/openveyra/jdk-21/bin /var/lib/openveyra/jdk-21
+          cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror packaging/sandbox/seccomp-filter.c -o "$RUNNER_TEMP/ov-filter"
+          sudo install -m 0755 "$RUNNER_TEMP/ov-filter" /opt/openveyra/jdk-21/bin/openveyra-seccomp-filter
+          sudo install -m 0755 packaging/sandbox/linux-isolate.sh /opt/openveyra/jdk-21/bin/openveyra-linux-isolate
+          sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /var/lib/openveyra/jdk-21/agent-workspaces
+          printf 'synthetic host fixture only' | sudo tee /var/lib/openveyra/jdk-21/host-secret >/dev/null
+      - name: Full Maven verification including actual unprivileged namespace escape tests
+        env:
+          OPENVEYRA_TEST_LINUX_SANDBOX: '1'
+          SYNTHETIC_SANDBOX_SECRET: 'test-fixture-only'
+        run: mvn -B clean verify
+      - name: Confirm integration test was executed and passed
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          p='security-core/target/surefire-reports/TEST-org.openveyra.security.AgentSandboxBoundaryTest.xml'
+          root=ET.parse(p).getroot()
+          assert root.attrib['tests']=='2' and root.attrib['failures']=='0' and root.attrib['errors']=='0' and root.attrib['skipped']=='0'
+          PY
