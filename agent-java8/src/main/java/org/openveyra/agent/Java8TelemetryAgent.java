@@ -56,6 +56,9 @@ public final class Java8TelemetryAgent {
     }
 
     public static void premain(String args, Instrumentation instrumentation) {
+        // Protection is explicit and independent of optional telemetry configuration.
+        // Requested protection must fail closed if the JVM cannot install it.
+        LegacyDeserializationShield.configure(args);
         try {
             String endpoint = System.getenv("OPENVEYRA_ENDPOINT");
             if (endpoint == null || endpoint.trim().isEmpty()) {
@@ -188,3 +191,4 @@ public final class Java8TelemetryAgent {
                 ",\"processCpuTimeNs\":" + cpuNanos + "}";
     }
 }
+

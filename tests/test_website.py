@@ -67,6 +67,10 @@ class WebsiteTest(unittest.TestCase):
             self.assertIn(str(port), html)
         self.assertIn("No production-qualified release yet", html)
         self.assertIn("GitHub Releases", html)
+        self.assertEqual(html.count("Windows MSI / EXE preview"), 5)
+        self.assertIn("actions/workflows/windows-bundled-dev.yml", html)
+        self.assertIn("actions/workflows/linux-bundled-dev.yml", html)
+        self.assertIn('id="windows-install"', (ROOT / "docs.html").read_text())
 
 
 if __name__ == "__main__":

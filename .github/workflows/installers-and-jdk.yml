@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          javac -d out agent-java8/src/main/java/org/openveyra/agent/Java8TelemetryAgent.java
+          javac -d out agent-java8/src/main/java/org/openveyra/agent/*.java
           printf 'Manifest-Version: 1.0\nPremain-Class: org.openveyra.agent.Java8TelemetryAgent\n\n' > out/m.mf
           jar cfm out/agent8.jar out/m.mf -C out .
           java -javaagent:out/agent8.jar -version

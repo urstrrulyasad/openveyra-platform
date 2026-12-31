@@ -2,8 +2,8 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "921481b",
-  "auditDate": "2026-12-30",
+  "auditedCommit": "9282ec19a98f27e5687eee5189269a7babefe3ab",
+  "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
     "READY",
@@ -216,8 +216,8 @@
       "testRequirements": ".github/workflows/openjdk-source.yml + jtreg tier1.",
       "securityImpact": "Pinned upstream SHAs prevent unreviewed source drift.",
       "performanceImpact": "Baseline parity vs upstream OpenJDK.",
-      "evidence": "runtime/build-openjdk.sh, runtime/sources.tsv, .github/workflows/openjdk-source.yml (commit 09ee51e). Native JDK 21 and 25 Linux amd64 compile and Java/Javac/JFR smoke succeeded in GitHub Actions run 52815508240; checksums and source artifacts generated. jtreg/AQAvit remain pending.",
-      "blockers": "Linux amd64 build runner & branding check pending OV-ASSURE-001.",
+      "evidence": "Native Linux amd64 OpenJDK 8/11/17/21/25 pinned source builds, checksums, provenance and runtime smoke all passed in Actions run 52821939699. No jtreg/AQAvit or official compatibility claim.",
+      "blockers": "Full runtime qualification, reproducibility and production signing.",
       "contributionReadiness": "ready_on_linux"
     },
     {
@@ -240,8 +240,8 @@
       "testRequirements": "Per-major build + Maven/Gradle + jtreg tier1.",
       "securityImpact": "Quarterly upstream security patch tracking required.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "All 5 official upstream GA tags & peeled SHAs resolved & validated via validate_build_registry.py --require-pinned (8u514-ga, 11.0.33.1-ga, 17.0.21.1-ga, 21.0.13.1-ga, 25.0.5.1-ga) in build/config/jdk-versions.yaml & runtime/sources.tsv. Native Linux source compilation pending runner. Native JDK 17 Linux compilation and smoke succeeded in run 52820278476, job 163505247361. JDK 8 configure flag corrected; five-major native matrix running in 52821939699.",
-      "blockers": "Native Linux JDK 8/11 and final five-major matrix results, qualification, patch queues and secure release gates.",
+      "evidence": "All five current registry GA tags and exact pinned commits resolved and compiled on Linux in Actions run 52821939699 (5/5 source and smoke jobs successful). Weekly read-only upstream drift check passed in run 52828412216.",
+      "blockers": "Full jtreg/AQAvit, supported security maintenance cadence, production qualification.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -259,14 +259,14 @@
       "estimatedDays": 25,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Native Windows x64 JDK archives built from pinned SHAs, pass java/javac/jar/mvn/gradle/smoke + jtreg tier1.",
       "testRequirements": "Dedicated Windows CI runner build + clean VM smoke.",
       "securityImpact": "Requires Authenticode signing before production release.",
       "performanceImpact": "Parity vs upstream OpenJDK.",
-      "evidence": "Native Windows source workflow added for all five GA-pinned majors: documented VS2022 upstream configure support, Cygwin detached signature gate, exact source tag/SHA verification, actual java.exe/javac.exe/JFR smoke, source/binary/archive checksums. Local syntax and source-bundle tests pass; Windows-native result pending.",
-      "blockers": "Native Windows source CI, jtreg/AQAvit, clean VM, production signing.",
-      "contributionReadiness": "needs_verification"
+      "evidence": "PR #43 native Windows x64 OpenJDK 8/11/17/21/25 source compilation, exact source pin and extracted runtime smoke all five PASS in Actions run 52916980939. Installer package jobs built and successfully installed both formats on all five; artifact export failed after Maven clean removed downloaded source archives. Fix preserves inputs in runner.temp; requalification pending.",
+      "blockers": "Final artifact collection rerun, jtreg/AQAvit, clean-machine qualification and production signing.",
+      "contributionReadiness": "blocked_by_deps"
     },
     {
       "taskId": "OV-JDK-004",
@@ -332,7 +332,7 @@
       "testRequirements": "JUnit unit tests + live AgentIntegration on JDK 8 & JDK 17.",
       "securityImpact": "TLS 1.2+ enforced; loopback-only HTTP; zero token logging.",
       "performanceImpact": "<1% CPU overhead target.",
-      "evidence": "agent-java8/ module: Java8TelemetryAgentTest 3/3 PASS; real JDK 8u191 SleepApp ingested 3 live v1 samples into collector. JDK 11 CI & HTTPS TLS 1.2 live test pending.",
+      "evidence": "agent-java8/ module: Java8TelemetryAgentTest 3/3 PASS; real JDK 8u191 SleepApp ingested 3 live v1 samples into collector. JDK 11 CI & HTTPS TLS 1.2 live test pending. PR #46 merged: actual Java 8/11 opt-in JEP 290 global filter, safe payload and blocked callback/oversized array tests, existing/invalid policy startup refusal, standard startup unchanged. Both real JVM jobs passed 52919619216; full Maven 17/21/25 matrix 52919619235 passed. Not auto-attached and not a universal serialization guard.",
       "blockers": "None",
       "contributionReadiness": "ready"
     },
@@ -354,8 +354,8 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "Maven/agent, PostgreSQL, OIDC and Angular workflows. GitHub Pages PR #34 and deployment run 52820342092 passed. Linux bundled fixture matrix PR #33 merged and passed all five JDKs. Native Linux Community candidate workflow proposed PR #36 (validation only passed; no draft). Windows development MSI/Burn matrix PR #37 and Angular security dependency update PR #38 in review.",
-      "blockers": "Native Community candidate packaging, Windows matrix, production release signing and independently qualified builds remain pending.",
+      "evidence": "Branding GitHub Pages delivered, source Linux matrix 52821939699 passed all five. Verified physical development installers: Windows MSI/EXE 52823923735, Linux DEB and live Linux coexistence 52915410516. Candidate workflow validation passes; no draft release dispatched. Native Windows source PR #43 in progress. Full Maven security branches passed, including OIDC and PostgreSQL. PR #43 all five native Windows source and installed MSI/EXE smoke checks passed; final artifact collection bug fixed for Windows and Linux candidate paths; four shared collector regressions PASS locally.",
+      "blockers": "Successful final native Windows artifact export, Linux candidate execution, full qualification and production signing.",
       "contributionReadiness": "ready"
     },
     {
@@ -403,8 +403,8 @@
       "testRequirements": "Windows CI runner build + clean VM lifecycle tests.",
       "securityImpact": "ACL hardening, Authenticode signing, manifest verification.",
       "performanceImpact": "Standard keeps default JDK 21 only; offline bundles all 5 LTS JDKs.",
-      "evidence": "Takeover 2026-12-30: GitHub PR #32 run 52812808400 built development MSI fixtures for JDK 8/17/21/25; physical app JDK and private management runtime are not included by MSI builder. build.ps1 refuses release/package-only, ignored JdkArtifact, MSI with AppJdkHome, and false EXE formats. Existing dev app-image is a launcher, not an installer.",
-      "blockers": "Real MSI bundling, native Windows OpenJDK, separate private management runtime, clean VM lifecycle, Authenticode.",
+      "evidence": "Real offline development Windows MSI and WiX Burn EXE include selected app JDK, private management runtime and Studio. Five-variant install/uninstall matrix passed 52823923735; PR #45 port/Studio guide matrix passed 52917742769. Vendor dev fixtures, not source-built production installers. PR #43 native Windows source run 52916980939 confirms all five actual source-based MSI/EXE install/uninstall smoke checks passed; checksum/export failed after Maven clean. Fix and rerun required.",
+      "blockers": "Final artifact export and clean-machine lifecycle, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -430,8 +430,8 @@
       "testRequirements": "Linux CI runner dpkg/systemd lifecycle tests.",
       "securityImpact": "Non-root user, hardened systemd unit, GPG signing.",
       "performanceImpact": "None on Java workloads.",
-      "evidence": "PR #33 merged at 2c27000. GitHub Actions run 52821588232 passed physically bundled DEB installation, live selected JDK and private runtime probes, doctor, H2/Studio and purge for 8/11/17/21/25. Vendor development fixtures only; no release qualification. Candidate native-source workflow proposed in PR #36.",
-      "blockers": "Native source-built package matrix, secure patched source baselines, signing, clean-machine upgrades/coexistence and complete lifecycle qualification.",
+      "evidence": "Real physically bundled vendor DEVELOPMENT Linux DEBs for all five majors passed 52915410516, including systemd 8/17/21 coexistence, credential/file isolation, same-version reinstall and selective purge. Candidate native-source packaging workflow merged but not dispatched. PR #45 Linux install matrix 52917742782 five bundle jobs passed; separate side-by-side rerun pending.",
+      "blockers": "Native candidate packaging matrix, clean Debian/Ubuntu versioned upgrade/downgrade, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -622,9 +622,9 @@
       "testRequirements": "Sandbox escape, SSRF, fork/RAM budget tests on Windows + Linux.",
       "securityImpact": "Eliminates in-process untrusted execution.",
       "performanceImpact": "Bounded per-agent CPU/RAM limits.",
-      "evidence": "security-core/ AgentSandbox (fail-closed UNAVAILABLE default, stripped env, timeout & output caps) + packaging/sandbox/linux-isolate.sh (unshare/prlimit/env -i) + packaging/sandbox/windows-isolate.ps1 (Job Object KILL_ON_JOB_CLOSE/ACTIVE_PROCESS/PROCESS_MEMORY; fails closed without verified AppContainer). SandboxLicenseRecoveryTest PASS. Full Windows AppContainer provisioning & Linux namespace escape tests in CI remain pending.",
-      "blockers": "OV-SENTINEL-001, OV-VAULT-001.",
-      "contributionReadiness": "blocked_by_deps"
+      "evidence": "PR #44 merged: root-owned fixed Linux boundary, packaged cBPF, bwrap isolated root/read-only workspace, namespaces, no inherited credentials or network, output/time limits. Actual Ubuntu 22.04 non-root sandbox probes passed with pinned test fixture; Ubuntu 24.04 host namespace denial failed closed. Actions run 52919116947 both jobs full Maven PASS; prior five DEB and side-by-side test run 52917195705 all passed. Windows untrusted execution intentionally unavailable.",
+      "blockers": "Windows AppContainer, broader Linux escape qualification and real-world worker integration.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-VAULT-001",
@@ -764,7 +764,7 @@
       "testRequirements": "28-threat security corpus + bypass resistance + benign FP tests + JMH overhead.",
       "securityImpact": "Must document native-code and OS-admin bypass limits honestly.",
       "performanceImpact": "<5% overhead target.",
-      "evidence": "shield-core/ ShieldEngine (JEP 290 filter, JNDI, ProcessExec, SSRF incl. IPv6-mapped & metadata IP, path traversal, native lib SHA-256, weak crypto/TLS, SQLi, XSS, attach/dump, rate limit; DISABLED/MONITOR/ALERT/PROTECT): ShieldEngineTest PASS. Live JVM bytecode interception hooks & overhead benchmarks pending.",
+      "evidence": "shield-core/ ShieldEngine (JEP 290 filter, JNDI, ProcessExec, SSRF incl. IPv6-mapped & metadata IP, path traversal, native lib SHA-256, weak crypto/TLS, SQLi, XSS, attach/dump, rate limit; DISABLED/MONITOR/ALERT/PROTECT): ShieldEngineTest PASS. Live JVM bytecode interception hooks & overhead benchmarks pending. PR #46 merged: actual Java 8/11 opt-in JEP 290 global filter, safe payload and blocked callback/oversized array tests, existing/invalid policy startup refusal, standard startup unchanged. Both real JVM jobs passed 52919619216; full Maven 17/21/25 matrix 52919619235 passed. Not auto-attached and not a universal serialization guard.",
       "blockers": "OV-SENTINEL-001, OV-JVM-001.",
       "contributionReadiness": "blocked_by_deps"
     },
@@ -788,8 +788,8 @@
       "testRequirements": "Framework integration matrix + SQLi/XSS/SSRF/upload/flood tests.",
       "securityImpact": "False-positive tuning mandatory per framework.",
       "performanceImpact": "<5% latency overhead target.",
-      "evidence": "shield-core/ ShieldRuntimeGuards + ShieldJdbcDriver (jdbc:openveyra: dynamic proxy blocking SQLi BEFORE delegate execution) + ShieldAgent (-javaagent: JEP 290 global ObjectInputFilter verified live: URI_BLOCKED=true, STRING_ALLOWED=true) + enterprise/ ShieldHttpFilter (Spring OncePerRequestFilter blocking SQLi/traversal before controller). ShieldJdbcAndAgentTest 5/5 PASS, ShieldHttpFilterTest 1/1 PASS, ShieldRuntimeGuardsTest 5/5 PASS. Tomcat/WebFlux/Netty/Kafka bytecode adapters remain pending.",
-      "blockers": "OV-SHIELD-003.",
+      "evidence": "shield-core/ ShieldRuntimeGuards + ShieldJdbcDriver (jdbc:openveyra: dynamic proxy blocking SQLi BEFORE delegate execution) + ShieldAgent (-javaagent: JEP 290 global ObjectInputFilter verified live: URI_BLOCKED=true, STRING_ALLOWED=true) + enterprise/ ShieldHttpFilter (Spring OncePerRequestFilter blocking SQLi/traversal before controller). ShieldJdbcAndAgentTest 5/5 PASS, ShieldHttpFilterTest 1/1 PASS, ShieldRuntimeGuardsTest 5/5 PASS. Tomcat/WebFlux/Netty/Kafka bytecode adapters remain pending. PR #48 merged: checks all repeated HTTP parameters, JDBC SQL templates/inherited methods, common raw delegate access; real H2 and Servlet regression PASS in 52919515406 (17/21/25), OIDC/TLS 52919515414, PostgreSQL 52919515413, Angular 52919515358 all PASS.",
+      "blockers": "Third-party application opt-in/instrumentation, framework compatibility and bypass/overhead qualification.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -965,8 +965,8 @@
       "testRequirements": "Tampered, expired, wrong-tenant, air-gapped license tests.",
       "securityImpact": "No hardcoded pricing or phone-home tracking.",
       "performanceImpact": "Negligible.",
-      "evidence": "security-core/ OfflineLicenseVerifier (Ed25519, clock-rollback guard, Community invariants always true) exposed via GET /api/v1/platform/license and openveyra license --json. Verified via SandboxLicenseRecoveryTest & CliTest.",
-      "blockers": "OV-UPDATE-001 + commercial terms.",
+      "evidence": "security-core/ OfflineLicenseVerifier (Ed25519, clock-rollback guard, Community invariants always true) exposed via GET /api/v1/platform/license and openveyra license --json. Verified via SandboxLicenseRecoveryTest & CliTest. PR #47 merged: exact signed immutable entitlement checks, malformed/forged fields, issued/expiry time and revocation tests. OfflineEntitlementTest 2/2 PASS across full Maven 17/21/25 run 52918881754. Studio remains Community-only without verified entitlement provisioning.",
+      "blockers": "Protected license installation, customer-specific key provisioning, trusted clock state/revocation distribution and authenticated per-operation wiring.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1092,13 +1092,13 @@
       "estimatedDays": 30,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "All acceptance targets met with reproducible evidence reports.",
       "testRequirements": "CI + dedicated lab hardware for 168h soak.",
       "securityImpact": "Verifies zero unauthorized actions & zero sensitive leaks.",
       "performanceImpact": "Measures p50/p95/p99/p99.9 & GC pauses.",
-      "evidence": "None (basic CI smoke only).",
-      "blockers": "Dedicated soak hardware + Phase 2/5/11 completion.",
+      "evidence": "Subset qualification: all-five Linux native source and smoke tests 52821939699; actual dev installer matrices 52823923735/52915410516; Linux native sandbox positive and fail-closed 52919116947; real H2/Servlet and OIDC/PostgreSQL regressions 52919515406/52919515414/52919515413. Formal full qualification suite not complete. Native Windows all-five source + installer smoke pass in 52916980939; no artifact export success yet.",
+      "blockers": "jtreg/AQAvit, cross-version Windows/Linux lifecycle, 20-framework matrix, complete escape/AI adversarial suite, independent hardware benchmarks and 168h soak.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -1269,7 +1269,7 @@
       "testRequirements": "installers-and-jdk.yml / openjdk-source.yml Linux build + jtreg smoke suite.",
       "securityImpact": "Establishes authentic independently compiled runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "Actual all-five pinned native Linux source builds and smoke passed in Actions 52821939699, including JDK 21. Build artifacts have exact source commit, license and SHA256SUMS. Native SBOM, branding and jtreg/AQAvit pending.",
+      "evidence": "Native JDK 21 source compilation and Java/Javac/JFR smoke succeeded in Actions run 52815508240. Binary, source, checksum and provenance artifacts generated; full qualification not verified.",
       "blockers": "SBOM, jtreg/AQAvit, branding/legal clearance and release qualification pending.",
       "contributionReadiness": "blocked_by_infra"
     },
@@ -1288,14 +1288,14 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Compiled java.exe/javac.exe execute on Windows x64; vendor string, SHA-256, SBOM, provenance, and jtreg evidence attached.",
       "testRequirements": "Native VS Build Tools + Cygwin/MSYS2 Windows CI build + java/javac/Maven/Gradle verification.",
       "securityImpact": "Establishes authentic independently compiled Windows runtime.",
       "performanceImpact": "Baseline HotSpot performance.",
-      "evidence": "JDK 21 included in native Windows source-build matrix and artifact validation/smoke. Native execution evidence pending; no vendor branding claim.",
-      "blockers": "Native source CI, SBOM, branding, Maven/Gradle application checks, jtreg/AQAvit.",
-      "contributionReadiness": "needs_verification"
+      "evidence": "PR #43 Actions run 52916980939 build (21) PASS: native Windows OpenJDK 21 from pinned upstream SHA, binary checksum, source, extracted java.exe/javac.exe and JFR smoke.",
+      "blockers": "SBOM, full jtreg/AQAvit and production qualification.",
+      "contributionReadiness": "blocked_by_infra"
     },
     {
       "taskId": "OV-JDK-009",
@@ -1337,14 +1337,14 @@
       "estimatedDays": 5,
       "complexity": "medium",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Trimmed jlink runtime built from current security-patched OpenJDK; H2, crypto, networking, Studio, AI adapters verified on trimmed runtime.",
       "testRequirements": "Full enterprise smoke + license audit against trimmed runtime.",
       "securityImpact": "Eliminates unpatched Oracle JDK 17.0.1 from any production artifact.",
       "performanceImpact": "Compact ~40-50 MB private runtime.",
-      "evidence": "Native Linux JDK 21 source build passed (52821939699); release candidate workflow uses verified source-built JDK 21 jlink, and native Windows package workflow stages it too. End-to-end candidate workflow not yet verified.",
-      "blockers": "Actual native source-built private runtime package tests (Linux and Windows), full module/AI and licensing qualification.",
-      "contributionReadiness": "needs_verification"
+      "evidence": "PR #43 run 52916980939: all five native Windows package jobs built a private JDK 21 jlink runtime from the independently source-built JDK 21 artifact and installed both formats with live Studio, H2 and Community invariants. Physical source-built Linux candidate workflow exists but not dispatched.",
+      "blockers": "Native Linux candidate execution, complete module and license qualification, signing.",
+      "contributionReadiness": "blocked_by_deps"
     },
     {
       "taskId": "OV-INSTALL-005",
@@ -1387,13 +1387,13 @@
       "estimatedDays": 10,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "IN PROGRESS",
+      "status": "IMPLEMENTED",
       "acceptanceCriteria": "Clean offline Windows install, java/javac, Studio launch, repair, upgrade, rollback, uninstall pass.",
       "testRequirements": "Clean Windows VM installer lifecycle matrix.",
       "securityImpact": "Authenticode signature required for production release.",
       "performanceImpact": "Offline install size bounded.",
-      "evidence": "All five real Windows development MSI/Burn EXE fixtures passed install/uninstall and Studio smoke in Actions 52823923735. Native Windows source CI adds same-run independently compiled JDKs and Community license checks; native-source package and clean VM lifecycle results pending.",
-      "blockers": "Native source-built installer matrix, clean/offline VM service configuration, cross-version upgrade/rollback, Authenticode signing and qualification.",
+      "evidence": "All five native Windows package jobs in 52916980939 built both actual MSI and offline Burn EXE and passed install/uninstall, selected app Java/compiler, independent source-built management runtime, Studio, Community invariants. Artifact collection failed because Maven clean removed source archives under target. Shared collector and runner.temp relocation locally tested; final CI artifact export pending.",
+      "blockers": "Successful final artifact upload, repair/upgrade/rollback and concurrent Windows VM lifecycle, production signing.",
       "contributionReadiness": "blocked_by_infra"
     },
     {
@@ -1465,7 +1465,7 @@
       "testRequirements": "CliTest 6/6 PASS.",
       "securityImpact": "Zero Python/AI dependency; fail-closed diagnostics.",
       "performanceImpact": "Fast CLI startup.",
-      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally). PR #32 run 52812808168: Java 17/21/25 build/test matrix passed. Added PackageHealthTest and five local Java 21 CLI checks: broken binary, wrong major, external JDK, valid Studio archive, corrupt Studio archive. Doctor requires actual bundled JDK and private management runtime, not just file existence.",
+      "evidence": "cli/src/main/java/org/openveyra/cli/{OpenVeyraCli,RuntimeIdentity}.java. Takeover 2026-12-30: GitHub run 52755639145 exposed hard-coded Java 17 assumptions on Java 21/25; CliTest now uses actual runtime feature/version. Local Java 21 smoke with jdk.compiler module passed; full Maven CI requalification pending (Maven unavailable locally). PR #32 run 52812808168: Java 17/21/25 build/test matrix passed. Added PackageHealthTest and five local Java 21 CLI checks: broken binary, wrong major, external JDK, valid Studio archive, corrupt Studio archive. Doctor requires actual bundled JDK and private management runtime, not just file existence. PR #45 merged: Studio honors installed per-JDK port and supports headless URL; actual all-five Windows MSI/Burn 52917742769 and all-five DEB 52917742782 bundle jobs PASS; full Maven 52917742829 and Pages check 52917742849 PASS.",
       "blockers": "Full end-to-end external PID test on running Spring Boot app pending.",
       "contributionReadiness": "in_progress"
     },
@@ -1484,14 +1484,14 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "unassigned",
-      "status": "NOT STARTED",
+      "status": "IN PROGRESS",
       "acceptanceCriteria": "Permitted worker runs cleanly; unauthorized FS, network, credential, and child-process attempts fail.",
       "testRequirements": "OS-level escape test suite on Windows and Linux.",
       "securityImpact": "Required gate before enabling untrusted executable agents.",
       "performanceImpact": "Per-worker process spawn overhead.",
-      "evidence": "Fail-closed wrappers exist (packaging/sandbox/{linux-isolate.sh,windows-isolate.ps1}); working AppContainer & escape suite pending.",
-      "blockers": "Requires privileged test setup / Linux CI namespace support.",
-      "contributionReadiness": "ready_for_contributor"
+      "evidence": "Run 52919116947: actual positive Ubuntu 22.04 worker, filesystem/network/secret denial, read-only input, output cap, timeout, link rejection PASS; secondary Ubuntu 24.04 denied namespace setup before worker launch and audit recorded FAILED. Both integration jobs passed full Maven. Windows remains fail-closed.",
+      "blockers": "Windows AppContainer/restricted-token provisioning and escape tests, wider Linux hardening matrix and resource qualification.",
+      "contributionReadiness": "needs_verification"
     },
     {
       "taskId": "OV-VAULT-002",

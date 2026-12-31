@@ -1,0 +1,53 @@
+name: Legacy Java deserialization protection
+on:
+  pull_request:
+    paths: ['agent-java8/**','.github/workflows/legacy-shield.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-jvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['8', '11']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Compile Java 8 bytecode with Maven and run unit tests
+        run: mvn -B -pl agent-java8 -am clean verify
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Live opt-in and standard Java execution probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          JAVA="$JAVA_HOME/bin/java"
+          AGENT=agent-java8/target/openveyra-agent-java8-0.1.0-SNAPSHOT.jar
+          CP=agent-java8/target/test-classes
+          PROBE=org.openveyra.agent.LegacyShieldProbe
+          unset OPENVEYRA_ENDPOINT OPENVEYRA_TOKEN JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+          "$JAVA" -version
+          "$JAVA" -javaagent:"$AGENT" -cp "$CP" "$PROBE" off
+          "$JAVA" -javaagent:"$AGENT"=shield=protect -cp "$CP" "$PROBE" protect
+          # Existing global filter and invalid opt-in must not silently allow
+          # execution with a falsely reported protection state.
+          if "$JAVA" -Djdk.serialFilter='*' -javaagent:"$AGENT"=shield=protect -cp "$CP" "$PROBE" protect > "$RUNNER_TEMP/existing-filter.log" 2>&1; then
+            echo 'Expected startup refusal for an existing policy'; exit 1
+          fi
+          if grep -q PROBE_MAIN "$RUNNER_TEMP/existing-filter.log"; then exit 1; fi
+          if "$JAVA" -javaagent:"$AGENT"=shield=typo -cp "$CP" "$PROBE" protect > "$RUNNER_TEMP/invalid-mode.log" 2>&1; then
+            echo 'Expected startup refusal for invalid policy'; exit 1
+          fi
+          if grep -q PROBE_MAIN "$RUNNER_TEMP/invalid-mode.log"; then exit 1; fi
