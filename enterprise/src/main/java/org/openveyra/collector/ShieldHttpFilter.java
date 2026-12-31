@@ -12,7 +12,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -25,7 +25,7 @@ final class ShieldHttpFilter extends OncePerRequestFilter {
     private final ShieldRuntimeGuards guards;
     private final AtomicLong inspectedCount = new AtomicLong();
     private final AtomicLong blockedCount = new AtomicLong();
-    private final CopyOnWriteArrayList<ShieldEngine.ShieldEvent> recentBlocks = new CopyOnWriteArrayList<>();
+    private final ArrayDeque<ShieldEngine.ShieldEvent> recentBlocks = new ArrayDeque<>();
 
     ShieldHttpFilter(ShieldEngine engine) {
         this.guards = new ShieldRuntimeGuards(engine);
@@ -39,8 +39,13 @@ final class ShieldHttpFilter extends OncePerRequestFilter {
         return blockedCount.get();
     }
 
-    List<ShieldEngine.ShieldEvent> recentBlocks() {
+    synchronized List<ShieldEngine.ShieldEvent> recentBlocks() {
         return List.copyOf(recentBlocks);
+    }
+
+    private synchronized void recordBlock(ShieldEngine.ShieldEvent event) {
+        if (recentBlocks.size() >= 100) recentBlocks.removeFirst();
+        recentBlocks.addLast(event);
     }
 
     @Override
@@ -48,9 +53,13 @@ final class ShieldHttpFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         inspectedCount.incrementAndGet();
         Map<String, String> params = new LinkedHashMap<>();
-        req.getParameterMap().forEach((k, v) -> {
-            if (v != null && v.length > 0) {
-                params.put(k, v[0]);
+        // Every value must be examined, not only the first repeated parameter.
+        // No names or values from this temporary map are retained or logged.
+        req.getParameterMap().forEach((k, values) -> {
+            if (values != null) {
+                for (String value : values) {
+                    params.put(Integer.toString(params.size()), value);
+                }
             }
         });
         String clientKey = req.getRemoteAddr() == null ? "unknown" : req.getRemoteAddr();
@@ -68,10 +77,7 @@ final class ShieldHttpFilter extends OncePerRequestFilter {
         });
         if (!decision.executed() || !invoked.get()) {
             blockedCount.incrementAndGet();
-            if (recentBlocks.size() >= 100) {
-                recentBlocks.remove(0);
-            }
-            recentBlocks.add(decision.event());
+            recordBlock(decision.event());
             int status = "RATE_LIMIT".equals(decision.event().control()) ? 429 : 403;
             res.setStatus(status);
             res.setContentType("application/json");
@@ -82,3 +88,4 @@ final class ShieldHttpFilter extends OncePerRequestFilter {
         chain.doFilter(req, res);
     }
 }
+
