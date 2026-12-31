@@ -30,6 +30,20 @@ public class ObserveIntegration {
             var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
             String base = "http://127.0.0.1:" + c.port();
             check(post(client, base, v1) == 204, "legacy sample rejected");
+            System.setProperty("openveyra.observe.memory.enabled", "true");
+            java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocateDirect(8192);
+            String v3 = (String) method.invoke(null, id);
+            java.lang.ref.Reference.reachabilityFence(buffer);
+            check(v3.contains("\"schemaVersion\":3") && v3.contains("\"nonHeapUsedBytes\":")
+                  && v3.contains("\"metaspaceUsedBytes\":") && v3.contains("\"directBufferCount\":"), "missing memory pool metrics");
+            var direct = java.util.regex.Pattern.compile("\"directBufferUsedBytes\":([0-9]+)").matcher(v3);
+            check(direct.find() && Long.parseLong(direct.group(1)) >= 8192, "real direct allocation not observed");
+            check(post(client, base, v3) == 204, "v3 memory sample rejected");
+            check(post(client, base, v3.replaceFirst("\"nonHeapCommittedBytes\":[0-9]+", "\"nonHeapCommittedBytes\":-1")) == 400,
+                  "inconsistent non-heap usage accepted");
+            check(post(client, base, v3.substring(0,v3.length()-1)+",\"poolName\":1}") == 400,
+                  "unexpected memory field accepted");
+            System.clearProperty("openveyra.observe.memory.enabled");
             var pool = Executors.newFixedThreadPool(4);
             try {
                 for (int i = 0; i < 100; i++) pool.submit(() -> {
@@ -49,6 +63,17 @@ public class ObserveIntegration {
                 "\"kafkaConsumeOver1000ms\":1", "\"httpCount\":1", "\"poolCount\":1"})
                 check(v2.contains(expected), "missing aggregate " + expected);
             check(post(client, base, v2) == 204, "v2 rejected");
+            System.setProperty("openveyra.observe.memory.enabled", "true");
+            String v4 = (String) method.invoke(null, id);
+            check(v4.contains("\"schemaVersion\":4") && v4.contains("\"jdbcCount\":100")
+                    && v4.contains("\"directBufferCapacityBytes\":"), "combined sample missing");
+            check(post(client, base, v4) == 204, "v4 combined sample rejected");
+            var scrape = client.send(HttpRequest.newBuilder(URI.create(base+"/api/v1/metrics/prometheus"))
+                    .header("Authorization","Bearer "+READ).GET().build(),HttpResponse.BodyHandlers.ofString());
+            check(scrape.statusCode()==200 && scrape.body().contains("openveyra_fleet_non_heap_used_bytes_reporting_instances 1\n")
+                    && scrape.body().contains("openveyra_fleet_direct_buffer_used_bytes_reporting_instances 1\n")
+                    && !scrape.body().contains(id), "memory Prometheus aggregate invalid");
+            System.clearProperty("openveyra.observe.memory.enabled");
             check(post(client, base, v2.replace("\"jdbcCount\":100", "\"jdbcCount\":99")) == 400,
                 "inconsistent histogram accepted");
             check(post(client, base, v2.substring(0, v2.length()-1)+",\"sqlText\":1}") == 400,
@@ -89,7 +114,7 @@ public class ObserveIntegration {
             check(response.statusCode()==200 && response.body().contains("\"jdbcCount\":" + expectedCount)
                 && !response.body().contains("sqlText") && !response.body().contains("private-customer-note"), "collector output mismatch");
         }
-        System.out.println("Observe v1/v2 authenticated HTTP, operation aggregates, concurrency and rejection passed");
+        System.out.println("Observe v1/v2/v3/v4 authenticated HTTP, memory MXBeans, operation aggregates, Prometheus, concurrency and rejection passed");
     }
     private static int post(HttpClient c, String base, String body) throws Exception {
         return c.send(HttpRequest.newBuilder(URI.create(base+"/api/v1/metrics"))

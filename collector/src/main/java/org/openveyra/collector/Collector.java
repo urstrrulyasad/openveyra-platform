@@ -19,6 +19,9 @@ public final class Collector implements AutoCloseable {
         "heapCommittedBytes", "heapMaxBytes", "liveThreads", "gcCollections",
         "gcCollectionTimeMs", "processCpuTimeNs"
     };
+    static final String[] MEMORY_FIELDS = {"nonHeapUsedBytes", "nonHeapCommittedBytes", "nonHeapMaxBytes",
+        "metaspaceUsedBytes", "metaspaceCommittedBytes", "metaspaceMaxBytes",
+        "directBufferUsedBytes", "directBufferCapacityBytes", "directBufferCount"};
     private static final String[] OP_PREFIXES = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
     private static final String[] OP_SUFFIXES = {"Count", "Errors", "TotalMicros", "MaxMicros",
         "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
@@ -37,7 +40,11 @@ public final class Collector implements AutoCloseable {
             StringBuilder out = new StringBuilder("{\"instanceId\":\"").append(id)
                 .append("\",\"receivedAtEpochMs\":").append(receivedAt);
             for (String key : NUMBERS) out.append(",\"").append(key).append("\":").append(values.get(key));
-            if (values.get("schemaVersion") == 2) {
+            long version = values.get("schemaVersion");
+            if (version == 3 || version == 4) {
+                for (String key : MEMORY_FIELDS) out.append(",\"").append(key).append("\":").append(values.get(key));
+            }
+            if (version == 2 || version == 4) {
                 for (String prefix : OP_PREFIXES)
                     for (String suffix : OP_SUFFIXES) {
                         String key = prefix + suffix;
@@ -167,12 +174,28 @@ public final class Collector implements AutoCloseable {
             values.put(key, n);
         }
         long version = values.get("schemaVersion");
-        if ((version != 1 && version != 2) || values.get("timestampEpochMs") <= 0 ||
+        if ((version < 1 || version > 4) || values.get("timestampEpochMs") <= 0 ||
                 values.get("heapUsedBytes") > values.get("heapCommittedBytes") ||
                 (values.get("heapMaxBytes") >= 0 && values.get("heapCommittedBytes") > values.get("heapMaxBytes")))
             throw new IllegalArgumentException();
         int expected = NUMBERS.length + 1;
-        if (version == 2) {
+        if (version == 3 || version == 4) {
+            expected += MEMORY_FIELDS.length;
+            for (String key : MEMORY_FIELDS) {
+                String value = fields.get(key);
+                if (value == null) throw new IllegalArgumentException();
+                long number = Long.parseLong(value);
+                if (number < -1 || number > MAX_SAFE) throw new IllegalArgumentException();
+                values.put(key, number);
+            }
+            for (String prefix : new String[]{"nonHeap", "metaspace"}) {
+                long used = values.get(prefix + "UsedBytes"), committed = values.get(prefix + "CommittedBytes"),
+                        max = values.get(prefix + "MaxBytes");
+                if (used == -1 ? committed != -1 || max != -1 :
+                        committed < used || (max >= 0 && max < committed)) throw new IllegalArgumentException();
+            }
+        }
+        if (version == 2 || version == 4) {
             expected += OP_PREFIXES.length * OP_SUFFIXES.length;
             for (String prefix : OP_PREFIXES) {
                 for (String suffix : OP_SUFFIXES) {
@@ -227,6 +250,7 @@ public final class Collector implements AutoCloseable {
             aggregate.add(v.get("heapUsedBytes"), v.get("heapCommittedBytes"), v.get("heapMaxBytes"),
                     v.get("liveThreads"), v.get("gcCollections"), v.get("gcCollectionTimeMs"),
                     v.get("processCpuTimeNs"));
+            aggregate.addMemory(v);
         }
         return aggregate.render();
     }
@@ -281,6 +305,24 @@ final class FleetPrometheus {
     private java.math.BigInteger gcMs = java.math.BigInteger.ZERO;
     private java.math.BigInteger cpuNs = java.math.BigInteger.ZERO;
 
+    private static final String[] MEMORY_METRICS = {"non_heap_used_bytes", "non_heap_committed_bytes",
+        "non_heap_max_bytes", "metaspace_used_bytes", "metaspace_committed_bytes", "metaspace_max_bytes",
+        "direct_buffer_used_bytes", "direct_buffer_capacity_bytes", "direct_buffer_count"};
+    private final java.math.BigInteger[] memoryTotals = new java.math.BigInteger[MEMORY_METRICS.length];
+    private final long[] memoryReporting = new long[MEMORY_METRICS.length];
+
+    void addMemory(Map<String, Long> values) {
+        for (int i = 0; i < Collector.MEMORY_FIELDS.length; i++) {
+            Long value = values.get(Collector.MEMORY_FIELDS[i]);
+            if (value == null || value == -1) continue;
+            if (value < 0 || value > 9_007_199_254_740_991L)
+                throw new IllegalArgumentException("Invalid memory metric");
+            if (memoryTotals[i] == null) memoryTotals[i] = java.math.BigInteger.ZERO;
+            memoryTotals[i] = memoryTotals[i].add(java.math.BigInteger.valueOf(value));
+            memoryReporting[i]++;
+        }
+    }
+
     void add(long heapUsed, long heapCommitted, long heapMax, long liveThreads,
              long gcCollections, long gcMillis, long processCpuNs) {
         if (heapUsed < 0 || heapCommitted < heapUsed || heapMax < -1
@@ -316,6 +358,10 @@ final class FleetPrometheus {
         metric(out, "gc_collection_seconds", new java.math.BigDecimal(gcMs).movePointLeft(3).toPlainString());
         metric(out, "process_cpu_known_seconds", new java.math.BigDecimal(cpuNs).movePointLeft(9).toPlainString());
         metric(out, "process_cpu_reporting_instances", knownCpu);
+        for (int i = 0; i < MEMORY_METRICS.length; i++) {
+            metric(out, MEMORY_METRICS[i], memoryTotals[i] == null ? java.math.BigInteger.ZERO : memoryTotals[i]);
+            metric(out, MEMORY_METRICS[i] + "_reporting_instances", memoryReporting[i]);
+        }
         return out.toString();
     }
 

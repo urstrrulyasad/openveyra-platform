@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {alerts,heapPct,validateFleet,operationRows} from '../src/metrics.ts';
+import {alerts,heapPct,validateFleet,operationRows,memoryRows} from '../src/metrics.ts';
 const sample={instanceId:'00000000-0000-0000-0000-000000000001',schemaVersion:1,receivedAtEpochMs:1,timestampEpochMs:1,uptimeMs:0,heapUsedBytes:90,heapCommittedBytes:95,heapMaxBytes:100,liveThreads:5,gcCollections:1,gcCollectionTimeMs:0,processCpuTimeNs:1};
 test('heap and GC advisory thresholds use observed metrics',()=>{const end={...sample,uptimeMs:10000,gcCollectionTimeMs:1000};assert.equal(heapPct(end),90);assert.equal(alerts({latest:end,history:[sample,end]}).length,2)});
 test('unknown heap max and empty history stay unknown',()=>{assert.equal(heapPct({...sample,heapMaxBytes:-1}),null);assert.equal(alerts({latest:{...sample,heapMaxBytes:-1},history:[]}).length,0)});
@@ -16,4 +16,17 @@ test('v2 operation aggregates are validated and displayed without labels from th
   assert.deepEqual(operationRows(v2)[1],{label:'JDBC',count:2,errors:1,meanMs:'3.00',maxMs:'5.00',p95:'1–10 ms'});
   assert.deepEqual(operationRows(sample),[]);
   assert.throws(()=>validateFleet({instances:[{latest:{...v2,jdbcLe10ms:2},history:[]}]}));
+});
+
+test('v3 memory data remains numeric and missing memory is unavailable',()=>{
+  const v3={...sample,schemaVersion:3,nonHeapUsedBytes:1048576,nonHeapCommittedBytes:2097152,nonHeapMaxBytes:-1,
+    metaspaceUsedBytes:-1,metaspaceCommittedBytes:-1,metaspaceMaxBytes:-1,
+    directBufferUsedBytes:1024,directBufferCapacityBytes:1024,directBufferCount:2};
+  assert.equal(validateFleet({instances:[{latest:v3,history:[sample,v3]}]}).length,1);
+  assert.deepEqual(memoryRows(v3)[0],{label:'Non-heap',used:'1.0 MiB',committed:'2.0 MiB',maximum:'Unavailable'});
+  assert.equal(memoryRows(v3)[1].used,'Unavailable');
+  assert.deepEqual(memoryRows(sample),[]);
+  assert.throws(()=>validateFleet({instances:[{latest:{...v3,nonHeapCommittedBytes:0},history:[]}]}));
+  assert.throws(()=>validateFleet({instances:[{latest:{...v3,directBufferCount:-2},history:[]}]}));
+  assert.throws(()=>validateFleet({instances:[{latest:{...v3,schemaVersion:4},history:[]}]}));
 });

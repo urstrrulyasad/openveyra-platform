@@ -1,7 +1,7 @@
 import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
-import {alerts,heapPct,mib,validateFleet,operationRows} from './metrics';
+import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
 
 type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
@@ -55,8 +55,17 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <div class="section-head"><h3>Heap utilization</h3><strong>{{heapLabel(vm)}}</strong></div>
  @if(heapPct(vm.latest)!==null){<progress max="100" [value]="heapPct(vm.latest) ?? 0" aria-label="Heap utilization"></progress>}
  <dl><div><dt>Heap used</dt><dd>{{mib(vm.latest.heapUsedBytes)}}</dd></div><div><dt>Heap maximum</dt><dd>{{mib(vm.latest.heapMaxBytes)}}</dd></div><div><dt>GC collections</dt><dd>{{vm.latest.gcCollections}}</dd></div><div><dt>GC time (ms)</dt><dd>{{vm.latest.gcCollectionTimeMs}}</dd></div></dl>
+ <h3>Memory pools</h3>
+ @if(vm.latest.schemaVersion===3||vm.latest.schemaVersion===4){
+ <div class="scroll"><table><caption>Current JVM memory usage; unavailable values are not treated as zero</caption>
+ <thead><tr><th>Pool</th><th>Used</th><th>Committed</th><th>Maximum</th></tr></thead>
+ <tbody>@for(row of memoryRows(vm.latest);track row.label){<tr><td>{{row.label}}</td><td>{{row.used}}</td><td>{{row.committed}}</td><td>{{row.maximum}}</td></tr>}</tbody></table></div>
+ <dl><div><dt>Direct buffer memory</dt><dd>{{mib(vm.latest.directBufferUsedBytes ?? -1)}}</dd></div>
+ <div><dt>Direct buffer capacity</dt><dd>{{mib(vm.latest.directBufferCapacityBytes ?? -1)}}</dd></div>
+ <div><dt>Direct buffer count</dt><dd>{{(vm.latest.directBufferCount ?? -1) >= 0 ? vm.latest.directBufferCount : 'Unavailable'}}</dd></div></dl>
+ } @else {<p class="muted">No optional memory-pool metrics received from this JVM.</p>}
  <h3>Application operation metrics</h3>
- @if(vm.latest.schemaVersion===2){
+ @if(vm.latest.schemaVersion===2||vm.latest.schemaVersion===4){
  <div class="scroll"><table><caption>Process-lifetime aggregate metrics; latency percentiles are histogram ranges</caption>
  <thead><tr><th>Operation</th><th>Count</th><th>Errors</th><th>Mean (ms)</th><th>Max (ms)</th><th>p95 range</th></tr></thead>
  <tbody>@for(row of operationRows(vm.latest);track row.label){<tr><td>{{row.label}}</td><td>{{row.count}}</td><td>{{row.errors}}</td><td>{{row.meanMs}}</td><td>{{row.maxMs}}</td><td>{{row.p95}}</td></tr>}</tbody></table></div>
@@ -133,7 +142,7 @@ class ConsoleApp implements OnDestroy {
  readonly totalHeap=computed(()=>mib(this.fleet().reduce((sum,x)=>sum+x.latest.heapUsedBytes,0)));
  readonly threadCount=computed(()=>this.fleet().reduce((sum,x)=>sum+x.latest.liveThreads,0));
  readonly alertCount=computed(()=>this.fleet().reduce((sum,x)=>sum+alerts(x).length,0));
- readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;readonly operationRows=operationRows;
+ readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;readonly operationRows=operationRows;readonly memoryRows=memoryRows;
  private token='';private generation=0;private timer:ReturnType<typeof setInterval>|undefined;private controller:AbortController|undefined;
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}

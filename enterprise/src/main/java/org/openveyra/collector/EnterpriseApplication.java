@@ -379,6 +379,12 @@ final class JdbcFleetStore implements FleetStore {
                                     metric(payload, "heapMaxBytes"), metric(payload, "liveThreads"),
                                     metric(payload, "gcCollections"), metric(payload, "gcCollectionTimeMs"),
                                     metric(payload, "processCpuTimeNs"));
+                            long schemaVersion = metric(payload, "schemaVersion");
+                            if (schemaVersion == 3 || schemaVersion == 4) {
+                                Map<String, Long> memory = new HashMap<>();
+                                for (String field : Collector.MEMORY_FIELDS) memory.put(field, metric(payload, field));
+                                aggregate.addMemory(memory);
+                            }
                         } catch (IOException | IllegalArgumentException e) {
                             // Never emit a partial or malformed scrape if stored data is invalid.
                             throw new IllegalStateException("Stored telemetry is invalid");
