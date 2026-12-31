@@ -1,0 +1,94 @@
+package org.openveyra.ai;
+
+import org.openveyra.security.AuditLedger;
+import org.openveyra.security.FileVaultStore;
+import org.openveyra.security.HeadlessKeyFileProtector;
+import org.openveyra.security.LocalVault;
+
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Per-OS-user encrypted AI profiles. No credential import from args, environment or HTTP UI. */
+public final class AiProfileStore {
+    private static final String MODEL = "model";
+    private static final String KEY = "api-key";
+    private final Path root;
+
+    public record Profile(AiGateway.ProviderConfig config, LocalVault vault) {}
+
+    public AiProfileStore(Path root) {
+        this.root = root.toAbsolutePath().normalize();
+    }
+
+    public static AiGateway.ProviderConfig config(String provider, String model) {
+        var spec = ProviderCatalog.get(provider);
+        var config = new AiGateway.ProviderConfig(provider, spec.defaultEndpoint(), model,
+                spec.localOnly(), spec.localOnly() ? null : KEY, 512);
+        AiGateway.validateConfig(config);
+        return config;
+    }
+
+    public void configure(String provider, String model, char[] passphrase, char[] apiKey, AuditLedger audit) throws Exception {
+        var config = config(provider, model);
+        if (config.localOnly() ? apiKey != null : !validKey(apiKey))
+            throw new IllegalArgumentException("Invalid provider credential");
+        Path directory = root.resolve(provider);
+        Path keyFile = directory.resolve("master.key");
+        Path vaultFile = directory.resolve("profile.vault");
+        if (Files.exists(vaultFile, LinkOption.NOFOLLOW_LINKS) && !Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS))
+            throw new SecurityException("Profile master key unavailable");
+        try (var protector = new HeadlessKeyFileProtector(keyFile, passphrase)) {
+            var masterKey = protector.unlockOrCreate(true);
+            Path marker = directory.resolve("configuring");
+            Files.createFile(marker); // exclusive writer, never overwrite another process's marker
+            try {
+                FileVaultStore.restrictOwnerOnly(marker);
+                FileVaultStore store = new FileVaultStore(vaultFile);
+                LocalVault vault = Files.exists(vaultFile, LinkOption.NOFOLLOW_LINKS)
+                        ? verifiedVault(store, masterKey, provider, audit) : new LocalVault(masterKey, audit);
+                vault.putScoped(provider, MODEL, model.toCharArray());
+                Map<String, String> envelopes = new LinkedHashMap<>();
+                envelopes.put(provider + "/" + MODEL, vault.exportScopedSealed(provider, MODEL));
+                if (!config.localOnly()) {
+                    vault.putScoped(provider, KEY, apiKey);
+                    envelopes.put(provider + "/" + KEY, vault.exportScopedSealed(provider, KEY));
+                }
+                store.save(envelopes);
+            } finally {
+                Files.deleteIfExists(marker);
+            }
+        }
+    }
+
+    public Profile unlock(String provider, char[] passphrase, AuditLedger audit) throws Exception {
+        var spec = ProviderCatalog.get(provider);
+        if (!ProviderCatalog.supportsFixedEndpoint(provider)) throw new IllegalArgumentException("Unsupported provider");
+        Path directory = root.resolve(provider);
+        try (var protector = new HeadlessKeyFileProtector(directory.resolve("master.key"), passphrase)) {
+            var key = protector.unlock();
+            if (!Files.exists(directory.resolve("profile.vault"), LinkOption.NOFOLLOW_LINKS))
+                throw new SecurityException("Profile unavailable");
+            LocalVault vault = verifiedVault(new FileVaultStore(directory.resolve("profile.vault")), key, spec.id(), audit);
+            return new Profile(config(provider, vault.getScopedInternal(provider, MODEL)), vault);
+        }
+    }
+
+    private static LocalVault verifiedVault(FileVaultStore store, javax.crypto.SecretKey masterKey, String provider,
+                                             AuditLedger audit) throws Exception {
+        var expected = ProviderCatalog.get(provider).localOnly()
+                ? java.util.Set.of(provider + "/" + MODEL)
+                : java.util.Set.of(provider + "/" + MODEL, provider + "/" + KEY);
+        if (!store.loadRaw().keySet().equals(expected)) throw new SecurityException("Profile integrity refused");
+        // loadInto authenticates every scoped envelope before use.
+        return store.loadInto(masterKey, audit);
+    }
+
+    private static boolean validKey(char[] key) {
+        if (key == null || key.length == 0 || key.length > 4096) return false;
+        for (char c : key) if (c < '!' || c > '~') return false;
+        return true;
+    }
+}

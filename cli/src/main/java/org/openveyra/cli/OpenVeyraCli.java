@@ -82,7 +82,7 @@ public final class OpenVeyraCli {
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
         out.println("  update [--verify ...]  Verify signed update manifests or artifact digests");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
-        out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk)");
+        out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai)");
     }
 
     private static int handleVersion(boolean json, java.io.PrintStream out) {
@@ -494,7 +494,7 @@ public final class OpenVeyraCli {
 
     private static int handleManage(JdkManager manager, String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         if (args.length < 2) {
-            err.println("Usage: openveyra manage <recovery|license|jdk> [options]");
+            err.println("Usage: openveyra manage <recovery|license|jdk|ai> [options]");
             return 1;
         }
         String[] shifted = java.util.Arrays.copyOfRange(args, 1, args.length);
@@ -502,11 +502,43 @@ public final class OpenVeyraCli {
             case "recovery" -> handleRecovery(shifted, json, out, err);
             case "license" -> handleLicense(json, out);
             case "jdk" -> handleAdvancedJdk(manager, shifted, out);
+            case "ai" -> handleLocalAi(shifted, err);
             default -> {
                 err.println("Unknown manage subcommand: " + shifted[0]);
                 yield 1;
             }
         };
+    }
+
+    private static int handleLocalAi(String[] args, java.io.PrintStream err) {
+        try {
+            Path base = RuntimeIdentity.resolveInstallBase().toRealPath();
+            if (!managementRuntimeBundled(base)) {
+                err.println("AI configuration requires the installed management runtime.");
+                return 2;
+            }
+            Path jar = base.resolve("bin/openveyra-enterprise.jar").toRealPath();
+            if (!jar.startsWith(base) || !Files.isRegularFile(jar)) return 2;
+            String executable = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")
+                    ? "java.exe" : "java";
+            Path javaBinary = Path.of(System.getProperty("java.home"), "bin", executable).toRealPath();
+            if (!javaBinary.startsWith(base)) return 2;
+            var command = new java.util.ArrayList<String>();
+            command.add(javaBinary.toString());
+            command.add("-jar");
+            command.add(jar.toString());
+            command.add("--openveyra-local-ai");
+            command.addAll(java.util.Arrays.asList(args).subList(1, args.length));
+            // Only provider/model/signal identifiers are command arguments; secrets are
+            // requested by the child JVM directly from the console, with echo disabled.
+            return new ProcessBuilder(command).inheritIO().start().waitFor();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return 2;
+        } catch (Exception e) {
+            err.println("Installed AI command unavailable.");
+            return 2;
+        }
     }
 
     private static int handleAdvancedJdk(JdkManager manager, String[] args, java.io.PrintStream out) throws Exception {

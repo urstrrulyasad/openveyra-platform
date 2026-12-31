@@ -102,16 +102,12 @@ public final class AiGateway {
             return new TriageResult("deterministic-fallback", deterministicOrder, true, "credential transport denied");
         }
         if (!config.localOnly()) {
-            try {
-                for (InetAddress resolved : InetAddress.getAllByName(config.endpoint().getHost())) {
-                    ShieldEngine.ShieldEvent ssrf = shield.checkOutboundUri(config.endpoint(), resolved);
-                    if (!publicAddress(resolved) || ssrf.action() != ShieldEngine.Action.ALLOW) {
-                        audit.append(now.toEpochMilli(), config.providerId(), "AI_ENDPOINT", "DENY", "nonpublic or denied address");
-                        return new TriageResult("deterministic-fallback", deterministicOrder, true, "SSRF blocked");
-                    }
-                }
-            } catch (Exception e) {
-                return new TriageResult("deterministic-fallback", deterministicOrder, true, "endpoint validation failed");
+            // Check the configured host policy here. The only credential-bearing
+            // transport resolves once, rejects nonpublic addresses, and pins the socket.
+            if (!(transport instanceof HttpAiTransport)
+                    || shield.checkOutboundUri(config.endpoint(), null).action() != ShieldEngine.Action.ALLOW) {
+                audit.append(now.toEpochMilli(), config.providerId(), "AI_ENDPOINT", "DENY", "host or transport denied");
+                return new TriageResult("deterministic-fallback", deterministicOrder, true, "SSRF blocked");
             }
         }
 
@@ -222,10 +218,21 @@ public final class AiGateway {
     static boolean publicAddress(InetAddress address) {
         if (ShieldEngine.isDisallowedIp(address)) return false;
         byte[] b = address.getAddress();
-        if (b.length == 16) return (b[0] & 0xe0) == 0x20; // exclude ULA and non-global IPv6
+        if (b.length == 16) {
+            int first = b[0] & 255, second = b[1] & 255, third = b[2] & 255, fourth = b[3] & 255;
+            // Global unicast only; exclude special-assignment, documentation and 6to4 transition ranges.
+            return (first & 0xe0) == 0x20
+                    && !(first == 0x20 && second == 1 && (third < 2 || third == 0x0d && fourth == 0xb8))
+                    && !(first == 0x20 && second == 2)
+                    && !(first == 0x3f && second == 0xff && (third & 0xf0) == 0);
+        }
         if (b.length == 4) {
-            int first = b[0] & 255;
-            return first != 0 && first < 224;
+            int first = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
+            return first != 0 && first < 224
+                    && !(first == 192 && second == 0 && (third == 0 || third == 2))
+                    && !(first == 192 && second == 88 && third == 99)
+                    && !(first == 198 && (second == 18 || second == 19 || second == 51 && third == 100))
+                    && !(first == 203 && second == 0 && third == 113);
         }
         return false;
     }

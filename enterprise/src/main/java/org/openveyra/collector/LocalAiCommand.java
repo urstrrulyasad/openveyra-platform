@@ -1,0 +1,109 @@
+package org.openveyra.collector;
+
+import org.openveyra.ai.AiGateway;
+import org.openveyra.ai.AiProfileStore;
+import org.openveyra.ai.HttpAiTransport;
+import org.openveyra.ai.ProviderCatalog;
+import org.openveyra.security.AuditLedger;
+import org.openveyra.security.SentinelEngine;
+import org.openveyra.shield.ShieldEngine;
+
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.*;
+
+/** Optional interactive, OS-user-local CLI. It never starts the HTTP service or accepts arbitrary prompts. */
+final class LocalAiCommand {
+    private static final Set<String> SIGNALS = Set.of("heap_pressure", "deadlock", "thread_pressure",
+            "cpu_saturation", "high_gc", "allocation_pressure", "latency_regression", "pool_pressure", "vulnerability_review");
+
+    @FunctionalInterface interface SecretPrompt { char[] read(String label); }
+
+    static int main(String[] args) {
+        var terminal = System.console();
+        return run(args, Path.of(System.getProperty("user.home"), ".openveyra", "ai"),
+                terminal == null ? null : label -> terminal.readPassword("%s", label),
+                System.getenv(), System.out, System.err);
+    }
+
+    static int run(String[] args, Path profiles, SecretPrompt prompt, Map<String, String> env,
+                   PrintStream out, PrintStream err) {
+        char[] passphrase = null, confirmation = null, apiKey = null;
+        try {
+            if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
+                out.println("openveyra manage ai providers | configure <provider> <model> | triage <provider> <signal[,signal...]> [--allow-external]");
+                return 0;
+            }
+            if (args.length == 1 && "providers".equals(args[0])) {
+                for (var spec : ProviderCatalog.all().values())
+                    out.printf("%s\t%s\t%s%n", spec.id(), spec.localOnly() ? "loopback" : "external",
+                            ProviderCatalog.supportsFixedEndpoint(spec.id()) ? "adapter available (not live qualified)" : "not supported");
+                return 0;
+            }
+            boolean configure = args.length == 3 && "configure".equals(args[0]);
+            boolean triage = (args.length == 3 || args.length == 4 && "--allow-external".equals(args[3]))
+                    && "triage".equals(args[0]);
+            if (!configure && !triage) throw new IllegalArgumentException("Invalid command");
+            String provider = args[1];
+            var spec = ProviderCatalog.get(provider);
+            if (!ProviderCatalog.supportsFixedEndpoint(provider)) throw new IllegalArgumentException("Unsupported provider");
+            boolean banking = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_BANKING_MODE", "true"));
+            boolean disabled = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"));
+            if (disabled || !spec.localOnly() && (banking || triage && args.length != 4)) {
+                err.println("AI blocked by local policy. External invocation requires explicit opt-in and Banking Mode off.");
+                return 2;
+            }
+            List<AiGateway.Observation> observations = new ArrayList<>();
+            if (configure) {
+                AiProfileStore.config(provider, args[2]);
+            } else {
+                if (args[2].length() > 4096) throw new IllegalArgumentException("Invalid signals");
+                String[] signals = args[2].split(",", -1);
+                if (signals.length > AiGateway.MAX_OBSERVATIONS) throw new IllegalArgumentException("Too many signals");
+                for (String signal : signals) {
+                    if (!SIGNALS.contains(signal)) throw new IllegalArgumentException("Unapproved signal");
+                    observations.add(new AiGateway.Observation(observations.size() + 1, signal, Map.of()));
+                }
+            }
+            if (prompt == null) {
+                err.println("An interactive terminal is required for hidden credential input.");
+                return 2;
+            }
+            passphrase = prompt.read("Profile passphrase (12+ characters): ");
+            if (passphrase == null || passphrase.length < 12 || passphrase.length > 4096) return 2;
+            var store = new AiProfileStore(profiles);
+            var audit = new AuditLedger();
+            if (configure) {
+                confirmation = prompt.read("Confirm profile passphrase: ");
+                if (!Arrays.equals(passphrase, confirmation)) return 2;
+                if (!spec.localOnly()) apiKey = prompt.read("Provider API key: ");
+                store.configure(provider, args[2], passphrase, apiKey, audit);
+                out.println("Encrypted local AI profile saved. No provider call made.");
+                return 0;
+            }
+            var profile = store.unlock(provider, passphrase, audit);
+            var now = Instant.now();
+            var capability = spec.localOnly() ? SentinelEngine.Capability.INVOKE_LOCAL_AI : SentinelEngine.Capability.INVOKE_EXTERNAL_AI;
+            var token = new SentinelEngine.ScopedToken(UUID.randomUUID().toString(), "local-ai-cli",
+                    Set.of(capability), now.plusSeconds(30), UUID.randomUUID().toString(), 1);
+            var policy = new ShieldEngine.ShieldPolicy(ShieldEngine.Mode.PROTECT, Set.of(), Set.of(),
+                    Set.of(spec.defaultEndpoint().getHost()), Set.of(), profiles, false, false, 1);
+            var gateway = new AiGateway(new SentinelEngine(audit, banking), profile.vault(),
+                    new ShieldEngine(policy), audit, banking);
+            var result = gateway.triage(token, profile.config(), observations, new HttpAiTransport(), now);
+            out.println("Mode: " + result.mode());
+            out.println("Order: " + result.orderedIds().stream().map(id -> observations.get(id - 1).signal()).toList());
+            out.println("Reason: " + result.reason());
+            out.println("Advisory only; no changes applied.");
+            return result.usedFallback() ? 2 : 0;
+        } catch (Exception e) {
+            // Provider errors and invalid configuration may contain credentials; never echo them.
+            err.println("AI profile or command refused. Check provider, model, passphrase, permissions and local policy.");
+            return 2;
+        } finally {
+            for (char[] secret : new char[][]{passphrase, confirmation, apiKey})
+                if (secret != null) Arrays.fill(secret, '\0');
+        }
+    }
+}
