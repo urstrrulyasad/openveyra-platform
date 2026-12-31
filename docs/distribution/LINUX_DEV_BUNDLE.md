@@ -41,8 +41,11 @@ openveyra-21 doctor --json
 ```
 
 The installed CLI uses its private management runtime and selected service port.
-The package includes the optional systemd service; it does not automatically
-enable it or change the host's global Java selection.
+The package includes the optional systemd service and creates distinct random
+credentials in the root-owned private environment file if absent. It does not
+automatically start/enable the service or change the host's global Java
+selection. Start Studio only when needed, as described in
+[Linux service lifecycle](LINUX_SERVICE_LIFECYCLE.md).
 
 The expected development label is `DEV-FIXTURE-NOT-FOR-RELEASE`. A healthy
 doctor verifies layout and live runtime identity, not provenance or GPG

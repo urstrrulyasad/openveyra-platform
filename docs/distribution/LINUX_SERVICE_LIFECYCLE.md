@@ -3,12 +3,17 @@
 Each JDK-specific package uses its own system account (`openveyra-8`,
 `openveyra-11`, `openveyra-17`, `openveyra-21`, `openveyra-25`), port, unit,
 installation path and H2 data directory. Services bind to loopback by default.
-The installer never starts a new service before its credentials are configured.
+The installer generates separate strong local read and ingest credentials on a fresh install, but never starts or enables a service automatically.
 
-For a development JDK 21 installation, provision a root-owned, mode 0600
-`/etc/openveyra/jdk-21.env` containing distinct strong
-`OPENVEYRA_READ_TOKEN` and `OPENVEYRA_INGEST_TOKEN` values (do not commit them).
-Then use `sudo systemctl start openveyra-21` if the management service is wanted.
+For a development JDK 21 installation, the package provisions a root-owned,
+mode 0600 `/etc/openveyra/jdk-21.env` with distinct random
+`OPENVEYRA_READ_TOKEN` and `OPENVEYRA_INGEST_TOKEN` values if no file exists.
+Existing private files are preserved exactly; symlinks, linked files, unsafe
+ownership or permissions are refused. The default service policy is loopback
+and Banking Mode. To use Studio, run `sudo systemctl start openveyra-21` and
+`openveyra-21 studio`. Read the private environment file using an authorized
+local editor (e.g. `sudoedit /etc/openveyra/jdk-21.env`) and enter only its
+read token into Studio. Never commit or log credentials.
 Ordinary bundled Java execution does not require the service.
 
 Upgrade or reinstall stops only the selected service. After review of the new
