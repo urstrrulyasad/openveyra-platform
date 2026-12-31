@@ -18,6 +18,7 @@ fi
 PKG_NAME="openveyra-${JDK_MAJOR}"
 INSTALL_DIR="/opt/openveyra/jdk-${JDK_MAJOR}"
 DATA_DIR="/var/lib/openveyra/jdk-${JDK_MAJOR}"
+SERVICE_USER="openveyra-${JDK_MAJOR}"
 STAGE="$ROOT/target/deb-stage/${PKG_NAME}_${VERSION}_amd64"
 OUT="$OUT_DIR/${PKG_NAME}_${VERSION}_amd64.deb"
 
@@ -73,16 +74,22 @@ After=network.target
 
 [Service]
 Type=simple
-User=openveyra
-Group=openveyra
+User=${SERVICE_USER}
+Group=${SERVICE_USER}
 WorkingDirectory=${DATA_DIR}
 Environment=OPENVEYRA_BIND_ADDRESS=127.0.0.1
 Environment=OPENVEYRA_PORT=${DEFAULT_PORT}
-EnvironmentFile=-/etc/openveyra/jdk-${JDK_MAJOR}.env
+EnvironmentFile=/etc/openveyra/jdk-${JDK_MAJOR}.env
 ExecStart=${JAVA_LAUNCHER} -Dopenveyra.home=${INSTALL_DIR} -jar ${INSTALL_DIR}/bin/openveyra-enterprise.jar
 Restart=on-failure
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=${DATA_DIR}
@@ -103,16 +110,50 @@ Description: OpenVeyra JDK ${JDK_MAJOR} development fixture (${LABEL})
  Not qualified for production distribution.
 EOF
 
+# Never silently start a service before the operator has configured credentials.
+# Service identities are unique per JDK major, so one collector cannot read another's state.
 cat > "$STAGE/DEBIAN/postinst" <<EOF
 #!/usr/bin/env bash
 set -e
-if ! id -u openveyra >/dev/null 2>&1; then
-  useradd --system --no-create-home --shell /usr/sbin/nologin openveyra
+if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
-chown -R openveyra:openveyra "${DATA_DIR}"
+test -d "${DATA_DIR}" && test ! -L "${DATA_DIR}"
+# Old shared-account development fixtures require explicit, backed-up migration.
+if [ -d "${DATA_DIR}/data" ] && [ "\$(stat -c %U "${DATA_DIR}/data")" != "${SERVICE_USER}" ]; then
+  echo "Existing data needs a backed-up service-account migration before configuring this package." >&2
+  exit 1
+fi
+chown --no-dereference "${SERVICE_USER}:${SERVICE_USER}" "${DATA_DIR}"
 chmod 0750 "${DATA_DIR}"
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+fi
 EOF
-chmod 0755 "$STAGE/DEBIAN/postinst"
+cat > "$STAGE/DEBIAN/prerm" <<EOF
+#!/usr/bin/env bash
+set -e
+if [ -d /run/systemd/system ]; then
+  case "\$1" in
+    remove|upgrade|deconfigure)
+      systemctl stop "openveyra-${JDK_MAJOR}.service"
+      if [ "\$1" = remove ]; then
+        systemctl disable "openveyra-${JDK_MAJOR}.service" >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
+fi
+EOF
+cat > "$STAGE/DEBIAN/postrm" <<'EOF'
+#!/usr/bin/env bash
+set -e
+# Leave the JDK-specific database, credentials, and account for explicit recovery.
+# Avoid automatic destruction even on purge.
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+fi
+EOF
+chmod 0755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/prerm" "$STAGE/DEBIAN/postrm"
 
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"
 echo "Built $OUT"
