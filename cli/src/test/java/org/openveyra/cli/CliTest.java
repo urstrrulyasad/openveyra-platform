@@ -204,4 +204,20 @@ class CliTest {
         assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "license", "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"essentialSecurityAllowed\":true"));
     }
+    @Test
+    void studioUsesInstalledPortAndRejectsUrlInjection() {
+        assertEquals(18088, OpenVeyraCli.studioPort(null, null, "18088"));
+        assertEquals(18017, OpenVeyraCli.studioPort(null, "18017", "18021"));
+        assertEquals(18025, OpenVeyraCli.studioPort("18025", "18017", "18021"));
+        assertEquals(8080, OpenVeyraCli.studioPort(null, null, null));
+        for (String invalid : List.of("0", "65536", "8080/example", "80@evil.example", "-1", "")) {
+            assertThrows(IllegalArgumentException.class, () -> OpenVeyraCli.studioPort(invalid, null, null));
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        assertEquals(0, OpenVeyraCli.run(new String[]{"studio", "--port", "18021", "--no-browser"}, out, out));
+        assertTrue(bytes.toString(StandardCharsets.UTF_8).contains("http://127.0.0.1:18021/console/index.html"));
+        assertEquals(2, OpenVeyraCli.run(new String[]{"studio", "--port", "8080@example.invalid", "--no-browser"}, out, out));
+    }
+
 }
