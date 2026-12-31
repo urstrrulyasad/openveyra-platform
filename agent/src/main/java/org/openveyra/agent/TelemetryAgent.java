@@ -3,6 +3,7 @@ package org.openveyra.agent;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.*;
 import java.net.URI;
+import java.net.ProxySelector;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
@@ -11,11 +12,60 @@ import java.nio.file.attribute.*;
 import java.security.MessageDigest;
 import java.io.InputStream;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.management.ObjectName;
 import javax.management.openmbean.CompositeData;
 
 public final class TelemetryAgent {
     private TelemetryAgent() {}
+
+    /** Local, immutable delivery-health snapshot; never includes endpoints or credentials. */
+    public record Health(long sentCount, long failureCount, int lastStatusCode, long lastSuccessEpochMs) {}
+    private static final AtomicReference<Health> HEALTH = new AtomicReference<>(new Health(0, 0, 0, 0));
+
+    public static Health health() { return HEALTH.get(); }
+
+    static void recordOutcome(int status, long nowMs) {
+        HEALTH.updateAndGet(old -> status >= 200 && status < 300
+                ? new Health(old.sentCount() + 1, old.failureCount(), status, nowMs)
+                : new Health(old.sentCount(), old.failureCount() + 1, status, old.lastSuccessEpochMs()));
+    }
+
+    static HttpClient newClient(URI uri) {
+        var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+                .followRedirects(HttpClient.Redirect.NEVER);
+        // Never route a cleartext localhost bearer credential via a user/system proxy.
+        if ("http".equalsIgnoreCase(uri.getScheme())) builder.proxy(ProxySelector.of(null));
+        return builder.build();
+    }
+
+    static int sendOnce(HttpClient client, URI uri, String token, String payload) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofSeconds(3))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.ofString(payload)).build();
+            // No response content is needed. Close immediately rather than waiting
+            // for a potentially unbounded response body from a faulty collector.
+            var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            int status = response.statusCode();
+            try (InputStream ignored = response.body()) {
+                // The body is never read.
+            } catch (java.io.IOException ignored) {
+                // Response status already received; closing an unused body is best effort.
+            }
+            recordOutcome(status, System.currentTimeMillis());
+            return status;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            recordOutcome(0, System.currentTimeMillis());
+            return 0;
+        } catch (Exception ignored) {
+            recordOutcome(0, System.currentTimeMillis());
+            return 0;
+        }
+    }
 
     public static void premain(String args, Instrumentation instrumentation) {
         // Fail open: instrumentation must never prevent the host JVM from starting.
@@ -31,9 +81,7 @@ public final class TelemetryAgent {
             }
             int interval = parseInterval(System.getenv("OPENVEYRA_INTERVAL_SECONDS"));
             String id = UUID.randomUUID().toString();
-            HttpClient client = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(2))
-                    .followRedirects(HttpClient.Redirect.NEVER).build();
+            HttpClient client = newClient(uri);
             ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "openveyra-telemetry");
                 t.setDaemon(true);
@@ -41,16 +89,10 @@ public final class TelemetryAgent {
             });
             scheduler.scheduleWithFixedDelay(() -> {
                 try {
-                    HttpRequest request = HttpRequest.newBuilder(uri)
-                        .timeout(Duration.ofSeconds(3))
-                        .header("Content-Type", "application/json")
-                        .header("Authorization", "Bearer " + token)
-                        .POST(HttpRequest.BodyPublishers.ofString(sample(id))).build();
-                    client.send(request, HttpResponse.BodyHandlers.discarding());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (Exception ignored) {
-                    // No logging of URLs, payloads, tokens or unbounded retry queues.
+                    sendOnce(client, uri, token, sample(id));
+                } catch (Exception | LinkageError ignored) {
+                    // A failed sample must not cancel future scheduled sends.
+                    recordOutcome(0, System.currentTimeMillis());
                 }
             }, 0, interval, TimeUnit.SECONDS);
             Runtime.getRuntime().addShutdownHook(new Thread(scheduler::shutdownNow,

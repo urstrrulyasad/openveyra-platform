@@ -10,6 +10,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,7 +65,16 @@ class Java8TelemetryAgentTest {
             }
         });
         server.start();
+        final ProxySelector previous = ProxySelector.getDefault();
+        final AtomicInteger proxyRequests = new AtomicInteger();
         try {
+            ProxySelector.setDefault(new ProxySelector() {
+                @Override public List<Proxy> select(URI uri) {
+                    proxyRequests.incrementAndGet();
+                    return Collections.singletonList(new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)));
+                }
+                @Override public void connectFailed(URI uri, SocketAddress address, IOException error) {}
+            });
             String id = UUID.randomUUID().toString();
             String payload = Java8TelemetryAgent.sample(id);
             int code = Java8TelemetryAgent.sendOnce(
@@ -74,7 +89,9 @@ class Java8TelemetryAgentTest {
             assertEquals(1L, Java8TelemetryAgent.sentCount());
             assertEquals(0L, Java8TelemetryAgent.failureCount());
             assertTrue(Java8TelemetryAgent.lastSuccessEpochMs() > 0);
+            assertEquals(0, proxyRequests.get());
         } finally {
+            ProxySelector.setDefault(previous);
             server.stop(0);
         }
     }

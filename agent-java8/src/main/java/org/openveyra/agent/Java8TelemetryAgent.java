@@ -10,6 +10,7 @@ import java.lang.management.MemoryUsage;
 import java.lang.management.RuntimeMXBean;
 import java.lang.management.ThreadMXBean;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -83,7 +84,11 @@ public final class Java8TelemetryAgent {
             scheduler.scheduleWithFixedDelay(new Runnable() {
                 @Override
                 public void run() {
-                    sendOnce(uri, token, sample(id));
+                    try {
+                        sendOnce(uri, token, sample(id));
+                    } catch (Exception | LinkageError ignored) {
+                        recordOutcome(0, System.currentTimeMillis());
+                    }
                 }
             }, 0, interval, TimeUnit.SECONDS);
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
@@ -100,7 +105,10 @@ public final class Java8TelemetryAgent {
     static int sendOnce(URI uri, String token, String payload) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) uri.toURL().openConnection();
+            // Cleartext telemetry is accepted only for loopback endpoints.
+            // Bypass any global/system proxy for this local bearer credential.
+            conn = (HttpURLConnection) ("http".equalsIgnoreCase(uri.getScheme())
+                    ? uri.toURL().openConnection(Proxy.NO_PROXY) : uri.toURL().openConnection());
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(2000);
             conn.setReadTimeout(3000);
