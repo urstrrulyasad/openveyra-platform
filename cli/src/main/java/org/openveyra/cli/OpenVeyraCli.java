@@ -14,8 +14,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Simple, optional post-installation OpenVeyra CLI (pure Java, zero Python required).
@@ -274,43 +272,55 @@ public final class OpenVeyraCli {
         }
         SbomScanner.Bom bom = SbomScanner.scanJar(Path.of(file));
         String osvDbPath = optionValue(args, "--osv-db", null);
-        boolean osvLoaded = false;
-        List<String> findings = new ArrayList<>();
-        String vulnNote;
-        if (osvDbPath != null && !osvDbPath.isBlank()) {
-            Path db = Path.of(osvDbPath);
-            if (!Files.isRegularFile(db)) {
-                err.println("OSV database file not found: " + osvDbPath);
+        long dbFlags = java.util.Arrays.stream(args).filter("--osv-db"::equals).count();
+        if (dbFlags > 1 || (dbFlags == 1 && (osvDbPath == null || osvDbPath.isBlank() || osvDbPath.startsWith("--")))) {
+            err.println("Supply an offline advisory JSON file after --osv-db.");
+            return 2;
+        }
+        OfflineOsvScanner.Result result = null;
+        if (osvDbPath != null) {
+            try {
+                result = OfflineOsvScanner.scan(bom, Path.of(osvDbPath));
+            } catch (java.io.IOException | IllegalArgumentException e) {
+                err.println("Offline vulnerability scan refused: " + e.getMessage());
                 return 2;
             }
-            String dbContent = Files.readString(db, StandardCharsets.UTF_8);
-            osvLoaded = true;
-            for (SbomScanner.Component c : bom.components()) {
-                Matcher m = Pattern.compile(Pattern.quote(c.bomRef()) + "\\s*\"\\s*:\\s*\"([^\"]+)\"").matcher(dbContent);
-                if (m.find()) {
-                    findings.add(c.bomRef() + " -> " + m.group(1));
-                }
-            }
-            vulnNote = findings.isEmpty() ? "Matched against supplied offline OSV DB; 0 matches found"
-                    : findings.size() + " vulnerability matches found in supplied offline OSV DB";
-        } else {
-            vulnNote = "SBOM inventory only; NO offline OSV vulnerability database supplied (--osv-db). Zero warnings does NOT mean zero vulnerabilities.";
         }
+        boolean evaluated = result != null;
+        List<String> findings = evaluated ? result.findings() : List.of();
+        List<String> reviews = evaluated ? result.requiresReview() : List.of();
+        boolean complete = evaluated && result.coverageComplete() && bom.warnings().isEmpty();
+        String note = evaluated
+                ? "Offline supplied dataset only; unmatched does not imply safe. Inventory is not runtime reachability."
+                : "SBOM inventory only; no offline advisory dataset supplied. Zero findings does not mean zero vulnerabilities.";
         if (json) {
-            StringBuilder fb = new StringBuilder("[");
-            for (int i = 0; i < findings.size(); i++) {
-                if (i > 0) fb.append(',');
-                fb.append('"').append(esc(findings.get(i))).append('"');
-            }
-            fb.append(']');
-            out.printf("{\"sbomInventory\":%s,\"vulnerabilityScan\":{\"osvDatabaseLoaded\":%s,\"vulnerabilitiesEvaluated\":%s,\"findingsCount\":%d,\"findings\":%s,\"note\":\"%s\"}}%n",
-                    bom.toCycloneDxJson(), osvLoaded, osvLoaded, findings.size(), fb, esc(vulnNote));
+            out.printf("{\"sbomInventory\":%s,\"vulnerabilityScan\":{\"osvDatabaseLoaded\":%s,"
+                            + "\"vulnerabilitiesEvaluated\":%s,\"format\":\"%s\",\"advisoryCount\":%d,"
+                            + "\"knownCoordinates\":%d,\"unidentifiedComponents\":%d,\"coverageCompleteForSuppliedData\":%s,"
+                            + "\"findingsCount\":%d,\"findings\":%s,\"requiresReviewCount\":%d,\"requiresReview\":%s,"
+                            + "\"inventoryWarningCount\":%d,\"note\":\"%s\"}}%n",
+                    bom.toCycloneDxJson(), evaluated, evaluated, evaluated ? result.format() : "none",
+                    evaluated ? result.advisoryCount() : 0, evaluated ? result.knownCoordinates() : 0,
+                    evaluated ? result.unidentifiedComponents() : 0, complete,
+                    findings.size(), jsonStrings(findings), reviews.size(), jsonStrings(reviews), bom.warnings().size(), esc(note));
         } else {
             out.printf("SBOM inventory    : %s (%d components, %d dependency sets, %d scan warnings)%n",
                     file, bom.components().size(), bom.dependencies().size(), bom.warnings().size());
-            out.printf("Vulnerability scan: evaluated=%s, findings=%d (%s)%n", osvLoaded, findings.size(), vulnNote);
+            out.printf("Vulnerability scan: evaluated=%s, findings=%d, requires review=%d, coverage complete=%s%n",
+                    evaluated, findings.size(), reviews.size(), complete);
+            if (evaluated) out.printf("Advisory dataset  : %s (%d active advisories, %d unidentified components)%n",
+                    result.format(), result.advisoryCount(), result.unidentifiedComponents());
+            findings.forEach(f -> out.println("  FINDING: " + f));
+            reviews.forEach(r -> out.println("  REVIEW: " + r));
+            out.println(note);
         }
-        return findings.isEmpty() ? 0 : 3;
+        if (!findings.isEmpty()) return 3;
+        return evaluated && !complete ? 2 : 0;
+    }
+
+    private static String jsonStrings(List<String> values) {
+        return values.stream().map(v -> "\"" + esc(v) + "\"")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
     }
 
     private static int handleOptimize(String[] args, boolean json, java.io.PrintStream out) {
@@ -571,7 +581,6 @@ public final class OpenVeyraCli {
     }
 
     private static String esc(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+        return s == null ? "" : SbomScanner.esc(s);
     }
 }

@@ -29,6 +29,8 @@ import java.util.zip.ZipInputStream;
 public final class SbomScanner {
     private static final int MAX_DEPTH = 2;
     private static final int MAX_NESTED_COUNT = 512;
+    private static final int MAX_ROOT_BYTES = 128 * 1024 * 1024;
+    private static final long MAX_INFLATED_BYTES = 512L * 1024 * 1024;
     private static final long MAX_NESTED_BYTES = 64L * 1024 * 1024;
     private static final long MAX_TOTAL_BYTES = 256L * 1024 * 1024;
     private static final int MAX_METADATA_BYTES = 16 * 1024;
@@ -84,8 +86,14 @@ public final class SbomScanner {
         Map<String, Component> components = new LinkedHashMap<>();
         Map<String, Set<String>> deps = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
-        long[] budget = new long[]{0L, 0L}; // [count, bytes]
-        byte[] raw = Files.readAllBytes(jarPath);
+        long[] budget = new long[]{0L, 0L, 0L}; // nested count, nested compressed bytes, total inflated bytes
+        if (!Files.isRegularFile(jarPath) || Files.size(jarPath) > MAX_ROOT_BYTES)
+            throw new IOException("Missing or oversized application archive");
+        byte[] raw;
+        try (InputStream in = Files.newInputStream(jarPath)) {
+            raw = readBounded(in, MAX_ROOT_BYTES);
+        }
+        if (raw == null) throw new IOException("Application archive exceeds size limit");
         scanZipBytes(raw, jarPath.getFileName().toString(), components, deps, warnings, budget, 0);
         return new Bom(new ArrayList<>(components.values()), deps, warnings);
     }
@@ -100,7 +108,18 @@ public final class SbomScanner {
             int depth) throws IOException {
         List<String> ownRefs = new ArrayList<>();
         List<String> nestedRefs = new ArrayList<>();
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+        if (zipBytes.length < 4 || zipBytes[0] != 'P' || zipBytes[1] != 'K'
+                || !((zipBytes[2] == 3 && zipBytes[3] == 4) || (zipBytes[2] == 5 && zipBytes[3] == 6)))
+            throw new IOException("Invalid application archive");
+        // ZipInputStream may inflate skipped entries while advancing; count those bytes too.
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes)) {
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len);
+                if (n > 0 && (budget[2] += n) > MAX_INFLATED_BYTES)
+                    throw new IOException("Application archive expansion limit exceeded");
+                return n;
+            }
+        }) {
             ZipEntry entry;
             int entries = 0;
             while ((entry = zis.getNextEntry()) != null) {
@@ -123,8 +142,14 @@ public final class SbomScanner {
                         String purl = "pkg:maven/" + g + "/" + a + "@" + v;
                         components.putIfAbsent(purl, new Component(purl, "library", g, a, v, null));
                         ownRefs.add(purl);
+                    } else {
+                        warnings.add("Unrecognized Maven metadata");
                     }
-                } else if (depth < MAX_DEPTH && name.endsWith(".jar") && isNestedLib(name)) {
+                } else if (name.endsWith(".jar") && isNestedLib(name)) {
+                    if (depth >= MAX_DEPTH) {
+                        warnings.add("Nested archive depth limit reached");
+                        continue;
+                    }
                     if (budget[0] >= MAX_NESTED_COUNT || budget[1] >= MAX_TOTAL_BYTES) {
                         warnings.add("Nested archive budget reached");
                         continue;
@@ -146,6 +171,7 @@ public final class SbomScanner {
             String ref = "urn:sha256:" + sha;
             components.putIfAbsent(ref, new Component(ref, "file", null, displayName, null, sha));
             ownRefs.add(ref);
+            warnings.add("Archive lacks recognized Maven coordinates");
         }
         if (!nestedRefs.isEmpty()) {
             deps.computeIfAbsent(ownRefs.get(0), k -> new TreeSet<>()).addAll(nestedRefs);
@@ -153,38 +179,9 @@ public final class SbomScanner {
         return ownRefs;
     }
 
-    /** Maven/SemVer-compatible numeric/qualifier comparator returning -1, 0, or 1. */
+    /** Orders supported Maven numeric and standard qualifier forms; rejects ambiguous forms. */
     public static int compareVersions(String left, String right) {
-        String[] lp = left.toLowerCase().split("[._-]");
-        String[] rp = right.toLowerCase().split("[._-]");
-        int max = Math.max(lp.length, rp.length);
-        for (int i = 0; i < max; i++) {
-            String a = i < lp.length ? lp[i] : "0";
-            String b = i < rp.length ? rp[i] : "0";
-            boolean aNum = a.chars().allMatch(Character::isDigit);
-            boolean bNum = b.chars().allMatch(Character::isDigit);
-            if (aNum && bNum) {
-                int cmp = Integer.compare(Integer.parseInt(a), Integer.parseInt(b));
-                if (cmp != 0) return cmp;
-            } else {
-                int cmp = Integer.compare(qualifierRank(a), qualifierRank(b));
-                if (cmp != 0) return cmp;
-                cmp = a.compareTo(b);
-                if (cmp != 0) return cmp;
-            }
-        }
-        return 0;
-    }
-
-    private static int qualifierRank(String token) {
-        if (token.startsWith("alpha") || token.equals("a")) return 0;
-        if (token.startsWith("beta") || token.equals("b")) return 1;
-        if (token.startsWith("milestone") || token.equals("m")) return 2;
-        if (token.startsWith("rc") || token.startsWith("cr")) return 3;
-        if (token.equals("snapshot")) return 4;
-        if (token.equals("0") || token.equals("ga") || token.equals("final") || token.equals("release")) return 5;
-        if (token.startsWith("sp")) return 6;
-        return 5;
+        return OsvVersionOrder.maven(left, right);
     }
 
     private static boolean isNestedLib(String name) {
@@ -207,7 +204,14 @@ public final class SbomScanner {
         }
     }
 
-    private static String esc(String s) {
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    static String esc(String s) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') out.append('\\').append(c);
+            else if (c < 32) out.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int)c));
+            else out.append(c);
+        }
+        return out.toString();
     }
 }
