@@ -45,4 +45,4 @@ the source pins and SHA-256, preserves the corresponding source and upstream
 notices for both the application JDK and the private management runtime, and
 records SHA-256 for every packaged file. Missing, ambiguous or modified inputs
 fail the job. The Linux candidate workflow uses the same collector and staging
-rule. A new successful workflow run is required before claiming final artifacts.
+rule. The corrected [run 52925393419](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52925393419) passed all five native Windows source-build and MSI/EXE package jobs, including final collection and upload. Its ten retained artifacts contain five source/runtime bundles and five native installer bundles. These are unsigned engineering previews; neither a qualified production release nor full Java compatibility certification is claimed.
