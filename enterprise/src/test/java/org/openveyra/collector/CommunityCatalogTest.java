@@ -22,4 +22,17 @@ class CommunityCatalogTest {
         assertEquals(9, controller.agents().size());
         assertTrue(controller.agents().stream().allMatch(agent -> "Community".equals(agent.get("edition"))));
     }
+    @Test
+    void providerCatalogNeverClaimsCredentialsOrLiveQualification() {
+        ShieldEngine shield = new ShieldEngine(ShieldEngine.ShieldPolicy.bankingDefault(Path.of(".")));
+        PlatformController controller = new PlatformController(null,
+                new MockEnvironment().withProperty("OPENVEYRA_BANKING_MODE", "true"),
+                shield, new ShieldHttpFilter(shield));
+        var providers = controller.aiProviders();
+        assertEquals(14, providers.size());
+        assertEquals(11, providers.stream().filter(p -> Boolean.TRUE.equals(p.get("supportsFixedEndpoint"))).count());
+        assertEquals(11, providers.stream().filter(p -> Boolean.TRUE.equals(p.get("blockedByBankingMode"))).count());
+        assertTrue(providers.stream().allMatch(p -> Boolean.FALSE.equals(p.get("configured"))
+                && Boolean.FALSE.equals(p.get("liveQualified"))));
+    }
 }

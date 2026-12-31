@@ -7,7 +7,7 @@ import type {Instance} from './metrics';
 type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;capabilities:string[]}
-interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean}
+interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
 interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
 interface Overview {product:string;storageEngine:string;bankingMode:boolean;discoveredJdks:number;registeredAgents:number;approvedAiProviders:number;sentinelKillSwitchActive:boolean;sentinelAuditIntegrityOk:boolean;shieldMode:string}
 
@@ -88,9 +88,9 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }
 
  @if(tab()==='ai'){
- <section class="detail"><h2>Approved BYOAI Providers</h2>
+ <section class="detail"><h2>AI Provider Catalog</h2>
  <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Banking Mode</th></tr></thead><tbody>
- @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked':'Allowed'}}</td></tr>}
+ @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Adapter pending':p.configured?'Configured':'Not configured'}}</td></tr>}
  @empty {<tr><td colspan="4">No providers loaded.</td></tr>}
  </tbody></table></div></section>
  }

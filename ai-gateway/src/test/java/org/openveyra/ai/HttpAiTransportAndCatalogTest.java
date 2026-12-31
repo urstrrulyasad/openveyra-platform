@@ -56,7 +56,7 @@ class HttpAiTransportAndCatalogTest {
             try {
                 switch (mode.get()) {
                     case "ok" -> {
-                        byte[] out = "{\"orderedObservationIds\":[2,1]}".getBytes(StandardCharsets.UTF_8);
+                        byte[] out = "{\"done\":true,\"done_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"orderedObservationIds\\\":[2,1]}\"}}".getBytes(StandardCharsets.UTF_8);
                         ex.sendResponseHeaders(200, out.length);
                         ex.getResponseBody().write(out);
                     }

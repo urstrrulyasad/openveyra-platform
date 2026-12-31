@@ -211,7 +211,7 @@ public final class AiGateway {
         } else {
             // Resource-specific endpoints need an explicit future approval and
             // connection-pinning mechanism; placeholders are not approved destinations.
-            if (Set.of("azure-openai", "aws-bedrock", "custom-openai-compatible").contains(c.providerId())
+            if (!ProviderCatalog.supportsFixedEndpoint(c.providerId())
                     || !"https".equals(uri.getScheme()) || !spec.defaultEndpoint().equals(uri)
                     || c.vaultSecretName() == null || !c.vaultSecretName().matches("[A-Za-z0-9_.-]{1,128}"))
                 throw new IllegalArgumentException("External provider configuration denied");

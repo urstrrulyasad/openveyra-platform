@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "514ea99fa33bcb479cb9c3f7b8dc1a68518d6624",
+  "auditedCommit": "ca3f9c3d36935cb5665a78fb9c1d44c16b68e636",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -812,9 +812,9 @@
       "acceptanceCriteria": "Works 100% offline; Banking Mode blocks external providers; zero raw secrets/dumps leave gateway; all responses schema-validated.",
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
-      "performanceImpact": "Async only — zero sync request-path impact.",
-      "evidence": "Existing mock loopback prototype. Gateway hardening added fixed catalog origins, literal loopback, safe signal-only observations, no proxy or redirects, credential transport checks, streaming 64 KiB cap and response deadline, strict permutation parser. Local source compile and 9 real mock HTTP boundary checks passed; Maven CI pending. Provider-specific API envelope/auth adapters not live-qualified.",
-      "blockers": "Actual provider-specific request/response envelopes, resource-specific endpoint/auth policies, DNS connection-pinning, secure provider configuration, live commercial/Ollama evaluation.",
+      "performanceImpact": "Async only \u2014 zero sync request-path impact.",
+      "evidence": "PR #59 merged after full foundation run 52965002163 and all five-JDK registry/installers checks 52965002156 passed. Gateway fixed origins, literal loopback, signal allowlist, no arbitrary credential transport, no redirects/proxy, 64 KiB streaming cap/deadline and strict permutation verified. Follow-on codecs for OpenAI-compatible, Anthropic and Ollama wire messages and ordinal ID remap implemented; fixture CI pending. Catalog distinguishes codec support from configuration/live qualification.",
+      "blockers": "Secure admin credential provisioning, resource-specific Azure/Bedrock/custom endpoint/auth policies, DNS connection-pinning, billing/concurrency controls, live commercial/Ollama evaluation.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
