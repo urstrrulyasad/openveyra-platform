@@ -52,13 +52,14 @@ public final class LocalVault {
     }
 
     public static SecretKey deriveKey(char[] passphrase, byte[] salt) throws GeneralSecurityException {
-        if (passphrase == null || passphrase.length < 12) {
+        if (passphrase == null || passphrase.length < 12 || passphrase.length > 4096 || salt == null || salt.length < SALT_BYTES || salt.length > 64) {
             throw new IllegalArgumentException("Passphrase must be at least 12 characters");
         }
         PBEKeySpec spec = new PBEKeySpec(passphrase, salt, PBKDF2_ITERATIONS, 256);
         try {
             byte[] encoded = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-            return new SecretKeySpec(encoded, "AES");
+            try { return new SecretKeySpec(encoded, "AES"); }
+            finally { Arrays.fill(encoded, (byte) 0); }
         } finally {
             spec.clearPassword();
         }
@@ -68,9 +69,9 @@ public final class LocalVault {
         putScoped("default", name, secret);
     }
 
-    public void putScoped(String scope, String name, char[] secret) throws GeneralSecurityException {
+    public synchronized void putScoped(String scope, String name, char[] secret) throws GeneralSecurityException {
         String keyId = scopedKey(scope, name);
-        if (secret == null) {
+        if (secret == null || secret.length > 16_000) {
             throw new IllegalArgumentException("Secret required");
         }
         encryptAndStore(keyId, masterKey, secret);
@@ -82,7 +83,7 @@ public final class LocalVault {
         return getScopedInternal("default", name);
     }
 
-    public String getScopedInternal(String scope, String name) throws GeneralSecurityException {
+    public synchronized String getScopedInternal(String scope, String name) throws GeneralSecurityException {
         String keyId = scopedKey(scope, name);
         byte[] packed = encryptedStore.get(keyId);
         if (packed == null || packed.length <= IV_BYTES) {
@@ -101,11 +102,16 @@ public final class LocalVault {
         }
         Map<String, byte[]> reencrypted = new ConcurrentHashMap<>();
         for (Map.Entry<String, byte[]> entry : encryptedStore.entrySet()) {
-            char[] plain = decrypt(entry.getKey(), masterKey, entry.getValue()).toCharArray();
+            byte[] bytes = decryptBytes(entry.getKey(), masterKey, entry.getValue());
+            java.nio.CharBuffer decoded = StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(bytes));
+            char[] plain = new char[decoded.remaining()];
+            decoded.get(plain);
             try {
                 reencrypted.put(entry.getKey(), encrypt(entry.getKey(), newMasterKey, plain));
             } finally {
+                Arrays.fill(bytes, (byte)0);
                 Arrays.fill(plain, '\0');
+                if (decoded.hasArray()) Arrays.fill(decoded.array(), '\0');
             }
         }
         encryptedStore.clear();
@@ -118,7 +124,7 @@ public final class LocalVault {
         return exportScopedSealed("default", name);
     }
 
-    public String exportScopedSealed(String scope, String name) {
+    public synchronized String exportScopedSealed(String scope, String name) {
         byte[] packed = encryptedStore.get(scopedKey(scope, name));
         if (packed == null) {
             throw new IllegalArgumentException("Unknown secret");
@@ -130,22 +136,31 @@ public final class LocalVault {
         importScopedSealed("default", name, envelope);
     }
 
-    public void importScopedSealed(String scope, String name, String envelope) {
+    public synchronized void importScopedSealed(String scope, String name, String envelope) {
         if (envelope == null || !envelope.startsWith(ENVELOPE_PREFIX) || envelope.length() > MAX_SEALED_LENGTH) {
             throw new IllegalArgumentException("Unsupported or oversized sealed vault envelope");
         }
         byte[] decoded = Base64.getDecoder().decode(envelope.substring(ENVELOPE_PREFIX.length()));
-        if (decoded.length <= IV_BYTES) {
+        if (decoded.length < IV_BYTES + TAG_BITS / 8) {
             throw new IllegalArgumentException("Invalid sealed ciphertext");
         }
         encryptedStore.put(scopedKey(scope, name), decoded);
+    }
+
+    /** Verify ciphertext authentication before exposing a reloaded vault. */
+    synchronized void verifyScopedSealed(String scope, String name) throws GeneralSecurityException {
+        String keyId = scopedKey(scope, name);
+        byte[] packed = encryptedStore.get(keyId);
+        if (packed == null) throw new GeneralSecurityException("Secret unavailable");
+        byte[] plaintext = decryptBytes(keyId, masterKey, packed);
+        Arrays.fill(plaintext, (byte) 0);
     }
 
     public void delete(String name) {
         deleteScoped("default", name);
     }
 
-    public void deleteScoped(String scope, String name) {
+    public synchronized void deleteScoped(String scope, String name) {
         byte[] removed = encryptedStore.remove(scopedKey(scope, name));
         if (removed != null) {
             Arrays.fill(removed, (byte) 0);
@@ -167,7 +182,10 @@ public final class LocalVault {
     private static byte[] encrypt(String keyId, SecretKey key, char[] secret) throws GeneralSecurityException {
         byte[] iv = new byte[IV_BYTES];
         RNG.nextBytes(iv);
-        byte[] plain = new String(secret).getBytes(StandardCharsets.UTF_8);
+        java.nio.ByteBuffer encoded = StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(secret));
+        byte[] plain = new byte[encoded.remaining()];
+        encoded.get(plain);
+        if (encoded.hasArray()) Arrays.fill(encoded.array(), (byte)0);
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
@@ -182,17 +200,18 @@ public final class LocalVault {
     }
 
     private static String decrypt(String keyId, SecretKey key, byte[] packed) throws GeneralSecurityException {
+        byte[] plaintext = decryptBytes(keyId, key, packed);
+        try { return new String(plaintext, StandardCharsets.UTF_8); }
+        finally { Arrays.fill(plaintext, (byte) 0); }
+    }
+
+    private static byte[] decryptBytes(String keyId, SecretKey key, byte[] packed) throws GeneralSecurityException {
         byte[] iv = Arrays.copyOfRange(packed, 0, IV_BYTES);
         byte[] ciphertext = Arrays.copyOfRange(packed, IV_BYTES, packed.length);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
         cipher.updateAAD(keyId.getBytes(StandardCharsets.UTF_8));
-        byte[] plain = cipher.doFinal(ciphertext);
-        try {
-            return new String(plain, StandardCharsets.UTF_8);
-        } finally {
-            Arrays.fill(plain, (byte) 0);
-        }
+        return cipher.doFinal(ciphertext);
     }
 
     private static String scopedKey(String scope, String name) {

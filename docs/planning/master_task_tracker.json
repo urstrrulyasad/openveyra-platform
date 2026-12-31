@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "f71576c26cdb760c121fff7683440553960126ce",
+  "auditedCommit": "339449f5abac918deadb0b38b272417036ed80bb",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -644,8 +644,8 @@
       "testRequirements": "JUnit encryption, tamper, rotation, wrong-key, redaction tests.",
       "securityImpact": "Protects BYOAI keys, DB passwords, TLS keys.",
       "performanceImpact": "Sub-ms cached lookup.",
-      "evidence": "security-core/ LocalVault (AES-256-GCM, v1: envelope, scope isolation, master key rotation, audit, redaction) + FileVaultStore (atomic write, symlink rejection, POSIX 0600 / Windows owner-only ACL) + KeyProtector (PBKDF2, fail-closed WindowsDpapiKeyProtector & LinuxSecretServiceKeyProtector). FileVaultStoreTest 3/3 PASS, SecurityCoreTest 4/4 PASS. Native DPAPI/libsecret/HSM bindings pending.",
-      "blockers": "None",
+      "evidence": "AES-256-GCM scoped vault, OS DPAPI binding and FileVaultStore foundation. Follow-on bounded canonical sealed-file store writes private random temp files with atomic move only; verifies private read permissions, denies symlinks/POSIX hardlinks and duplicate/oversized entries; checks every GCM ciphertext on load and synchronizes key rotation/read/write. Local source compile and nine real Linux file/concurrency checks passed; full CI pending.",
+      "blockers": "Linux Secret Service and headless protected-key binding, JKS/PKCS#12/HSM qualification, multi-process vault transactions and admin credential configuration.",
       "contributionReadiness": "ready"
     },
     {
@@ -1513,8 +1513,8 @@
       "testRequirements": "DpapiKeyProtectorTest (EnabledOnOs WINDOWS) PASS.",
       "securityImpact": "Binds Vault master key to OS user profile on Windows.",
       "performanceImpact": "One-time unlock per process.",
-      "evidence": "security-core/src/main/java/org/openveyra/security/KeyProtector.java (WindowsDpapiKeyProtector).",
-      "blockers": "Linux Secret Service / headless keyfile binding still pending.",
+      "evidence": "Existing live Windows DPAPI JUnit checks on prior Windows packaging matrices passed. Follow-on bounded private blob read/write, system PowerShell path, exclusive creation marker, no non-atomic replacement and competing creation rejection implemented. Native Windows CI pending.",
+      "blockers": "Native Windows CI for hardened blob lifecycle; Linux Secret Service / headless keyfile binding separate.",
       "contributionReadiness": "in_progress"
     },
     {

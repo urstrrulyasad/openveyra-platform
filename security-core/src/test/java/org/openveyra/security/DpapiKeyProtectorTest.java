@@ -25,6 +25,8 @@ class DpapiKeyProtectorTest {
 
         SecretKey created = dpapi.unlockOrCreate(true);
         assertTrue(Files.isRegularFile(blob));
+        assertFalse(Files.exists(dir.resolve("vault-master.dpapi.creating")));
+        FileVaultStore.requirePrivateRegular(blob);
         assertEquals(32, created.getEncoded().length);
 
         AuditLedger audit = new AuditLedger();
@@ -43,5 +45,14 @@ class DpapiKeyProtectorTest {
         String tampered = (orig.startsWith("A") ? "B" : "A") + orig.substring(1);
         Files.writeString(blob, tampered);
         assertThrows(GeneralSecurityException.class, () -> new KeyProtector.WindowsDpapiKeyProtector(blob).unlock());
+    }
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void competingKeyCreationFailsClosed(@TempDir Path dir) throws Exception {
+        Path blob = dir.resolve("vault-master.dpapi");
+        Files.createFile(dir.resolve("vault-master.dpapi.creating"));
+        var dpapi = new KeyProtector.WindowsDpapiKeyProtector(blob);
+        assertThrows(GeneralSecurityException.class, () -> dpapi.unlockOrCreate(true));
+        assertFalse(Files.exists(blob));
     }
 }
