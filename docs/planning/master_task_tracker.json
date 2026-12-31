@@ -501,7 +501,7 @@
       "testRequirements": "Framework matrix + PII redaction negative tests.",
       "securityImpact": "Strict structural aggregation only.",
       "performanceImpact": "<2% CPU overhead target.",
-      "evidence": "Partial implementation: RuntimeObservation fixed numeric local JMX aggregates; guarded JDBC execution/Java 17 telemetry v2/collector/Studio; tests/ObserveIntegration.java and scripts/test-observe.sh. Local JDK 21 compilation and authenticated v1/v2 HTTP, concurrency, malformed field rejection passed; Studio four unit tests and production build passed. Real embedded H2 execution added to CI, pending CI evidence.",
+      "evidence": "PR #51 merged 2c6b66b; CI 52926682192 Maven plus ObserveIntegration on JDK 17/21/25 (real H2 guarded JDBC, batch/error, authenticated v1/v2, concurrent metrics and malformed payload rejection). Studio unit and browser acceptance 52926682163; Linux/Windows development installer matrices 52926682133/52926682263 passed. Explicit HTTP/pool/Kafka observation API only.",
       "blockers": "Framework instrumentation HTTP/pool/Kafka explicit only, distributed tracing, legacy JVM operation metrics and <2% workload qualification remain. OV-OBS-001 and OV-JVM-001 completion pending.",
       "contributionReadiness": "in_progress"
     },
@@ -597,8 +597,8 @@
       "testRequirements": "JUnit adversarial tests (escalation, replay, bad schema, kill switch, tampered audit).",
       "securityImpact": "Core zero-trust boundary; free in Community Edition.",
       "performanceImpact": "Zero impact on host Java request path.",
-      "evidence": "security-core/ SentinelEngine (persistent nonces, revocation, quarantine, delegation guard, kill switch) + AuditLedger (length-prefixed SHA-256 chain + truncation anchor): SecurityCoreTest PASS. External audit anchoring & full integration pending.",
-      "blockers": "None",
+      "evidence": "SentinelEngine strict immutable scope/budget binding, parent-bound per-attempt authorization, versioned bounded checksum state, file-lock/atomic persistence of nonces/budgets/revocations/quarantine/kill/clock high-water; FlowSecurityIntegration local JDK 21 source and adversarial tests passed. Full Maven Java matrix pending.",
+      "blockers": "Trusted adapter-issued internal tokens only; signed external identity transport, cross-agent issuer/lineage, protected state provisioning, distributed and power-loss qualification remain.",
       "contributionReadiness": "ready"
     },
     {
@@ -888,8 +888,8 @@
       "testRequirements": "Partial failure, compensation, tampered approval, recursion limit tests.",
       "securityImpact": "Prevents confused-deputy escalation.",
       "performanceImpact": "Async persistent engine.",
-      "evidence": "agent-flow/ FlowEngine (per-step Sentinel auth, parameter-bound approvals, idempotency dedup, retries, compensation rollback, step budget): AgentAndFlowTest PASS. Parallel/persistent DB execution & visual Studio designer pending.",
-      "blockers": "OV-AGENT-001.",
+      "evidence": "FlowEngine bounded trusted sequential execution, per-attempt authorization including retries and compensation, concurrent process-local dedup, length-prefixed parameter binding, unsigned approval denied and GovernanceApproval signed Enterprise gate wired to protected steps; no arbitrary action output. FlowSecurityIntegration local tests passed; CI pending.",
+      "blockers": "Protected execution not exposed via API/Studio. Trusted handler registry, production tenant/license/key provisioning, parallel/branch/schedule/persistence/pause-resume/distributed admission and cross-agent signed delegation remain.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -991,7 +991,7 @@
       "testRequirements": "Keycloak/OpenLDAP CI + maker-checker tamper + RLS tests.",
       "securityImpact": "Zero-trust enterprise authorization.",
       "performanceImpact": "Minimal cached lookup.",
-      "evidence": "Partial implementation: GovernanceApproval core binds tenant, maker/checker roles, action, target, exact parameter digest and expiry with two Ed25519 signatures, exact paid entitlement and atomic single-use persistent replay marker. Local JDK 21 integration passed cross-tenant/tamper/expiry/revocation/same-key/concurrent replay/restart/Community-denial/audit tests; tests/GovernanceIntegration.java and scripts/test-governance.sh.",
+      "evidence": "PR #51 merged 2c6b66b; CI 52926682192 Maven and GovernanceIntegration passed JDK 17/21/25. Real dual Ed25519 approval, exact entitlement and tenant/target/action/parameters/expiry binding, replay/race/restart and audit tests. FlowSecurityIntegration locally passed actual signed flow gate; new CI pending.",
       "blockers": "Not exposed by Studio/API. Trusted identity/key/clock/tenant/entitlement wiring, DB-backed HA replay and durable audit/action coordination, AD/LDAP/SAML/MFA, ABAC/JIT/break-glass, RLS/SIEM and qualification remain.",
       "contributionReadiness": "in_progress"
     },
@@ -1417,8 +1417,8 @@
       "testRequirements": "Automated side-by-side Windows & Linux VM test.",
       "securityImpact": "Prevents unintended runtime replacement.",
       "performanceImpact": "Minimal",
-      "evidence": "PR #42; Actions run 52915410516: five bundled development DEBs passed and real systemd side-by-side JDK 8/17/21 test passed, including isolated accounts, ports, cross-service credential/file denial, same-version reinstall and selective purge with H2 retention and unaffected service PIDs.",
-      "blockers": "Cross-version rollback/upgrade, native Windows side-by-side and clean-machine VM lifecycle tests remain pending.",
+      "evidence": "Linux JDK 8/17/21 development DEB coexistence including systemd/credential/file permissions/reinstall/selective purge passed 52915410516. PR #52 merged a045607; Windows 52927168630 actual JDK 8 MSI, 17 Burn, 21 MSI co-install passed private management process/port/H2/data/cross-token isolation, MSI repair, selective Burn uninstall with remaining processes unaffected. Not actual Windows service/ACL qualification.",
+      "blockers": "Cross-version rollback/upgrade, native-source candidate coexistence, Windows service and per-user ACL qualification, clean-machine lifecycle remain.",
       "contributionReadiness": "needs_verification"
     },
     {

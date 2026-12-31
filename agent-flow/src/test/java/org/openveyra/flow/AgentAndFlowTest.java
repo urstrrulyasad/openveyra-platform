@@ -36,7 +36,6 @@ class AgentAndFlowTest {
 
         AtomicBoolean rolledBack = new AtomicBoolean(false);
         AtomicInteger flakyAttempts = new AtomicInteger(0);
-        String pDigest = FlowEngine.digestParams("step-2", "jvm-1", "maxHeap=2g");
 
         List<FlowEngine.FlowStep> steps = List.of(
                 new FlowEngine.FlowStep("step-1", SentinelEngine.Capability.READ_TELEMETRY, "jvm-1", "", false, 1,
@@ -60,19 +59,23 @@ class AgentAndFlowTest {
         assertTrue(rolledBack.get());
         assertEquals(List.of("step-1"), failRes.compensatedSteps());
 
-        // Valid approval succeeds & second run with same idempotencyKey deduplicates
+        // Community advisory-only step succeeds & second run with the same idempotency key deduplicates.
+        // Real signed approvals are exercised in FlowSecurityIntegration.java.
         rolledBack.set(false);
         flakyAttempts.set(0);
         SentinelEngine.ScopedToken tok2 = new SentinelEngine.ScopedToken(
                 "flow-2", "orch", Set.of(SentinelEngine.Capability.READ_TELEMETRY, SentinelEngine.Capability.PROPOSE_TUNING),
                 now.plusSeconds(60), "fn2", 5);
-        var okApproval = Map.of("step-2", new FlowEngine.Approval("a2", "step-2", pDigest, now.plusSeconds(60), "ops"));
-        var okRes = engine.executeSequential("idem-ok", tok2, steps, okApproval, now);
+        List<FlowEngine.FlowStep> advisorySteps = List.of(steps.get(0),
+                new FlowEngine.FlowStep("step-2", SentinelEngine.Capability.PROPOSE_TUNING, "jvm-1",
+                        "maxHeap=2g", false, 0, () -> "proposed", null));
+        Instant next = now.plusSeconds(1);
+        var okRes = engine.executeSequential("idem-ok", tok2, advisorySteps, Map.of(), next);
         assertTrue(okRes.succeeded());
         assertFalse(okRes.deduplicated());
         assertEquals(2, okRes.outcomes().get(0).attempts());
 
-        var dupRes = engine.executeSequential("idem-ok", tok2, steps, okApproval, now);
+        var dupRes = engine.executeSequential("idem-ok", tok2, advisorySteps, Map.of(), next);
         assertTrue(dupRes.deduplicated());
         assertTrue(audit.verifyIntegrity());
     }
