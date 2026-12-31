@@ -1,0 +1,132 @@
+# OpenVeyra Community Edition — get started
+
+OpenVeyra is an independent OpenJDK-based distribution with optional local
+management tools. Choose **one installer for the Java version your application
+requires**. The five targets are 8, 11, 17, 21 and 25. Windows x64 has offline
+EXE/MSI formats; Debian/Ubuntu amd64 has a DEB. Each complete installer contains
+the application JDK (including the compiler), Java 21 private management
+runtime, Studio, telemetry agent, and CLI. You do not install Java separately.
+
+## Download and verify
+
+Visit [Downloads](https://urstrrulyasad.github.io/openveyra-platform/downloads.html)
+or [GitHub Releases](https://github.com/urstrrulyasad/openveyra-platform/releases).
+If no candidate has been published, there is no public installer to download yet.
+Maintainers can build the full matrix with the
+[Community candidate workflow](distribution/COMMUNITY_PREVIEW_RELEASE.md).
+Download only the intended JDK and OS installer and verify its hash against
+the corresponding SHA-256 manifest. A checksum by itself does not authenticate
+an unsigned publisher. The initial candidates are engineering previews, for
+isolated non-production evaluation only.
+
+## Install and use ordinary Java
+
+Example for JDK 21; substitute the selected major consistently.
+
+**Windows:** run the selected EXE or MSI (not both). In PowerShell:
+
+```powershell
+$ov = Join-Path $env:ProgramFiles 'OpenVeyra\jdk-21'
+& "$ov\app-jdk\bin\java.exe" -version
+& "$ov\app-jdk\bin\javac.exe" -version
+& "$ov\app-jdk\bin\java.exe" -jar application.jar
+```
+
+**Debian/Ubuntu:** install the downloaded DEB, then run Java:
+
+```bash
+sudo dpkg -i ./openveyra-community-0.1.0-rc.1-jdk21-linux-amd64.deb
+/opt/openveyra/jdk-21/app-jdk/bin/java -version
+/opt/openveyra/jdk-21/app-jdk/bin/javac -version
+/opt/openveyra/jdk-21/app-jdk/bin/java -jar application.jar
+```
+
+Use your normal IDE or application server and set its project JDK to
+`app-jdk`. You can set JAVA_HOME/PATH for your own application environment if
+needed. The installer does not globally replace Java or force monitoring,
+AI, a database server or any subscription. Different JDK majors can coexist.
+
+## Optional monitoring and local Studio
+
+Windows users open **OpenVeyra JDK 21 Studio** from Start. It starts a private
+per-user local collector with embedded H2 and unique read/ingest credentials.
+The read token is in `%LOCALAPPDATA%\OpenVeyraStudio\jdk-21\read-token`.
+Use only that token in the Studio token field.
+
+Linux users explicitly start the preinstalled local service:
+
+```bash
+sudo systemctl start openveyra-21
+openveyra-21 studio
+```
+
+Open the displayed localhost URL. An authorized operator reads the private
+`/etc/openveyra/jdk-21.env` (e.g. `sudoedit`) and enters only
+`OPENVEYRA_READ_TOKEN` in Studio. Use the distinct ingest token for monitored
+applications. The default ports for JDK 8/11/17/21/25 are
+18088/18011/18017/18021/18025. The service is not started by the installer.
+
+To monitor your own application, explicitly opt in by adding the supplied
+agent before `-jar`. Configure the loopback endpoint and ingest token in the
+application's private environment rather than putting secrets in arguments.
+For example in PowerShell (same Windows user that started Studio):
+
+```powershell
+$env:OPENVEYRA_ENDPOINT = 'http://127.0.0.1:18021/api/v1/metrics'
+$env:OPENVEYRA_TOKEN = (Get-Content -Raw "$env:LOCALAPPDATA\OpenVeyraStudio\jdk-21\ingest-token").Trim()
+try {
+    & "$ov\app-jdk\bin\java.exe" "-javaagent:$ov\bin\openveyra-agent.jar" -jar application.jar
+} finally {
+    Remove-Item Env:OPENVEYRA_TOKEN,Env:OPENVEYRA_ENDPOINT
+}
+```
+
+On Bash:
+
+```bash
+(
+  export OPENVEYRA_ENDPOINT=http://127.0.0.1:18021/api/v1/metrics
+  read -rsp 'Ingest token: ' OPENVEYRA_TOKEN; echo
+  export OPENVEYRA_TOKEN
+  /opt/openveyra/jdk-21/app-jdk/bin/java \
+    -javaagent:/opt/openveyra/jdk-21/bin/openveyra-agent.jar -jar application.jar
+)
+```
+
+Never commit or log credentials. Use a separate, appropriately protected
+service environment for persistent applications. Telemetry failure must not
+stop the application; monitoring is not a firewall or automatic protection
+for arbitrary Java code.
+
+## Useful optional commands
+
+Windows: use `& "$ov\openveyra.cmd" <command>`. Linux: use `openveyra-21`.
+No separate install, discover or Java-download command is required.
+
+| Command | Purpose |
+|---|---|
+| `doctor` | Check the actual installed JDK, management runtime and Studio |
+| `studio` | Open the management console |
+| `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
+| `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
+| `optimize` | Advisory tuning based on live CLI JVM measurements; never changes application settings automatically |
+| `--help` | Show all optional commands |
+
+An empty advisory result is not proof of safety. The packaged local service
+uses Banking Mode by default; external AI is blocked. Provider catalogs do not
+mean that provider credentials or agent automation are enabled end-to-end.
+Use only documented, explicitly wired security controls. See the
+[security limitations](handover/SECURITY_LIMITATIONS.md).
+
+## Stop or remove
+
+Windows: stop the local collector using `openveyra.cmd studio --stop` from
+its installation directory, then uninstall from Installed Apps.
+Linux: `sudo systemctl stop openveyra-21`, followed by
+`sudo dpkg --purge openveyra-21` when removal is intended.
+Uninstall deliberately preserves user data and credentials; back them up and
+remove them separately only when you intend to destroy them. Never use an
+engineering preview for a banking production deployment.
+
+For installation details, see [Windows Studio](distribution/WINDOWS_LOCAL_STUDIO.md)
+and [Linux service lifecycle](distribution/LINUX_SERVICE_LIFECYCLE.md).

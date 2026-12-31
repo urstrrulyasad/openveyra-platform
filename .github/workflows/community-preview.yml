@@ -1,7 +1,7 @@
 name: Community Edition native Windows and Linux release candidates
 on:
   pull_request:
-    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/stage_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
+    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
   workflow_dispatch:
     inputs:
       candidate:
@@ -27,6 +27,7 @@ jobs:
       - run: python3 tests/test_collect_native_package.py
       - run: python3 tests/test_stage_community_release.py
       - run: bash -n scripts/smoke_community_deb.sh
+      - run: python3 -m py_compile scripts/smoke_installed_community.py
       - run: python3 scripts/validate_build_registry.py --jdk-version 21 --require-pinned
       - name: Verify release workflow inputs and prerequisites
         if: github.event_name == 'workflow_dispatch'

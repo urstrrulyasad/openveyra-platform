@@ -175,6 +175,22 @@ class CliTest {
     }
 
     @Test
+    void diagnosticsRejectBroadcastAndMissingPidAndUseBundledJcmd() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        for (String invalid : List.of("0", "00", "01", "-1", "java", "123*", "9999999999")) {
+            assertEquals(1, OpenVeyraCli.run(new String[]{"diagnose", "--pid", invalid, "--json"}, out, out));
+        }
+        assertEquals(1, OpenVeyraCli.run(new String[]{"diagnose", "--pid"}, out, out));
+        Path install = temp.resolve("installed");
+        Path mgmt = temp.resolve("management");
+        assertEquals(mgmt.resolve("bin/jcmd"), OpenVeyraCli.diagnosticTool(install, mgmt, false));
+        Files.createDirectories(install.resolve("app-jdk"));
+        assertEquals(install.resolve("app-jdk/bin/jcmd"), OpenVeyraCli.diagnosticTool(install, mgmt, false));
+        assertEquals(install.resolve("app-jdk/bin/jcmd.exe"), OpenVeyraCli.diagnosticTool(install, mgmt, true));
+    }
+
+    @Test
     void manageRecoveryAndLicenseCommandsWorkEndToEnd() throws Exception {
         Path cfg = temp.resolve("policy.conf");
         Files.writeString(cfg, "shield.mode=PROTECT\n", StandardCharsets.UTF_8);

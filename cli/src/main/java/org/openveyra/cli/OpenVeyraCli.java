@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -184,10 +185,10 @@ public final class OpenVeyraCli {
     }
 
     private static int handleDiagnose(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
-        String pid = optionValue(args, "--pid", "self");
+        String pid = optionValue(args, "--pid", hasFlag(args, "--pid") ? "" : "self");
         if (!"self".equals(pid)) {
-            if (!pid.matches("[0-9]{1,9}")) {
-                err.println("Invalid PID: " + pid);
+            if (!pid.matches("[1-9][0-9]{0,8}")) {
+                err.println("A positive numeric PID is required (or self).");
                 return 1;
             }
             return diagnoseExternalPid(pid, json, out, err);
@@ -229,25 +230,50 @@ public final class OpenVeyraCli {
         return 0;
     }
 
+    // Prefer the selected application JDK, not the private management runtime.
+    // Source checkouts without a bundled JDK can still use their current runtime.
+    static Path diagnosticTool(Path installBase, Path runtimeHome, boolean windows) {
+        String name = windows ? "jcmd.exe" : "jcmd";
+        Path applicationJdk = installBase.resolve("app-jdk");
+        return Files.exists(applicationJdk)
+                ? applicationJdk.resolve("bin").resolve(name)
+                : runtimeHome.resolve("bin").resolve(name);
+    }
+
     private static int diagnoseExternalPid(String pid, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
-        Path jcmd = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name", "").toLowerCase().contains("win") ? "jcmd.exe" : "jcmd");
-        if (!Files.isRegularFile(jcmd)) {
-            err.println("External PID diagnostics require jcmd (unavailable in current runtime: " + jcmd + ")");
+        // Never let jcmd interpret 0 as "all JVMs", or accept names/globs.
+        if (!pid.matches("[1-9][0-9]{0,8}")) return 1;
+        if (ProcessHandle.of(Long.parseLong(pid)).filter(ProcessHandle::isAlive).isEmpty()) {
+            err.println("Target PID is not running or is not accessible.");
             return 2;
         }
+        Path jcmd = diagnosticTool(RuntimeIdentity.resolveInstallBase(), Path.of(System.getProperty("java.home")),
+                LocalWindowsStudio.windows());
+        if (!Files.isRegularFile(jcmd)) {
+            err.println("External PID diagnostics require jcmd in the selected application JDK.");
+            return 2;
+        }
+        Process p = null;
         try {
-            Process p = new ProcessBuilder(jcmd.toString(), pid, "VM.version")
+            p = new ProcessBuilder(jcmd.toString(), pid, "VM.version")
                     .redirectErrorStream(true)
                     .start();
+            // Drain while waiting: a full stdout pipe must not deadlock the subprocess.
+            // Never print arbitrary attach-tool errors (which may include local paths).
+            final Process child = p;
+            FutureTask<byte[]> reader = new FutureTask<>(() -> child.getInputStream().readNBytes(16_385));
+            Thread drain = new Thread(reader, "openveyra-jcmd-output");
+            drain.setDaemon(true);
+            drain.start();
             if (!p.waitFor(8, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                err.println("Timed out waiting for jcmd on PID " + pid);
+                err.println("Timed out waiting for jcmd; target may disallow attach.");
                 return 2;
             }
-            String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (p.exitValue() != 0) {
-                err.println("Unable to diagnose PID " + pid + ": " + output);
+            byte[] bytes = reader.get(1, TimeUnit.SECONDS);
+            String output = new String(bytes, StandardCharsets.UTF_8).trim();
+            if (p.exitValue() != 0 || bytes.length > 16_384
+                    || !output.startsWith(pid + ":") || output.length() <= pid.length() + 2) {
+                err.println("Target JVM did not return a valid version; check permissions and JDK compatibility.");
                 return 2;
             }
             if (json) {
@@ -258,9 +284,18 @@ public final class OpenVeyraCli {
                 out.println(output);
             }
             return 0;
-        } catch (Exception e) {
-            err.println("Failed to inspect PID " + pid + ": " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            err.println("External JVM diagnostics interrupted.");
             return 2;
+        } catch (Exception e) {
+            err.println("External JVM diagnostics failed or attach is unavailable.");
+            return 2;
+        } finally {
+            if (p != null) {
+                if (p.isAlive()) p.destroyForcibly();
+                try { p.getInputStream().close(); } catch (java.io.IOException ignored) {}
+            }
         }
     }
 
