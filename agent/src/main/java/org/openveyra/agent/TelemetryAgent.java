@@ -11,6 +11,8 @@ import java.nio.file.attribute.*;
 import java.security.MessageDigest;
 import java.io.InputStream;
 import java.util.concurrent.*;
+import javax.management.ObjectName;
+import javax.management.openmbean.CompositeData;
 
 public final class TelemetryAgent {
     private TelemetryAgent() {}
@@ -137,7 +139,8 @@ public final class TelemetryAgent {
         if (ManagementFactory.getOperatingSystemMXBean() instanceof
                 com.sun.management.OperatingSystemMXBean os) cpuNanos = os.getProcessCpuTime();
         // id is generated locally as a UUID. No application identifiers, hostnames or dumps.
-        return "{\"schemaVersion\":1,\"instanceId\":\"" + id +
+        String operations = operationMetrics();
+        return "{\"schemaVersion\":" + (operations.isEmpty() ? 1 : 2) + ",\"instanceId\":\"" + id +
                 "\",\"timestampEpochMs\":" + System.currentTimeMillis() +
                 ",\"uptimeMs\":" + runtime.getUptime() +
                 ",\"heapUsedBytes\":" + heap.getUsed() +
@@ -146,6 +149,33 @@ public final class TelemetryAgent {
                 ",\"liveThreads\":" + threads.getThreadCount() +
                 ",\"gcCollections\":" + gcCount +
                 ",\"gcCollectionTimeMs\":" + gcMillis +
-                ",\"processCpuTimeNs\":" + cpuNanos + "}";
+                ",\"processCpuTimeNs\":" + cpuNanos + operations + "}";
+    }
+
+    // Only the known local MBean and exact numeric fields can enter the wire format.
+    static String operationMetrics() {
+        try {
+            if (!Boolean.getBoolean("openveyra.observe.enabled")) return "";
+            var server = ManagementFactory.getPlatformMBeanServer();
+            var name = new ObjectName("org.openveyra.observe:type=Runtime");
+            if (!server.isRegistered(name)) return "";
+            Object attribute = server.getAttribute(name, "Snapshot");
+            if (!(attribute instanceof CompositeData data)) return "";
+            String[] prefixes = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
+            String[] suffixes = {"Count", "Errors", "TotalMicros", "MaxMicros",
+                "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
+            if (data.getCompositeType().keySet().size() != prefixes.length * suffixes.length) return "";
+            StringBuilder result = new StringBuilder();
+            for (String prefix : prefixes) {
+                for (String suffix : suffixes) {
+                    String key = prefix + suffix;
+                    if (!(data.get(key) instanceof Long n) || n < 0 || n > 9_007_199_254_740_991L) return "";
+                    result.append(",\"").append(key).append("\":").append(n);
+                }
+            }
+            return result.toString();
+        } catch (Exception | LinkageError ignored) {
+            return "";
+        }
     }
 }

@@ -19,6 +19,10 @@ public final class Collector implements AutoCloseable {
         "heapCommittedBytes", "heapMaxBytes", "liveThreads", "gcCollections",
         "gcCollectionTimeMs", "processCpuTimeNs"
     };
+    private static final String[] OP_PREFIXES = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
+    private static final String[] OP_SUFFIXES = {"Count", "Errors", "TotalMicros", "MaxMicros",
+        "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
+    private static final long MAX_SAFE = 9_007_199_254_740_991L;
     private static final Pattern KEY_VALUE = Pattern.compile(
         "\\s*\"([A-Za-z][A-Za-z0-9]*)\"\\s*:\\s*(\"[0-9a-f-]{36}\"|-?(?:0|[1-9][0-9]*))\\s*");
     private final HttpServer server;
@@ -33,6 +37,13 @@ public final class Collector implements AutoCloseable {
             StringBuilder out = new StringBuilder("{\"instanceId\":\"").append(id)
                 .append("\",\"receivedAtEpochMs\":").append(receivedAt);
             for (String key : NUMBERS) out.append(",\"").append(key).append("\":").append(values.get(key));
+            if (values.get("schemaVersion") == 2) {
+                for (String prefix : OP_PREFIXES)
+                    for (String suffix : OP_SUFFIXES) {
+                        String key = prefix + suffix;
+                        out.append(",\"").append(key).append("\":").append(values.get(key));
+                    }
+            }
             return out.append('}').toString();
         }
     }
@@ -135,7 +146,7 @@ public final class Collector implements AutoCloseable {
             if (!m.matches() || fields.putIfAbsent(m.group(1), m.group(2)) != null)
                 throw new IllegalArgumentException();
         }
-        if (fields.size() != NUMBERS.length + 1) throw new IllegalArgumentException();
+
         String quoted = fields.get("instanceId");
         if (quoted == null || !quoted.startsWith("\"")) throw new IllegalArgumentException();
         String id = quoted.substring(1, quoted.length() - 1);
@@ -149,10 +160,39 @@ public final class Collector implements AutoCloseable {
             if (n < min) throw new IllegalArgumentException();
             values.put(key, n);
         }
-        if (values.get("schemaVersion") != 1 || values.get("timestampEpochMs") <= 0 ||
+        long version = values.get("schemaVersion");
+        if ((version != 1 && version != 2) || values.get("timestampEpochMs") <= 0 ||
                 values.get("heapUsedBytes") > values.get("heapCommittedBytes") ||
                 (values.get("heapMaxBytes") >= 0 && values.get("heapCommittedBytes") > values.get("heapMaxBytes")))
             throw new IllegalArgumentException();
+        int expected = NUMBERS.length + 1;
+        if (version == 2) {
+            expected += OP_PREFIXES.length * OP_SUFFIXES.length;
+            for (String prefix : OP_PREFIXES) {
+                for (String suffix : OP_SUFFIXES) {
+                    String key = prefix + suffix;
+                    String value = fields.get(key);
+                    if (value == null) throw new IllegalArgumentException();
+                    long number = Long.parseLong(value);
+                    if (number < 0 || number > MAX_SAFE) throw new IllegalArgumentException();
+                    values.put(key, number);
+                }
+                long count = values.get(prefix + "Count");
+                long errors = values.get(prefix + "Errors");
+                long total = values.get(prefix + "TotalMicros");
+                long max = values.get(prefix + "MaxMicros");
+                if (errors > count || max > total || max > 86_400_000_000L
+                        || (count == 0 && total != 0)) throw new IllegalArgumentException();
+                long remaining = count;
+                for (int i = 4; i < OP_SUFFIXES.length; i++) {
+                    long bucket = values.get(prefix + OP_SUFFIXES[i]);
+                    if (bucket > remaining) throw new IllegalArgumentException();
+                    remaining -= bucket;
+                }
+                if (remaining != 0) throw new IllegalArgumentException();
+            }
+        }
+        if (fields.size() != expected) throw new IllegalArgumentException();
         return new Sample(id, now, Map.copyOf(values));
     }
     private void expire(long now) {
@@ -209,3 +249,4 @@ public final class Collector implements AutoCloseable {
         System.out.println("OpenVeyra local collector listening on http://127.0.0.1:" + c.port());
     }
 }
+

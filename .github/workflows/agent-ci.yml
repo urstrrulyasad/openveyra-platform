@@ -21,6 +21,8 @@ jobs:
           cache: maven
       - run: mvn -B clean verify
       - run: bash scripts/test-agent.sh
+      - run: bash scripts/test-observe.sh
+      - run: bash scripts/test-governance.sh
       - run: bash scripts/build-local.sh
       - run: python3 tests/e2e.py
       - run: python3 tests/test_tools.py

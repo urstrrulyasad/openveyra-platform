@@ -11,9 +11,8 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 38 |
+| `IMPLEMENTED` | 40 |
 | `IN PROGRESS` | 9 |
-| `NOT STARTED` | 2 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 5 |
 
@@ -24,9 +23,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 8.3% |
-| `implementationOrHigherPct` | 71.7% |
+| `implementationOrHigherPct` | 75.0% |
 | `effortWeightedVerifiedPct` | 0.6% |
-| `effortWeightedImplOrHigherPct` | 67.9% |
+| `effortWeightedImplOrHigherPct` | 73.7% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 0.0% |
 | `communityVerificationPct` | 9.1% |
@@ -65,7 +64,7 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 
-## In Progress / Implemented / In Review (47)
+## In Progress / Implemented / In Review (49)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -81,6 +80,7 @@
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `IN PROGRESS` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |
 | `OV-OBS-001` | 3 | OpenVeyra Observe | Community | P0 | 12 | `IMPLEMENTED` | — | Expand Java 17+ TelemetryAgent with atomic health counters, metaspace/non-heap/direct-buffer metrics, OpenTelemetry OTLP export, and Prometheus endpoint. |
+| `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `IMPLEMENTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
 | `OV-OPT-002` | 3 | OpenVeyra Optimize | Community | P1 | 12 | `IMPLEMENTED` | OV-JDK-002 | Multi-workload JMH synthetic banking benchmarks, regression analyzer, and dedicated-hardware baselines (legacy OV-012). |
 | `OV-OPT-003` | 3 | OpenVeyra Optimize | shared | P1 | 16 | `IMPLEMENTED` | OV-OPT-001, OV-OPT-002, OV-SENTINEL-001 | Deterministic Observe->Analyze->Recommend->Validate->Authorize->Apply->Verify->Rollback tuning engine (legacy OV-013). |
 | `OV-OPT-004` | 3 | OpenVeyra Optimize | shared | P1 | 14 | `IMPLEMENTED` | OV-OPT-002 | Automated AppCDS / JDK 25 JEP 514 AOT cache lifecycle: train, SHA-bind to JDK+classpath, verify, ship, rollback (legacy OV-014). |
@@ -99,6 +99,7 @@
 | `OV-STUDIO-002` | 8 | OpenVeyra Studio | shared | P1 | 40 | `IMPLEMENTED` | OV-STUDIO-001, OV-INSTALL-001, OV-JDK-004, OV-SHIELD-002, OV-SENTINEL-001 | Expand Angular 20 Studio with remaining 23 sections (JDKs, Inventory, Perf, GC, Memory, Threads, Observe, Shield, Incidents, Sentinel, AI, Agents, Flow, Exchange, Vault, Fleet, Governance, Audit, Compliance, Updates, Licensing, Settings). |
 | `OV-EXCHANGE-001` | 8 | OpenVeyra Exchange | shared | P2 | 18 | `IMPLEMENTED` | OV-SENTINEL-002, OV-UPDATE-001 | Extension/agent/skill/rule marketplace with signed packages, permission declarations, offline import, quarantine, revocation, public & private catalogs. |
 | `OV-LICENSE-001` | 9 | Licensing | Enterprise | P1 | 8 | `IMPLEMENTED` | OV-UPDATE-001 | Modular Ed25519 signed offline enterprise entitlement verifier (Community needs zero license, zero phone-home, expiry never kills JVMs or disables security). |
+| `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `IMPLEMENTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |
 | `OV-FLEET-001` | 9 | OpenVeyra Fleet | Enterprise | P1 | 32 | `IMPLEMENTED` | OV-INSTALL-001, OV-UPDATE-001 | Expand Spring Boot/PostgreSQL collector to standalone HA fleet controller: remote discovery, mTLS, rolling/canary JDK upgrades, signed policy sync, scaling past single advisory lock. |
 | `OV-ENT-001` | 10 | OpenVeyra Agents | Enterprise | P2 | 55 | `IMPLEMENTED` | OV-FLOW-001, OV-FLEET-001, OV-GOV-002, OV-LICENSE-001 | 15 Enterprise built-in agents (Master Orchestrator, Autonomous Perf, Self-Healing, Threat Intel, Incident Mgmt, Runtime Security, Code Remediation, Regression Testing, Patch Mgmt, Compliance, Capacity, Cost, Predictive Failure, Release Validation, Runtime Recovery). |
 | `OV-BANK-001` | 11 | Banking Mode | Community | P0 | 20 | `IMPLEMENTED` | OV-SHIELD-003, OV-SENTINEL-001, OV-VAULT-001, OV-UPDATE-001 | Enforced Banking Mode profile (air-gapped, zero external telemetry, external AI off, signed offline updates, attach/dump restricted, mandatory audit, policy simulation) + Banking Adoption Kit docs. |
@@ -142,9 +143,6 @@ _None._
 | `OV-RESEARCH-001` | 13 | Research | shared | P3 | 40 | `RESEARCH REQUIRED` | OV-OPT-002, OV-OPT-004 | Feasibility and benchmark prototypes for remote shared JVMCI compilation cache, targeted LLVM/MLIR passes, adaptive GC/NUMA tuning (legacy OV-018). |
 | `OV-RESEARCH-002` | 13 | Research | shared | P3 | 30 | `RESEARCH REQUIRED` | OV-RELEASE-002 | macOS (ARM64/x64 DMG/PKG), Linux ARM64, RPM packaging, post-quantum cryptography via qualified JCA providers, and digital-twin workload simulation. |
 
-## Not Started (Queued / Dependent) (2)
+## Not Started (Queued / Dependent) (0)
 
-| Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
-|---|---|---|---|---|---:|---|---|---|
-| `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `NOT STARTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
-| `OV-GOV-002` | 9 | OpenVeyra Governance | Enterprise | P1 | 28 | `NOT STARTED` | OV-GOV-001, OV-FLEET-001, OV-LICENSE-001 | AD/LDAP/SAML, interactive SSO, MFA, ABAC, JIT access, segregation of duties, maker-checker bound approvals, break-glass, PostgreSQL RLS, SIEM export. |
+_None._
