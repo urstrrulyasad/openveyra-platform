@@ -28,3 +28,14 @@ symbolic-link rejection. Tests must run under a non-root user. This design
 is not a general kernel-exploit defense, not a VM sandbox, and does not
 provide cgroup-wide memory or CPU quotas; additional isolation/escape testing
 and platform qualification are required before enterprise certification.
+
+
+## Executed evidence (2026-12-31)
+
+[Actions run 52919116947](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/52919116947)
+passed both full Maven integration jobs. The Ubuntu 22.04 fixture used pinned,
+non-setuid bubblewrap 0.11.0 built only for CI and actually ran the confined
+worker; its file, network, secret, output, timeout and link tests passed.
+Ubuntu 24.04's host denied loopback setup, and the worker did not start.
+The negative-host result is **not** successful isolation on that host.
+OpenVeyra does not weaken host security to permit execution.
