@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "product": "OpenVeyra",
   "repository": "openveyra-platform",
-  "auditedCommit": "ca3f9c3d36935cb5665a78fb9c1d44c16b68e636",
+  "auditedCommit": "f71576c26cdb760c121fff7683440553960126ce",
   "auditDate": "2026-12-31",
   "statusTaxonomy": [
     "NOT STARTED",
@@ -354,8 +354,8 @@
       "testRequirements": "mvn -B clean verify + all GitHub workflows.",
       "securityImpact": "Pinned actions, least-privilege CI permissions.",
       "performanceImpact": "None",
-      "evidence": "Reconciled PR #43 merged 514ea99 after all seven PR workflows passed, including native Linux source 52958491057, native Windows source + installers 52958491030 and candidate validation 52958491085. PR #57 run 52961136943 passed bounded transient Maven resolution retry tests (no test failures retried). PR #58 DEB/dev qualification 52962367036 and Pages deployment 52963155402 succeeded. No production release dispatched.",
-      "blockers": "Linux native candidate installer execution, full qualification and production signing.",
+      "evidence": "Reconciled PR #43 merged 514ea99 after all seven PR workflows passed, including native Linux source 52958491057, native Windows source + installers 52958491030 and candidate validation 52958491085. PR #57 run 52961136943 passed bounded transient Maven resolution retry tests (no test failures retried). PR #58 DEB/dev qualification 52962367036 and Pages deployment 52963155402 succeeded. No production release dispatched. Unified Community Windows/Linux candidate workflow and complete-matrix staging implemented, with six local fixtures validating the 10 manifests/15 installer assets, checked-in source pins, files and checksums. Shared identical source archives deduplicated; manual assembly/optional unsigned draft not dispatched.",
+      "blockers": "Actual unified native candidate run, full qualification, independent assurance and production signing.",
       "contributionReadiness": "ready"
     },
     {
@@ -431,7 +431,7 @@
       "securityImpact": "Non-root user, hardened systemd unit, GPG signing.",
       "performanceImpact": "None on Java workloads.",
       "evidence": "PR #58 run 52962367036 passed all five physically bundled development DEBs and JDK8/17/21 side-by-side, root-only generated credentials, same-version reinstall and selective purge. Native Linux source builds passed #43, candidate package workflow validated but not dispatched. Native-source candidate packaging and cross-version/OS lifecycle still pending.",
-      "blockers": "Native candidate packaging matrix, clean Debian/Ubuntu versioned upgrade/downgrade, signing.",
+      "blockers": "Native complete-matrix candidate execution, clean Debian/Ubuntu versioned upgrade/downgrade, signing.",
       "contributionReadiness": "blocked_by_deps"
     },
     {
@@ -812,7 +812,7 @@
       "acceptanceCriteria": "Works 100% offline; Banking Mode blocks external providers; zero raw secrets/dumps leave gateway; all responses schema-validated.",
       "testRequirements": "Mock malicious provider, SSRF endpoint, prompt injection, budget, offline fallback tests.",
       "securityImpact": "Every AI provider treated as untrusted.",
-      "performanceImpact": "Async only \u2014 zero sync request-path impact.",
+      "performanceImpact": "Async only — zero sync request-path impact.",
       "evidence": "PR #59 merged after full foundation run 52965002163 and all five-JDK registry/installers checks 52965002156 passed. Gateway fixed origins, literal loopback, signal allowlist, no arbitrary credential transport, no redirects/proxy, 64 KiB streaming cap/deadline and strict permutation verified. Follow-on codecs for OpenAI-compatible, Anthropic and Ollama wire messages and ordinal ID remap implemented; fixture CI pending. Catalog distinguishes codec support from configuration/live qualification.",
       "blockers": "Secure admin credential provisioning, resource-specific Azure/Bedrock/custom endpoint/auth policies, DNS connection-pinning, billing/concurrency controls, live commercial/Ollama evaluation.",
       "contributionReadiness": "blocked_by_deps"
