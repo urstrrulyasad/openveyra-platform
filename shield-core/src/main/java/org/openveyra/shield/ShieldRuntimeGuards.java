@@ -52,20 +52,27 @@ public final class ShieldRuntimeGuards {
 
     /** Contextual JDBC enforcement: prefers parameterized SQL; blocks tainted dynamic queries before execution. */
     public <T> GuardDecision<T> guardJdbcQuery(String sql, boolean parameterized, Supplier<T> executor) {
-        if (!parameterized) {
-            ShieldEngine.ShieldEvent sqli = engine.checkSqlFragment(sql);
+        // PreparedStatement is not proof that every part of the SQL came
+        // from trusted code. Inspect the SQL template, not bound values.
+        ShieldEngine.ShieldEvent sqli = engine.checkSqlFragment(sql);
+        if (sqli.action() != ShieldEngine.Action.ALLOW) {
             if (sqli.action() == ShieldEngine.Action.BLOCK) {
                 return new GuardDecision<>(sqli, false, null);
             }
-            if (engine.policy().mode() == ShieldEngine.Mode.PROTECT && sql != null && sql.contains("'")) {
-                return new GuardDecision<>(new ShieldEngine.ShieldEvent("SQLI_CONTEXT", ShieldEngine.Action.BLOCK,
-                        "unparameterized quoted SQL literal blocked; use PreparedStatement", System.currentTimeMillis()),
-                        false, null);
-            }
+            return new GuardDecision<>(sqli, true, executor.get());
+        }
+        if (!parameterized && engine.policy().mode() == ShieldEngine.Mode.PROTECT && sql != null && sql.contains("'")) {
+            return new GuardDecision<>(new ShieldEngine.ShieldEvent("SQLI_CONTEXT", ShieldEngine.Action.BLOCK,
+                    "unparameterized quoted SQL literal blocked; use PreparedStatement", System.currentTimeMillis()),
+                    false, null);
         }
         return new GuardDecision<>(new ShieldEngine.ShieldEvent("JDBC", ShieldEngine.Action.ALLOW,
                 parameterized ? "parameterized query" : "checked dynamic query", System.currentTimeMillis()),
                 true, executor.get());
+    }
+
+    boolean protectMode() {
+        return engine.policy().mode() == ShieldEngine.Mode.PROTECT;
     }
 
     /** Guards JNDI lookup prior to remote resolution. */
@@ -116,3 +123,4 @@ public final class ShieldRuntimeGuards {
         return out.toByteArray();
     }
 }
+
