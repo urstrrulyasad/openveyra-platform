@@ -39,7 +39,21 @@ public final class SbomScanner {
 
     public record Component(String bomRef, String type, String group, String name, String version, String sha256) {}
 
-    public record Bom(List<Component> components, Map<String, Set<String>> dependencies, List<String> warnings) {
+    /** Header-only inspection; never loads or executes application classes. */
+    public record ClassInventory(Map<Integer, Integer> baseMajors, Map<Integer, Integer> previewMajors,
+                                 int versionedHeaders, int invalidHeaders) {
+        public ClassInventory {
+            baseMajors = Map.copyOf(baseMajors);
+            previewMajors = Map.copyOf(previewMajors);
+        }
+    }
+
+    public record Bom(List<Component> components, Map<String, Set<String>> dependencies, List<String> warnings,
+                      ClassInventory classInventory) {
+        // Preserve the public inventory-only constructor for existing callers.
+        public Bom(List<Component> components, Map<String, Set<String>> dependencies, List<String> warnings) {
+            this(components, dependencies, warnings, new ClassInventory(Map.of(), Map.of(), 0, 0));
+        }
         public String toCycloneDxJson() {
             StringBuilder sb = new StringBuilder();
             sb.append("{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"version\":1,\"components\":[");
@@ -94,8 +108,9 @@ public final class SbomScanner {
             raw = readBounded(in, MAX_ROOT_BYTES);
         }
         if (raw == null) throw new IOException("Application archive exceeds size limit");
-        scanZipBytes(raw, jarPath.getFileName().toString(), components, deps, warnings, budget, 0);
-        return new Bom(new ArrayList<>(components.values()), deps, warnings);
+        ClassHeaders headers = new ClassHeaders();
+        scanZipBytes(raw, jarPath.getFileName().toString(), components, deps, warnings, budget, 0, headers);
+        return new Bom(new ArrayList<>(components.values()), deps, warnings, headers.inventory());
     }
 
     private static List<String> scanZipBytes(
@@ -105,7 +120,7 @@ public final class SbomScanner {
             Map<String, Set<String>> deps,
             List<String> warnings,
             long[] budget,
-            int depth) throws IOException {
+            int depth, ClassHeaders headers) throws IOException {
         List<String> ownRefs = new ArrayList<>();
         List<String> nestedRefs = new ArrayList<>();
         if (zipBytes.length < 4 || zipBytes[0] != 'P' || zipBytes[1] != 'K'
@@ -127,7 +142,9 @@ public final class SbomScanner {
                     throw new IllegalArgumentException("Archive entry limit exceeded");
                 }
                 String name = entry.getName();
-                if (name.startsWith("META-INF/maven/") && name.endsWith("/pom.properties")) {
+                if (!entry.isDirectory() && name.endsWith(".class")) {
+                    headers.inspect(name, zis);
+                } else if (name.startsWith("META-INF/maven/") && name.endsWith("/pom.properties")) {
                     byte[] meta = readBounded(zis, MAX_METADATA_BYTES);
                     if (meta == null) {
                         warnings.add("Skipped oversized Maven metadata: " + name);
@@ -162,7 +179,7 @@ public final class SbomScanner {
                     budget[0]++;
                     budget[1] += nested.length;
                     String childName = Path.of(name).getFileName().toString();
-                    nestedRefs.addAll(scanZipBytes(nested, childName, components, deps, warnings, budget, depth + 1));
+                    nestedRefs.addAll(scanZipBytes(nested, childName, components, deps, warnings, budget, depth + 1, headers));
                 }
             }
         }
@@ -177,6 +194,37 @@ public final class SbomScanner {
             deps.computeIfAbsent(ownRefs.get(0), k -> new TreeSet<>()).addAll(nestedRefs);
         }
         return ownRefs;
+    }
+
+    private static final class ClassHeaders {
+        final Map<Integer, Integer> base = new java.util.TreeMap<>();
+        final Map<Integer, Integer> preview = new java.util.TreeMap<>();
+        int versioned, invalid;
+
+        void inspect(String name, InputStream in) throws IOException {
+            // Only eight bytes of each class header are interpreted. ZipInputStream
+            // still accounts all expanded bytes against the existing shared budget.
+            byte[] h = in.readNBytes(8);
+            if (h.length != 8 || (h[0] & 255) != 0xca || (h[1] & 255) != 0xfe
+                    || (h[2] & 255) != 0xba || (h[3] & 255) != 0xbe) {
+                invalid++;
+                return;
+            }
+            int minor = (h[4] & 255) * 256 + (h[5] & 255);
+            int major = (h[6] & 255) * 256 + (h[7] & 255);
+            if (major < 45 || major >= 56 && minor != 0 && minor != 65535) { invalid++; return; }
+            // Version-selected and module descriptor entries are reviewed separately.
+            // A class header cannot establish actual class loading on the target JVM.
+            if (name.startsWith("META-INF/versions/") || name.endsWith("/module-info.class")
+                    || "module-info.class".equals(name)) {
+                versioned++;
+                return;
+            }
+            base.merge(major, 1, Integer::sum);
+            if (minor == 65535) preview.merge(major, 1, Integer::sum);
+        }
+
+        ClassInventory inventory() { return new ClassInventory(base, preview, versioned, invalid); }
     }
 
     /** Orders supported Maven numeric and standard qualifier forms; rejects ambiguous forms. */

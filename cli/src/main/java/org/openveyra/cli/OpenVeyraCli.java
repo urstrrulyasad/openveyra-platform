@@ -77,7 +77,7 @@ public final class OpenVeyraCli {
         out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
-        out.println("  scan --file <jar>      Generate CycloneDX SBOM (add --osv-db <file> for vuln matching)");
+        out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
         out.println("  update [--verify ...]  Verify signed update manifests or artifact digests");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
@@ -267,10 +267,29 @@ public final class OpenVeyraCli {
     private static int handleScan(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String file = optionValue(args, "--file", args.length >= 2 && !args[1].startsWith("--") ? args[1] : null);
         if (file == null || file.isBlank()) {
-            err.println("Usage: openveyra scan --file <application.jar> [--osv-db <osv.json>] [--json]");
+            err.println("Usage: openveyra scan --file <application.jar> [--osv-db <osv.json>] [--target-jdk 8|11|17|21|25] [--json]");
             return 1;
         }
+        String targetRaw = optionValue(args, "--target-jdk", null);
+        long targetFlags = java.util.Arrays.stream(args).filter("--target-jdk"::equals).count();
+        if (targetFlags > 1 || targetFlags == 1 && (targetRaw == null || !targetRaw.matches("8|11|17|21|25"))) {
+            err.println("Supply a supported JDK major after --target-jdk.");
+            return 2;
+        }
+        // Local operator-requested archive evidence is read-only, never arbitrary code execution.
+        var audit = new org.openveyra.security.AuditLedger();
+        var sentinel = new org.openveyra.security.SentinelEngine(audit, true);
+        var now = java.time.Instant.now();
+        var token = new org.openveyra.security.SentinelEngine.ScopedToken(java.util.UUID.randomUUID().toString(),
+                "archive-diagnostics", java.util.Set.of(org.openveyra.security.SentinelEngine.Capability.READ_SBOM),
+                now.plusSeconds(30), java.util.UUID.randomUUID().toString(), 1);
+        if (!sentinel.authorize(token, org.openveyra.security.SentinelEngine.Capability.READ_SBOM, "local-archive", now).allowed()) {
+            err.println("Archive diagnostics denied.");
+            return 2;
+        }
         SbomScanner.Bom bom = SbomScanner.scanJar(Path.of(file));
+        var dependency = ArchiveDiagnostics.dependencies(bom);
+        var migration = targetRaw == null ? null : ArchiveDiagnostics.migration(bom, Integer.parseInt(targetRaw));
         String osvDbPath = optionValue(args, "--osv-db", null);
         long dbFlags = java.util.Arrays.stream(args).filter("--osv-db"::equals).count();
         if (dbFlags > 1 || (dbFlags == 1 && (osvDbPath == null || osvDbPath.isBlank() || osvDbPath.startsWith("--")))) {
@@ -298,11 +317,15 @@ public final class OpenVeyraCli {
                             + "\"vulnerabilitiesEvaluated\":%s,\"format\":\"%s\",\"advisoryCount\":%d,"
                             + "\"knownCoordinates\":%d,\"unidentifiedComponents\":%d,\"coverageCompleteForSuppliedData\":%s,"
                             + "\"findingsCount\":%d,\"findings\":%s,\"requiresReviewCount\":%d,\"requiresReview\":%s,"
-                            + "\"inventoryWarningCount\":%d,\"note\":\"%s\"}}%n",
+                            + "\"inventoryWarningCount\":%d,\"note\":\"%s\"},\"dependencyAnalysis\":{"
+                            + "\"agent\":\"dependency-analysis\",\"knownCoordinates\":%d,\"unidentifiedComponents\":%d,"
+                            + "\"versionConflictCount\":%d,\"conflictCoordinates\":%s,\"truncated\":%s},\"migrationAnalysis\":%s}%n",
                     bom.toCycloneDxJson(), evaluated, evaluated, evaluated ? result.format() : "none",
                     evaluated ? result.advisoryCount() : 0, evaluated ? result.knownCoordinates() : 0,
                     evaluated ? result.unidentifiedComponents() : 0, complete,
-                    findings.size(), jsonStrings(findings), reviews.size(), jsonStrings(reviews), bom.warnings().size(), esc(note));
+                    findings.size(), jsonStrings(findings), reviews.size(), jsonStrings(reviews), bom.warnings().size(), esc(note),
+                    dependency.knownCoordinates(), dependency.unidentifiedComponents(), dependency.conflicts(),
+                    jsonStrings(dependency.conflictCoordinates()), dependency.truncated(), migrationJson(migration));
         } else {
             out.printf("SBOM inventory    : %s (%d components, %d dependency sets, %d scan warnings)%n",
                     file, bom.components().size(), bom.dependencies().size(), bom.warnings().size());
@@ -313,9 +336,28 @@ public final class OpenVeyraCli {
             findings.forEach(f -> out.println("  FINDING: " + f));
             reviews.forEach(r -> out.println("  REVIEW: " + r));
             out.println(note);
+            out.printf("Dependency analysis: known=%d unidentified=%d version conflicts=%d%n",
+                    dependency.knownCoordinates(), dependency.unidentifiedComponents(), dependency.conflicts());
+            dependency.conflictCoordinates().forEach(c -> out.println("  VERSION REVIEW: " + c));
+            if (migration != null) {
+                out.printf("Migration analysis : JDK %d, base class headers=%d newer=%d preview=%d versioned/module=%d invalid=%d (%s)%n",
+                        migration.target(), migration.baseHeaders(), migration.newerHeaders(), migration.previewHeaders(),
+                        migration.versionedOrModuleHeaders(), migration.invalidHeaders(), migration.outcome());
+                out.println("Class header screening only; not API, linkage, multi-release, or execution compatibility proof.");
+            }
         }
-        if (!findings.isEmpty()) return 3;
-        return evaluated && !complete ? 2 : 0;
+        if (!findings.isEmpty() || migration != null && migration.newerHeaders() > 0) return 3;
+        return evaluated && !complete || migration != null && "manual-review-required".equals(migration.outcome()) ? 2 : 0;
+    }
+
+    private static String migrationJson(ArchiveDiagnostics.Migration m) {
+        if (m == null) return "{\"evaluated\":false,\"note\":\"Supply --target-jdk for class header screening.\"}";
+        return String.format(java.util.Locale.ROOT,
+                "{\"agent\":\"java-migration\",\"evaluated\":true,\"targetJdk\":%d,\"baseHeaders\":%d,"
+                + "\"newerHeaders\":%d,\"previewHeaders\":%d,\"versionedOrModuleHeaders\":%d,\"invalidHeaders\":%d,"
+                + "\"highestBaseMajor\":%d,\"outcome\":\"%s\",\"compatibilityCertified\":false}",
+                m.target(), m.baseHeaders(), m.newerHeaders(), m.previewHeaders(), m.versionedOrModuleHeaders(),
+                m.invalidHeaders(), m.highestBaseMajor(), m.outcome());
     }
 
     private static String jsonStrings(List<String> values) {
