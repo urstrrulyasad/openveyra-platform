@@ -74,6 +74,18 @@ def main():
            str(install / "bin" / "*"), "org.openveyra.cli.OpenVeyraCli"]
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
+    # Optional maintenance subcommands must resolve the actual private JVM
+    # and the physically bundled executable server archive. No provider call
+    # or key creation is made on hosted runners.
+    local_env = os.environ.copy()
+    local_env["OPENVEYRA_BANKING_MODE"] = "true"
+    catalog = command(cli + ["manage", "ai", "providers"], env=local_env)
+    require("ollama" in catalog and "openai" in catalog, "Installed AI catalog unavailable")
+    command(cli + ["manage", "ai", "triage", "openai", "deadlock", "--allow-external"], expected=2, env=local_env)
+    with tempfile.TemporaryDirectory(prefix="ov-recovery-refusal-") as no_profile:
+        command(cli + ["manage", "recovery", "h2-verify", str(Path(no_profile) / "missing")],
+                expected=2, env=local_env)
+
     def get(path):
         return json.loads(request(opener, args.port, path, read))
 

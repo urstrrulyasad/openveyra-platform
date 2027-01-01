@@ -48,6 +48,12 @@ class Smoke {
     if ($LASTEXITCODE -ne 0) { throw 'Installed application JVM failed.' }
     $Doctor = & "$Install\openveyra.cmd" doctor --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or -not ($Doctor.healthy -and $Doctor.appJdkBundled -and $Doctor.managementRuntimeBundled -and $Doctor.studioBundled) -or $Doctor.externalDepsRequired -or $Doctor.qualificationStatus -ne 'DEV-FIXTURE-NOT-FOR-RELEASE') { throw 'Installed doctor checks failed.' }
+    # Exercise the actual installed launcher, not a direct java -cp test.
+    # The CLI jar is thin and requires the bundled security-core dependency.
+    $CliLicense = & "$Install\openveyra.cmd" manage license --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $CliLicense.edition -ne 'Community' -or -not $CliLicense.standardJvmAllowed) { throw 'Installed launcher cannot load its security dependencies.' }
+    $CliProviders = & "$Install\openveyra.cmd" manage ai providers
+    if ($LASTEXITCODE -ne 0 -or ($CliProviders -join ' ') -notlike '*ollama*') { throw 'Installed launcher cannot start optional local AI commands.' }
     $Cfg = python "$Root\scripts\validate_build_registry.py" --jdk-version $JdkVersion | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Registry validation failed.' }
     $env:OPENVEYRA_PORT = $Cfg.defaultPort

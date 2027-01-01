@@ -544,7 +544,7 @@ public final class OpenVeyraCli {
             case "recovery" -> handleRecovery(shifted, json, out, err);
             case "license" -> handleLicense(json, out);
             case "jdk" -> handleAdvancedJdk(manager, shifted, out);
-            case "ai" -> handleLocalAi(shifted, err);
+            case "ai" -> handleLocalMaintenance(shifted, "--openveyra-local-ai", err);
             default -> {
                 err.println("Unknown manage subcommand: " + shifted[0]);
                 yield 1;
@@ -552,11 +552,11 @@ public final class OpenVeyraCli {
         };
     }
 
-    private static int handleLocalAi(String[] args, java.io.PrintStream err) {
+    private static int handleLocalMaintenance(String[] args, String mode, java.io.PrintStream err) {
         try {
             Path base = RuntimeIdentity.resolveInstallBase().toRealPath();
             if (!managementRuntimeBundled(base)) {
-                err.println("AI configuration requires the installed management runtime.");
+                err.println("This operation requires the installed management runtime.");
                 return 2;
             }
             Path jar = base.resolve("bin/openveyra-enterprise.jar").toRealPath();
@@ -569,16 +569,16 @@ public final class OpenVeyraCli {
             command.add(javaBinary.toString());
             command.add("-jar");
             command.add(jar.toString());
-            command.add("--openveyra-local-ai");
+            command.add(mode);
             command.addAll(java.util.Arrays.asList(args).subList(1, args.length));
-            // Only provider/model/signal identifiers are command arguments; secrets are
-            // requested by the child JVM directly from the console, with echo disabled.
+            // Secrets are requested by the child JVM directly from the console,
+            // with echo disabled; never accept passwords in process arguments.
             return new ProcessBuilder(command).inheritIO().start().waitFor();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return 2;
         } catch (Exception e) {
-            err.println("Installed AI command unavailable.");
+            err.println("Installed maintenance command unavailable.");
             return 2;
         }
     }
@@ -616,6 +616,8 @@ public final class OpenVeyraCli {
 
     private static int handleRecovery(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String sub = args.length >= 2 ? args[1] : "";
+        if (java.util.Set.of("h2-backup", "h2-restore", "h2-verify").contains(sub))
+            return handleLocalMaintenance(args, "--openveyra-local-recovery", err);
         String dir = optionValue(args, "--dir", null);
         if ("snapshot".equals(sub) && dir != null) {
             String filesArg = optionValue(args, "--files", null);
@@ -656,7 +658,7 @@ public final class OpenVeyraCli {
             }
             return 0;
         }
-        err.println("Usage: openveyra manage recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]");
+        err.println("Usage: openveyra manage recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]; or h2-backup, h2-verify, h2-restore");
         return 1;
     }
 
