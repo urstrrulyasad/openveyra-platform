@@ -6,8 +6,9 @@ import type {Instance} from './metrics';
 import {decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
+import {intervalTrends,signedMib,signedCount,observed,trendCsv} from './trends';
 
-type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange';
+type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance';
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
@@ -34,6 +35,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(error()){<div role="alert" class="error">{{error()}}</div>}
  <nav role="tablist" aria-label="Studio sections" style="display:flex;flex-wrap:wrap;gap:8px;margin:16px 0">
   <button type="button" role="tab" [attr.aria-selected]="tab()==='fleet'" (click)="selectTab('fleet')">Fleet</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='performance'" (click)="selectTab('performance')">Performance</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='jdks'" (click)="selectTab('jdks')">JDKs ({{jdks().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='agents'" (click)="selectTab('agents')">Agents ({{agents().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='ai'" (click)="selectTab('ai')">AI Providers ({{providers().length}})</button>
@@ -87,6 +89,26 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </tbody></table></div>
  } @else {<h2>Instance details</h2><p class="muted">Waiting for JVM samples.</p>}
  </div>
+ </section>
+ }
+
+ @if(tab()==='performance'){
+ <section class="detail"><div class="section-head"><h2>JVM interval trends</h2>
+ <button type="button" class="secondary" (click)="exportTrends()" [disabled]="!trends().length">Export CSV</button></div>
+ <label for="performance-instance">JVM instance</label>
+ <select id="performance-instance" [value]="performanceInstance()" (change)="performanceSelection.set($any($event.target).value)">
+ @for(vm of fleet();track vm.latest.instanceId){<option [value]="vm.latest.instanceId">{{vm.latest.instanceId}}</option>}
+ </select>
+ @if(trends().length){
+ <div class="scroll"><table>
+ <caption>Adjacent retained samples. CPU is average logical cores consumed; GC time is aggregate collection time divided by JVM elapsed time, not pause latency. Missing/reset counters remain unavailable.</caption>
+ <thead><tr><th scope="col">Received</th><th scope="col">Interval (s)</th><th scope="col">Heap change</th><th scope="col">Live threads</th><th scope="col">Thread change</th><th scope="col">GC collections</th><th scope="col">GC time (%)</th><th scope="col">CPU (cores)</th></tr></thead>
+ <tbody>@for(row of trends();track $index){
+ <tr><td>{{row.receivedAtEpochMs | date:'mediumTime'}}</td><td>{{observed(row.elapsedMs/1000)}}</td><td>{{signedMib(row.heapDeltaBytes)}}</td>
+ <td>{{row.liveThreads}}</td><td>{{signedCount(row.threadDelta)}}</td><td>{{row.gcCollections ?? 'Unavailable'}}</td>
+ <td>{{observed(row.gcTimePercent)}}</td><td>{{observed(row.cpuCores)}}</td></tr>
+ }</tbody></table></div>
+ } @else {<p class="muted">No valid adjacent telemetry samples yet. Two samples in the same JVM uptime sequence are required.</p>}
  </section>
  }
 
@@ -228,6 +250,11 @@ class ConsoleApp implements OnDestroy {
  readonly workflowName=signal('My diagnostics');readonly workflowMessage=signal('');
  readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
  private diagnosticController:AbortController|undefined;
+ readonly performanceSelection=signal('');
+ readonly performanceVm=computed(()=>this.fleet().find(x=>x.latest.instanceId===this.performanceSelection())??this.fleet()[0]??null);
+ readonly performanceInstance=computed(()=>this.performanceVm()?.latest.instanceId??'');
+ readonly trends=computed(()=>{const vm=this.performanceVm();return vm?intervalTrends(vm):[]});
+ readonly signedMib=signedMib;readonly signedCount=signedCount;readonly observed=observed;
  readonly reportMetrics=(report:AgentReport)=>Object.entries(report.metrics);
  readonly overview=signal<Overview|null>(null);
  readonly shield=signal<ShieldStatus|null>(null);readonly sentinel=signal<SentinelStatus|null>(null);
@@ -247,7 +274,7 @@ class ConsoleApp implements OnDestroy {
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}
  connect(event:Event,token:string){event.preventDefault();if(this.busy())return;this.token=token;void this.refresh();}
- selectTab(next:StudioTab){this.tab.set(next);}
+ selectTab(next:StudioTab){if(next==='performance'&&this.selectedId())this.performanceSelection.set(this.selectedId());this.tab.set(next);}
  inspectInstance(id:string){this.filter.set('');this.selection.set(id);this.tab.set('fleet');}
 
  private async fetchJson<T>(path:string,signal:AbortSignal):Promise<T>{
@@ -290,6 +317,13 @@ class ConsoleApp implements OnDestroy {
   }
  }
 
+ exportTrends(){
+  if(!this.connected()||!this.trends().length)return;
+  const url=URL.createObjectURL(new Blob([trendCsv(this.trends())],{type:'text/csv;charset=utf-8'}));
+  try{
+   const link=document.createElement('a');link.href=url;link.download='openveyra-jvm-trends.csv';link.click();
+  }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }
  chooseDiagnosticInstance(id:string){this.diagnosticInstance.set(id);this.diagnosticResult.set(null);this.diagnosticError.set('');}
  toggleDiagnosticAgent(id:string){
   if(this.diagnosticBusy()||!this.agents().some(a=>a.id===id&&a.execution==='telemetry'))return;
@@ -359,7 +393,7 @@ class ConsoleApp implements OnDestroy {
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
-  this.selection.set('');this.filter.set('');this.tab.set('fleet');
+  this.selection.set('');this.filter.set('');this.performanceSelection.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
   this.workflowName.set('My diagnostics');this.workflowMessage.set('');
   this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');

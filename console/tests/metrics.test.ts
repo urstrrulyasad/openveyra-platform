@@ -67,3 +67,23 @@ test('licensing and exchange status reject incomplete data',()=>{
  assert.throws(()=>licenseStatus({...license,standardJvmAllowed:undefined}));
  assert.throws(()=>exchangeStatus({...exchange,installedExtensions:null}));
 });
+
+import {intervalTrends,trendCsv} from '../src/trends.ts';
+test('interval trends report observed deltas and CPU cores, not percentages of unknown host capacity',()=>{
+ const before={...sample,heapUsedBytes:1048576,heapCommittedBytes:2097152,liveThreads:5,gcCollections:1,gcCollectionTimeMs:100,processCpuTimeNs:1000000000};
+ const after={...before,receivedAtEpochMs:1001,uptimeMs:1000,heapUsedBytes:2097152,liveThreads:8,gcCollections:3,gcCollectionTimeMs:250,processCpuTimeNs:3000000000};
+ const rows=intervalTrends({latest:after,history:[before,after]});
+ assert.deepEqual(rows,[{receivedAtEpochMs:1001,elapsedMs:1000,heapDeltaBytes:1048576,liveThreads:8,threadDelta:3,gcCollections:2,gcTimePercent:15,cpuCores:2}]);
+ assert.match(trendCsv(rows),/1001,1000,1048576,8,3,2,15,2\r\n$/);
+});
+test('counter resets, unavailable values and out-of-order intervals are not converted to zero',()=>{
+ const before={...sample,uptimeMs:100,processCpuTimeNs:1000,gcCollections:3,gcCollectionTimeMs:50};
+ const after={...before,receivedAtEpochMs:2,uptimeMs:200,processCpuTimeNs:-1,gcCollections:1,gcCollectionTimeMs:0};
+ const rows=intervalTrends({latest:after,history:[before,after]});
+ assert.equal(rows[0].cpuCores,null);
+ assert.equal(rows[0].gcCollections,null);
+ assert.equal(rows[0].gcTimePercent,null);
+ assert.match(trendCsv(rows),/2,100,0,5,0,,,\r\n$/);
+ assert.deepEqual(intervalTrends({latest:after,history:[after,before]}),[]);
+ assert.deepEqual(intervalTrends({latest:after,history:[before,{...after,instanceId:'different'}]}),[]);
+});

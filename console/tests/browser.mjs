@@ -40,6 +40,24 @@ try{
  await page.getByText(id,{exact:true}).first().waitFor();
  await page.evaluate(axe.source);const report=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(report.violations.map(x=>({id:x.id,impact:x.impact})),[],'WCAG automated checks');
+ // Derive performance from the two actual retained telemetry samples.
+ await page.getByRole('tab',{name:'Performance',exact:true}).click();
+ await page.getByRole('heading',{name:'JVM interval trends'}).waitFor();
+ assert.equal(await page.locator('tbody tr').count(),1);
+ await page.getByRole('cell',{name:'15.00',exact:true}).waitFor();
+ const trendDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export CSV'}).click();
+ const trendFile=await trendDownload;
+ const trendText=await readFile(await trendFile.path(),'utf8');
+ const trendLines=trendText.trim().split(/\r?\n/);
+ assert.equal(trendLines.length,2);
+ assert.equal(trendLines[0],'receivedAtEpochMs,elapsedMs,heapDeltaBytes,liveThreads,threadDelta,gcCollections,gcTimePercent,cpuCores');
+ const values=trendLines[1].split(',').map(Number);
+ assert.equal(values[1],20000);
+ assert.equal(values[5],1);
+ assert.equal(values[6],15);
+ const trendAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(trendAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'performance panel WCAG automated checks');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
