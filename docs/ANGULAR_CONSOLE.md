@@ -54,3 +54,26 @@ the form. Failed imports leave the form untouched. Successful imports
 clear the target JVM. Nothing is scheduled or executed by importing a file.
 To save the changes, export a new schedule and review it locally before
 installing it through the management CLI.
+
+## Review project JDK selection without uploading project paths
+
+In the project directory on the application host, use
+`openveyra jdk explain --project . --json` and save the result as a private
+UTF-8 JSON file. The CLI can return a valid report with exit code 2 when no
+installation or multiple installations match. Do not share the raw file; it
+can include private project and installation paths.
+
+In **JDKs → Project JDK selection**, choose the file. The panel loads on demand
+and accepts only the six CLI fields, up to 64 KiB and 256 distinct candidates.
+It shows the requested version, preference source, match count and previous
+user default. It compares major-only and exact preferences with the last
+collector inventory, reporting unavailable inventory separately from zero
+matches. A project pin overrides the user preference, even after rollback.
+Different hosts, users, trusted roots or discovery times can produce different
+counts. Equal counts do not verify that the binaries or installations match.
+
+This is an operator-provided snapshot, not authenticated evidence. Paths are
+discarded after parsing. Studio never uploads the file, invokes a command or
+changes a JDK. Clearing the review, choosing an invalid report, leaving the
+tab or disconnecting removes the displayed result. Perform any changes locally
+using the [JDK management CLI](COMMUNITY_QUICKSTART.md).

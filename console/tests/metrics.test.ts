@@ -191,3 +191,39 @@ test('schedule templates round-trip without authority or unknown fields',()=>{
  assert.throws(()=>decodeSchedule(valid.replace('{','{"mode":"parallel",')));
  assert.throws(()=>decodeSchedule(' '.repeat(4096)+valid));
 });
+
+import {countMatches,decodeJdkSelection,jdkInventory,MAX_JDK_REPORT_BYTES} from '../src/jdk-selection.ts';
+const jdkReport={source:'PROJECT_PIN',version:'17',resolution:'AMBIGUOUS',
+ pin:'C:\\private-project\\.openveyra-java-version',previousDefault:'1.8.0_452',
+ candidates:['C:\\private-project\\jdk17a','C:\\private-project\\jdk17b']};
+test('JDK explain reduces both Windows and Linux paths to metadata, never returning file names',()=>{
+ assert.deepEqual(decodeJdkSelection(JSON.stringify(jdkReport)),
+  {source:'PROJECT_PIN',version:'17',resolution:'AMBIGUOUS',previousDefault:'1.8.0_452',matches:2});
+ assert.equal(decodeJdkSelection(JSON.stringify({...jdkReport,pin:'/project/.openveyra-java-version',
+  candidates:['/usr/lib/test:1/"JDK"'],resolution:'UNIQUE'})).matches,1);
+ assert.equal(decodeJdkSelection(JSON.stringify({...jdkReport,source:'BUILT_IN',version:'21',pin:null,previousDefault:null,
+  candidates:[],resolution:'MISSING'})).matches,0);
+});
+test('inconsistent, oversized, duplicate and extended JDK reports are refused',()=>{
+ for(const patch of [{pin:null},{pin:'/wrong'},{version:'21 && foo'},{version:'17\n'},{version:'1'.repeat(33)},
+  {previousDefault:17},{source:'USER_DEFAULT'},{source:'SYSTEM'},{resolution:'UNIQUE'},
+  {candidates:['relative','/jdk']},{candidates:['/jdk','/jdk']},{candidates:['/a\n','/b']},
+  {candidates:Array.from({length:257},(_,i)=>'/jdk'+i)},{unexpected:true}]){
+  assert.throws(()=>decodeJdkSelection(JSON.stringify({...jdkReport,...patch})));
+ }
+ const report=JSON.stringify(jdkReport);
+ assert.throws(()=>decodeJdkSelection(report.replace('{','{"version":"11",')));
+ assert.throws(()=>decodeJdkSelection(' '.repeat(MAX_JDK_REPORT_BYTES)+report));
+});
+test('collector metadata: decimal major, exact patch and unknown inventory are distinct',()=>{
+ const rows=jdkInventory([{major:17,version:'17.0.11',default:true},{major:17,version:'17.0.12',default:false},
+  {major:8,version:'1.8.0_452',default:false}]);
+ assert.equal(countMatches(rows,'17'),2);
+ assert.equal(countMatches(rows,'17.0.11'),1);
+ assert.equal(countMatches(rows,'17.0'),0);
+ assert.equal(countMatches(rows,'8'),1);
+ assert.equal(countMatches(null,'8'),null);
+ assert.equal(countMatches([],'8'),0);
+ assert.throws(()=>jdkInventory([{major:8,version:'17.0.11',default:false}]));
+ assert.throws(()=>jdkInventory([{major:8,version:'1.8.0_452',default:'true'}]));
+});

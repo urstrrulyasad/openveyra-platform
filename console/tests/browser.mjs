@@ -124,6 +124,43 @@ try{
  assert.equal(await page.getByText('Heap pressure',{exact:true}).count(),1);
  await page.getByRole('button',{name:'Inspect '+id,exact:true}).first().click();
  await page.getByRole('heading',{name:'Instance details'}).waitFor();
+ // A local selection review must never send paths to the connected collector.
+ await page.getByRole('tab',{name:/^JDKs/}).click();
+ const jdkInput=page.getByLabel('JDK selection JSON (up to 64 KiB)');
+ await jdkInput.waitFor();
+ const privateDir='/private-synthetic-path';
+ const jdkData={source:'PROJECT_PIN',version:'17',pin:privateDir+'/.openveyra-java-version',
+  candidates:[privateDir+'/one',privateDir+'/two'],resolution:'AMBIGUOUS',previousDefault:'21'};
+ const importJdk=patch=>jdkInput.setInputFiles({name:'jdk.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...jdkData,...patch}))});
+ const localRequests=[];const requestCheck=req=>localRequests.push([req.method(),req.url(),req.postData()||'']);
+ page.on('request',requestCheck);
+ await importJdk({});
+ await page.getByText(/Multiple JDKs match/).waitFor();
+ await page.getByText('Project pin',{exact:true}).waitFor();
+ await page.getByText('openveyra jdk rollback-installed',{exact:true}).waitFor();
+ assert.equal((await page.content()).includes(privateDir),false);
+ assert.equal(await jdkInput.inputValue(),'');
+ const jdkAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(jdkAxe.violations.map(x=>x.id),[],'JDK review WCAG automated checks');
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'JDK review mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ await importJdk({resolution:'UNIQUE'});
+ await page.getByText(/Selection report refused/).waitFor();
+ assert.equal(await page.getByText('Project pin',{exact:true}).count(),0);
+ await importJdk({resolution:'MISSING',candidates:[]});
+ await page.getByText(/No matching JDK in the report/).waitFor();
+ await page.getByRole('button',{name:'Clear selection report'}).click();
+ await page.getByText('Project pin',{exact:true}).waitFor({state:'detached'});
+ await importJdk({resolution:'UNIQUE',candidates:[privateDir+'/one']});
+ await page.getByText(/One matching installation was reported/).waitFor();
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();
+ await jdkInput.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:/^JDKs/}).click();
+ await jdkInput.waitFor();
+ assert.equal(await page.getByText('Project pin',{exact:true}).count(),0);
+ page.off('request',requestCheck);
+ assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes(privateDir)&&!body),'JDK report must stay local');
  // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
  const requests=[];const observeRequest=req=>requests.push(req.method());

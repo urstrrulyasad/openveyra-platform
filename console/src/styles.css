@@ -24,3 +24,8 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .schedule input[type=number]{max-width:160px}.schedule button{display:block;margin:15px 0}
 .audit-filters{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
 .audit-filters select{width:100%}
+
+.jdk-review{margin-top:14px;overflow-wrap:anywhere}
+.jdk-review .section-head{flex-wrap:wrap}
+.jdk-review dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.jdk-review input{max-width:100%;min-width:0}
