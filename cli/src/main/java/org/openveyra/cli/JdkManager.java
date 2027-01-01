@@ -33,6 +33,13 @@ public final class JdkManager {
     public static final String DEFAULT_MAJOR = "21";
     private static final Pattern VERSION_LINE = Pattern.compile("JAVA_VERSION=\"([^\"]+)\"");
 
+    public record SelectionInfo(String source, String version, Path pin, String previousDefault,
+                                List<JdkInstallation> candidates) {
+        public String resolution() {
+            return candidates.isEmpty() ? "MISSING" : candidates.size() == 1 ? "UNIQUE" : "AMBIGUOUS";
+        }
+    }
+
     public record JdkInstallation(String version, int major, Path home, boolean isDefault) {}
 
     // Selection is local operator preference, not signed-update anti-rollback state.
@@ -79,10 +86,15 @@ public final class JdkManager {
 
     /** Resolve the effective preference to exactly one locally discovered application JDK. */
     public JdkInstallation resolveInstallation(Path project, List<Path> roots) throws IOException {
-        String desired = resolveEffectiveVersion(project);
-        List<JdkInstallation> matches = discover(roots).stream().filter(j ->
-                desired.matches("[0-9]+") ? desired.equals(Integer.toString(j.major()))
-                        : desired.equals(j.version())).toList();
+        return unique(matching(resolveEffectiveVersion(project), roots));
+    }
+
+    private List<JdkInstallation> matching(String desired, List<Path> roots) throws IOException {
+        return discover(roots).stream().filter(j -> desired.matches("[0-9]+")
+                ? desired.equals(Integer.toString(j.major())) : desired.equals(j.version())).toList();
+    }
+
+    private static JdkInstallation unique(List<JdkInstallation> matches) {
         if (matches.size() != 1) throw new IllegalStateException(matches.isEmpty()
                 ? "No installed application JDK matches the selected version"
                 : "Multiple installed JDKs match; pin an exact version or select a trusted --root");
@@ -123,15 +135,53 @@ public final class JdkManager {
         atomicWrite(projectDir.resolve(PROJECT_PIN_FILE), version.trim() + "\n");
     }
 
-    public String resolveEffectiveVersion(Path projectDir) throws IOException {
-        Path cursor = projectDir.toAbsolutePath().normalize();
-        while (cursor != null) {
+    private static Path nearestPin(Path projectDir) {
+        for (Path cursor = projectDir.toAbsolutePath().normalize(); cursor != null; cursor = cursor.getParent()) {
             Path pin = cursor.resolve(PROJECT_PIN_FILE);
-            if (Files.exists(pin, LinkOption.NOFOLLOW_LINKS)) return readPreference(pin);
-            cursor = cursor.getParent();
+            if (Files.exists(pin, LinkOption.NOFOLLOW_LINKS)) return pin;
         }
+        return null;
+    }
+
+    public String resolveEffectiveVersion(Path projectDir) throws IOException {
+        Path pin = nearestPin(projectDir);
+        if (pin != null) return readPreference(pin);
         String active = readActiveDefault();
         return active == null ? DEFAULT_MAJOR : active;
+    }
+
+    /** Read-only metadata, never execute a JVM when explaining a selection. */
+    public SelectionInfo explain(Path projectDir, List<Path> roots) throws IOException {
+        Path pin = nearestPin(projectDir);
+        Selection saved = readSelection();
+        String source = pin != null ? "PROJECT_PIN" : saved.active() == null ? "BUILT_IN" : "USER_DEFAULT";
+        String version = pin != null ? readPreference(pin) : saved.active() == null ? DEFAULT_MAJOR : saved.active();
+        return new SelectionInfo(source, version, pin, saved.previous(), matching(version, roots));
+    }
+
+    /** Select exactly one discovered application version, without ever persisting a path. */
+    public String selectInstalled(String version, List<Path> roots) throws IOException {
+        validateVersionToken(version);
+        return withSelectionLock(() -> {
+            String resolved = unique(matching(version.trim(), roots)).version();
+            Selection current = readSelection();
+            String active = current.active() == null ? DEFAULT_MAJOR : current.active();
+            if (!resolved.equals(active)) writeSelection(new Selection(resolved, active));
+            return resolved;
+        });
+    }
+
+    /** Do not consume the previous preference when it is unavailable or ambiguous. */
+    public String rollbackInstalled(List<Path> roots) throws IOException {
+        return withSelectionLock(() -> {
+            Selection current = readSelection();
+            if (current.previous() == null || current.previous().equals(current.active()))
+                throw new IllegalStateException("No previous JDK selection recorded for rollback");
+            // Validate the old preference but restore its original scope (major vs exact).
+            unique(matching(current.previous(), roots));
+            writeSelection(new Selection(current.previous(), null));
+            return current.previous();
+        });
     }
 
     public void setActiveDefault(String version) throws IOException {
