@@ -139,7 +139,7 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
     env += L"SystemRoot=" + std::wstring(windows);
     env.push_back(0); // data() supplies the second NUL.
     require(CreateProcessW((folder / L"check.exe").c_str(), command.data(), nullptr, nullptr, FALSE,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
         env.data(), folder.c_str(), &si.StartupInfo, &pi) != FALSE, "confined process");
     Handle process(pi.hProcess), thread(pi.hThread);
     BOOL member = FALSE;
