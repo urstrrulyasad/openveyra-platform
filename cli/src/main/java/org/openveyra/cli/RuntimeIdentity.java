@@ -161,7 +161,7 @@ public final class RuntimeIdentity {
         return rel;
     }
 
-    private static String probeJavaVersion(Path javaBin) {
+    static String probeJavaVersion(Path javaBin) {
         try {
             ProcessBuilder builder = new ProcessBuilder(javaBin.toString(), "-version").redirectErrorStream(true);
             // Identity probes must not inherit application-specific JVM options.

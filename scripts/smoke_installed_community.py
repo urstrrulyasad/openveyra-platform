@@ -126,6 +126,16 @@ def main():
            str(install / "bin" / "*"), "org.openveyra.cli.OpenVeyraCli"]
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
+    # Select and execute the actual bundled application JVM, not the private runtime.
+    with tempfile.TemporaryDirectory(prefix="ov-jdk-selection-") as project:
+        project = Path(project)
+        (project / ".openveyra-java-version").write_text(str(args.major) + "\n", encoding="ascii")
+        selection = cli + ["jdk", "home", "--project", project, "--root", install]
+        selected = Path(command(selection).strip()).resolve(strict=True)
+        require(selected == (install / "app-jdk").resolve(strict=True),
+                "Selected runtime was not the installed application JDK")
+        command(cli + ["jdk", "run", "--project", project, "--root", install, "--", "-version"])
+
     # Optional maintenance subcommands must resolve the actual private JVM
     # and the physically bundled executable server archive. No provider call
     # or key creation is made on hosted runners.
