@@ -67,3 +67,29 @@ Example source for a snapshot copied to /srv/ov-preview:
 
 Use an explicit package selection (e.g. apt install openveyra-21); this
 repository sets NotAutomatic. Do not disable signature verification.
+
+## Replace a single local service credential
+
+For the standard two-line configuration created by the package, work in an
+exclusive maintenance window. Do not run upgrades, service starts, or other
+configuration editors concurrently. For example, for the JDK 21 collector:
+
+    sudo systemctl stop openveyra-21.service
+    sudo /usr/local/bin/openveyra-21 service rotate-token read
+
+Use ingest instead of read to replace only the agent credential. The launcher
+selects the per-major unit and file, not an operator-supplied path. Neither
+credential is printed. Use an authorized local secret-handling workflow to
+update only the affected clients from the root-only file before explicitly
+starting the unit. Old credentials for that role cease to work on restart.
+Other JDK installations are not modified. No copy of the old token is kept.
+
+The command requires effective UID 0 and checks systemd twice for a loaded,
+inactive, dead unit with no main PID. It locks the original private file and
+replaces it atomically after rechecking identity and content. This advisory
+lock coordinates rotations, not systemd or independent administrator actions.
+Missing units, unsafe paths, links, loose permissions, unexpected ownership,
+duplicate credentials, and custom environment files are refused. For custom
+configurations use your existing administrator-managed procedure. After an
+interruption or an unconfirmed rotation, inspect the protected configuration
+before retrying: publication can precede directory synchronization.

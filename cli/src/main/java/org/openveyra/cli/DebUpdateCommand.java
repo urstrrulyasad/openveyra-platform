@@ -33,7 +33,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         }
         try {
             // Verify the effective UID using an OS-owned utility, not a Java system property.
-            if (!"0".equals(output("/usr/bin/id", "-u"))) throw new SecurityException();
+            requireRoot();
             var next = stage(args[3], args[6]);
             var prior = stage(args[4], args[6]);
             Path keyPath = trusted(Path.of(args[5]));
@@ -96,6 +96,16 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         } finally {
             if (p.isAlive()) p.destroyForcibly();
         }
+    }
+
+    static void requireRoot() throws IOException {
+        if (!"0".equals(output("/usr/bin/id", "-u"))) throw new SecurityException();
+    }
+
+    static String serviceState(String major) throws IOException {
+        if (!major.matches("8|11|17|21|25")) throw new SecurityException();
+        return output("/usr/bin/systemctl", "--system", "--no-pager", "show",
+                "--property=LoadState,ActiveState,SubState,MainPID", "openveyra-" + major + ".service");
     }
 
     private static String output(String... args) throws IOException {
