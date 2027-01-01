@@ -47,3 +47,27 @@ appropriate access controls. Authentication detects tampering, not disclosure.
 The online backup primitive is covered by live H2 integration tests; this CLI
 uses a stopped database, not a remote online backup administration service.
 No crash/power-loss or production disaster-recovery certification is claimed.
+
+## Upgrading from Community RC2 (embedded H2)
+
+The V2 migration adds a tenant/sequence index for ordered fleet reads.
+It does not modify the V1 migration or rewrite application payloads. The
+collector applies Flyway migrations on startup. Do not point an older
+binary at an upgraded database.
+
+1. Quiesce writers, stop the collector and take an authenticated backup
+   with the old binary. Verify it and preserve the recovery key separately.
+2. Install the new build. Start one collector, check health and inspect
+   retained samples and audit events before allowing new traffic.
+3. If rollback is needed, stop the new process. Retain its database for
+   investigation. Restore the pre-upgrade snapshot into a **new** directory,
+   verify permissions and point the previous release at the restored base.
+   Data written after the backup will not be in that snapshot. Reconcile
+   it separately before cutover; a rollback is not a reverse migration.
+
+The Linux acceptance test builds the RC2 and candidate JARs from distinct
+revisions. It uses disposable synthetic data and a private terminal for
+the real recovery prompts. It verifies both sides of the transition, a
+forced JVM termination with H2 WRITE_DELAY=0, refusal to overwrite existing
+data, and detection of an altered backup. This is not a power-loss test,
+a test of default delayed-write durability, or native package qualification.

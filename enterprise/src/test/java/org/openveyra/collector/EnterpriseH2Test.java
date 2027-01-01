@@ -32,6 +32,31 @@ class EnterpriseH2Test {
     }
 
     @Test
+    void upgradeFromVersionOnePreservesTenantDataAuditAndSequence() {
+        JdbcDataSource ds = h2(temp.resolve("upgrade"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").target("1").load().migrate();
+        JdbcTemplate db = new JdbcTemplate(ds);
+        JdbcFleetStore store = new JdbcFleetStore(db, false, 60_000L, 3, 3, 100);
+        long now = System.currentTimeMillis();
+        String a = UUID.randomUUID().toString(), b = UUID.randomUUID().toString();
+        assertTrue(store.save("team-a", sample(a, now)));
+        assertTrue(store.save("team-b", sample(b, now)));
+        Long previous = db.queryForObject("SELECT MAX(seq) FROM telemetry_sample", Long.class);
+        Flyway current = Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load();
+        assertTrue(current.migrate().migrationsExecuted >= 1);
+        current.validate();
+        assertEquals(0, current.migrate().migrationsExecuted);
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES "
+                + "WHERE INDEX_NAME='TELEMETRY_TENANT_SEQ'", Integer.class));
+        assertTrue(store.snapshot("team-a").contains(a));
+        assertFalse(store.snapshot("team-a").contains(b));
+        assertTrue(store.recentAudit("team-b").contains(b));
+        assertFalse(store.recentAudit("team-b").contains(a));
+        assertTrue(store.save("team-a", sample(a, now + 1)));
+        assertTrue(db.queryForObject("SELECT MAX(seq) FROM telemetry_sample", Long.class) > previous);
+    }
+
+    @Test
     void h2PersistsAcrossReopenIsolatesTenantsPrunesAndAudits() {
         Path dbFile = temp.resolve("openveyra");
         JdbcDataSource ds = h2(dbFile);
