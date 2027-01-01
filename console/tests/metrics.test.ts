@@ -45,3 +45,25 @@ test('workflow file is ordered, bounded, declarative and rejects unknown fields'
  ]) assert.throws(()=>decodeWorkflow(JSON.stringify(value)));
  assert.throws(()=>decodeWorkflow(' '.repeat(4097)));
 });
+
+import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from '../src/platform-status.ts';
+test('Shield status distinguishes zero counts and policy restrictions from missing data',()=>{
+ const status={mode:'PROTECT',allowDynamicAttach:false,allowHeapDump:false,maxRequestsPerSecondPerKey:50,syncLlmEnabled:false,httpInspected:10,httpBlocked:0,jdbcBlockedEvents:0};
+ assert.deepEqual(shieldStatus(status),status);
+ for(const invalid of [{...status,httpBlocked:-1},{...status,httpInspected:'10'},{...status,allowHeapDump:undefined},null])
+  assert.throws(()=>shieldStatus(invalid));
+});
+test('Sentinel status requires real booleans, counts and a valid audit head',()=>{
+ const status={killSwitchActive:false,bankingMode:true,auditEntries:0,auditHeadHash:'0'.repeat(64),auditIntegrityOk:true};
+ assert.deepEqual(sentinelStatus(status),status);
+ assert.throws(()=>sentinelStatus({...status,auditHeadHash:'missing'}));
+ assert.throws(()=>sentinelStatus({...status,auditIntegrityOk:'true'}));
+});
+test('licensing and exchange status reject incomplete data',()=>{
+ const license={edition:'Community',enterpriseActive:false,standardJvmAllowed:true,essentialSecurityAllowed:true,auditReadAllowed:true,reason:'no entitlement'};
+ const exchange={signedPackagesOnly:true,sentinelEnforcementMandatory:true,installedExtensions:[]};
+ assert.deepEqual(licenseStatus(license),license);
+ assert.deepEqual(exchangeStatus(exchange),exchange);
+ assert.throws(()=>licenseStatus({...license,standardJvmAllowed:undefined}));
+ assert.throws(()=>exchangeStatus({...exchange,installedExtensions:null}));
+});

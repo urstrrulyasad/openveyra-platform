@@ -4,14 +4,17 @@ import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
 import {decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
+import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
+import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
 
-type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
+type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange';
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
 interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
+function array<T>(raw:unknown):T[]{if(!Array.isArray(raw))throw Error('Invalid platform response');return raw as T[]}
 interface Overview {product:string;storageEngine:string;bankingMode:boolean;discoveredJdks:number;registeredAgents:number;approvedAiProviders:number;sentinelKillSwitchActive:boolean;sentinelAuditIntegrityOk:boolean;shieldMode:string}
 
 @Component({
@@ -35,9 +38,13 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
   <button type="button" role="tab" [attr.aria-selected]="tab()==='agents'" (click)="selectTab('agents')">Agents ({{agents().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='ai'" (click)="selectTab('ai')">AI Providers ({{providers().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='security'" (click)="selectTab('security')">Shield &amp; Sentinel</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='incidents'" (click)="selectTab('incidents')">Advisories ({{alertCount()}})</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='license'" (click)="selectTab('license')">Licensing</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='exchange'" (click)="selectTab('exchange')">Exchange</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='audit'" (click)="selectTab('audit')">Audit ({{auditRows().length}})</button>
  </nav>
 
+ @if(platformErrors().length){<p class="warning" role="status">Unavailable platform data: {{platformErrors().join(', ')}}. Fleet telemetry is independent.</p>}
  @if(tab()==='fleet'){
  <section class="stats" aria-label="Fleet summary">
  <article><span>Active JVMs</span><strong>{{fleet().length}}</strong></article>
@@ -86,7 +93,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(tab()==='jdks'){
  <section class="detail"><h2>Discovered Local JDKs</h2>
  <div class="scroll"><table><thead><tr><th>Version</th><th>Major</th><th>Default</th></tr></thead><tbody>
- @for(j of jdks();track j.version){<tr><td>{{j.version}}</td><td>{{j.major}}</td><td>{{j.default?'Yes':'No'}}</td></tr>}
+ @for(j of jdks();track $index){<tr><td>{{j.version}}</td><td>{{j.major}}</td><td>{{j.default?'Yes':'No'}}</td></tr>}
  @empty {<tr><td colspan="3">No local JDKs reported.</td></tr>}
  </tbody></table></div></section>
  }
@@ -131,24 +138,74 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
  @if(tab()==='ai'){
  <section class="detail"><h2>AI Provider Catalog</h2>
- <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Banking Mode</th></tr></thead><tbody>
- @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Adapter pending':p.configured?'Configured':'Not configured'}}</td></tr>}
- @empty {<tr><td colspan="4">No providers loaded.</td></tr>}
+ <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Configuration</th><th>Live qualification</th></tr></thead><tbody>
+ @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Adapter pending':p.configured?'Configured':'Not configured'}}</td><td>{{p.liveQualified?'Qualified':'Not verified'}}</td></tr>}
+ @empty {<tr><td colspan="5">No providers loaded.</td></tr>}
  </tbody></table></div></section>
  }
 
  @if(tab()==='security'){
  <section class="detail"><h2>Shield &amp; Sentinel Status</h2>
- @if(overview();as ov){
+ @if(overview();as ov){<p>Storage engine: {{ov.storageEngine}}</p>}
+ <h3>Shield enforcement</h3>
+ @if(shield();as sh){
  <dl>
-  <div><dt>Storage Engine</dt><dd>{{ov.storageEngine}}</dd></div>
-  <div><dt>Shield Mode</dt><dd>{{ov.shieldMode}}</dd></div>
-  <div><dt>Banking Mode</dt><dd>{{ov.bankingMode?'Enabled':'Disabled'}}</dd></div>
-  <div><dt>Sentinel Kill Switch</dt><dd>{{ov.sentinelKillSwitchActive?'ACTIVE':'Inactive'}}</dd></div>
-  <div><dt>Audit Chain Integrity</dt><dd>{{ov.sentinelAuditIntegrityOk?'Verified':'FAILED'}}</dd></div>
-  <div><dt>Sync LLM in Request Path</dt><dd>Disabled</dd></div>
+  <div><dt>Policy mode</dt><dd>{{sh.mode}}</dd></div>
+  <div><dt>Dynamic attach</dt><dd>{{sh.allowDynamicAttach?'Allowed':'Restricted'}}</dd></div>
+  <div><dt>Heap dumps</dt><dd>{{sh.allowHeapDump?'Allowed':'Restricted'}}</dd></div>
+  <div><dt>Request limit per key / second</dt><dd>{{sh.maxRequestsPerSecondPerKey}}</dd></div>
+  <div><dt>HTTP requests inspected</dt><dd>{{sh.httpInspected}}</dd></div>
+  <div><dt>HTTP requests blocked</dt><dd>{{sh.httpBlocked}}</dd></div>
+  <div><dt>Recent blocked JDBC events</dt><dd>{{sh.jdbcBlockedEvents}}</dd></div>
+  <div><dt>Sync LLM in request path</dt><dd>{{sh.syncLlmEnabled?'Enabled':'Disabled'}}</dd></div>
  </dl>
- } @else {<p class="muted">Loading platform security status…</p>}
+ } @else {<p class="muted">Shield status unavailable.</p>}
+ <h3>Sentinel</h3>
+ @if(sentinel();as se){
+ <dl>
+  <div><dt>Banking mode</dt><dd>{{se.bankingMode?'Enabled':'Disabled'}}</dd></div>
+  <div><dt>Kill switch</dt><dd>{{se.killSwitchActive?'ACTIVE':'Inactive'}}</dd></div>
+  <div><dt>Process-local audit entries</dt><dd>{{se.auditEntries}}</dd></div>
+  <div><dt>Audit chain integrity</dt><dd>{{se.auditIntegrityOk?'Verified':'FAILED'}}</dd></div>
+ </dl><p class="muted">Audit head hash</p><p class="instance-id">{{se.auditHeadHash}}</p>
+ } @else {<p class="muted">Sentinel status unavailable.</p>}
+ </section>
+ }
+
+ @if(tab()==='incidents'){
+ <section class="detail"><h2>Fleet advisory alerts</h2>
+ <p>Current advisory thresholds over retained samples; these are not confirmed security incidents.</p>
+ @for(item of advisoryRows();track item.instanceId+'|'+item.signal){
+ <article class="warning"><strong>{{item.signal}}</strong><p>{{item.detail}}</p>
+ <button type="button" class="secondary" (click)="inspectInstance(item.instanceId)">Inspect {{item.instanceId}}</button></article>
+ } @empty {<p class="muted">No advisory thresholds triggered in available samples.</p>}
+ </section>
+ }
+
+ @if(tab()==='license'){
+ <section class="detail"><h2>Licensing and entitlements</h2>
+ @if(license();as li){
+ <dl>
+  <div><dt>Edition</dt><dd>{{li.edition}}</dd></div>
+  <div><dt>Enterprise entitlement</dt><dd>{{li.enterpriseActive?'Active':'Inactive'}}</dd></div>
+  <div><dt>Standard JVM</dt><dd>{{li.standardJvmAllowed?'Allowed':'Restricted'}}</dd></div>
+  <div><dt>Essential security</dt><dd>{{li.essentialSecurityAllowed?'Allowed':'Restricted'}}</dd></div>
+  <div><dt>Audit read access</dt><dd>{{li.auditReadAllowed?'Allowed':'Restricted'}}</dd></div>
+ </dl><p>{{li.reason}}</p>
+ } @else {<p class="muted">License status unavailable.</p>}
+ </section>
+ }
+
+ @if(tab()==='exchange'){
+ <section class="detail"><h2>Extension exchange</h2>
+ @if(exchange();as ex){
+ <dl>
+  <div><dt>Signed packages only</dt><dd>{{ex.signedPackagesOnly?'Required':'Not required'}}</dd></div>
+  <div><dt>Sentinel enforcement</dt><dd>{{ex.sentinelEnforcementMandatory?'Mandatory':'Not mandatory'}}</dd></div>
+  <div><dt>Extensions reported by collector</dt><dd>{{ex.installedExtensions.length}}</dd></div>
+ </dl>
+ <p class="muted">Read-only collector policy status. Installing extensions requires a separate authorized local operation.</p>
+ } @else {<p class="muted">Exchange status unavailable.</p>}
  </section>
  }
 
@@ -173,6 +230,11 @@ class ConsoleApp implements OnDestroy {
  private diagnosticController:AbortController|undefined;
  readonly reportMetrics=(report:AgentReport)=>Object.entries(report.metrics);
  readonly overview=signal<Overview|null>(null);
+ readonly shield=signal<ShieldStatus|null>(null);readonly sentinel=signal<SentinelStatus|null>(null);
+ readonly license=signal<LicenseStatus|null>(null);readonly exchange=signal<ExchangeStatus|null>(null);
+ readonly platformErrors=signal<string[]>([]);
+ private platformController:AbortController|undefined;
+ readonly advisoryRows=computed(()=>this.fleet().flatMap(vm=>alerts(vm).map(a=>({...a,instanceId:vm.latest.instanceId}))));
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
  readonly filtered=computed(()=>this.fleet().filter(x=>x.latest.instanceId.includes(this.filter().toLowerCase().trim())));
  readonly selected=computed(()=>this.filtered().find(x=>x.latest.instanceId===this.selection())??this.filtered()[0]??null);
@@ -185,7 +247,8 @@ class ConsoleApp implements OnDestroy {
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}
  connect(event:Event,token:string){event.preventDefault();if(this.busy())return;this.token=token;void this.refresh();}
- selectTab(next:StudioTab){this.tab.set(next);if(this.connected())void this.loadPlatformData();}
+ selectTab(next:StudioTab){this.tab.set(next);}
+ inspectInstance(id:string){this.filter.set('');this.selection.set(id);this.tab.set('fleet');}
 
  private async fetchJson<T>(path:string,signal:AbortSignal):Promise<T>{
   const r=await fetch(path,{headers:{Authorization:'Bearer '+this.token},cache:'no-store',credentials:'omit',redirect:'error',signal});
@@ -194,23 +257,37 @@ class ConsoleApp implements OnDestroy {
  }
 
  async loadPlatformData(){
-  if(!this.token)return;
-  const gen=this.generation;const controller=new AbortController();
+  // One bounded poll at a time. Independent endpoint failures cannot keep stale security data visible.
+  if(!this.token||this.platformController)return;
+  const gen=this.generation,controller=new AbortController();this.platformController=controller;
   const timeout=setTimeout(()=>controller.abort(),8000);
+  const failures:string[]=[];
+  const current=()=>gen===this.generation&&this.platformController===controller;
+  const load=async<T>(label:string,path:string,decode:(raw:unknown)=>T,apply:(v:T|null)=>void)=>{
+   try{
+    const data=decode(await this.fetchJson<unknown>(path,controller.signal));
+    if(current())apply(data);
+   }catch{
+    if(current()){apply(null);failures.push(label);}
+   }
+  };
   try{
-   const [ov,jdkList,agentList,provList,aud]=await Promise.all([
-    this.fetchJson<Overview>('/api/v1/platform/overview',controller.signal),
-    this.fetchJson<JdkRow[]>('/api/v1/platform/jdks',controller.signal),
-    this.fetchJson<AgentRow[]>('/api/v1/platform/agents',controller.signal),
-    this.fetchJson<ProviderRow[]>('/api/v1/platform/ai/providers',controller.signal),
-    this.fetchJson<{events:AuditRow[]}>('/api/v1/audit',controller.signal),
+   await Promise.all([
+    load('overview','/api/v1/platform/overview',v=>v as Overview,v=>this.overview.set(v)),
+    load('JDKs','/api/v1/platform/jdks',v=>array<JdkRow>(v),v=>this.jdks.set(v??[])),
+    load('agents','/api/v1/platform/agents',v=>array<AgentRow>(v),v=>this.agents.set(v??[])),
+    load('AI providers','/api/v1/platform/ai/providers',v=>array<ProviderRow>(v),v=>this.providers.set(v??[])),
+    load('audit','/api/v1/audit',v=>array<AuditRow>((v as {events:unknown}).events),v=>this.auditRows.set(v??[])),
+    load('Shield','/api/v1/platform/shield',shieldStatus,v=>this.shield.set(v)),
+    load('Sentinel','/api/v1/platform/sentinel',sentinelStatus,v=>this.sentinel.set(v)),
+    load('licensing','/api/v1/platform/license',licenseStatus,v=>this.license.set(v)),
+    load('exchange','/api/v1/platform/exchange',exchangeStatus,v=>this.exchange.set(v)),
    ]);
-   if(gen!==this.generation)return;
-   this.overview.set(ov);this.jdks.set(jdkList);this.agents.set(agentList);
-   this.providers.set(provList);this.auditRows.set(aud.events??[]);
-  }catch{
-   // Keep fleet telemetry alive if optional platform endpoints are unavailable (e.g. MVP Collector).
-  }finally{clearTimeout(timeout);}
+   if(current())this.platformErrors.set(failures.sort());
+  }finally{
+   clearTimeout(timeout);
+   if(current())this.platformController=undefined;
+  }
  }
 
  chooseDiagnosticInstance(id:string){this.diagnosticInstance.set(id);this.diagnosticResult.set(null);this.diagnosticError.set('');}
@@ -278,9 +355,10 @@ class ConsoleApp implements OnDestroy {
  }
 
  logout(){
-  this.generation++;this.controller?.abort();this.diagnosticController?.abort();if(this.timer)clearInterval(this.timer);
+  this.generation++;this.controller?.abort();this.diagnosticController?.abort();this.platformController?.abort();this.platformController=undefined;if(this.timer)clearInterval(this.timer);
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
+  this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
   this.selection.set('');this.filter.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
   this.workflowName.set('My diagnostics');this.workflowMessage.set('');

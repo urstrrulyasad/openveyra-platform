@@ -5,3 +5,5 @@
 
 
 .workflow-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0}.workflow-controls input{min-width:0;max-width:100%}.workflow-controls p{flex-basis:100%;margin:0}
+nav[role=tablist] [aria-selected=true]{background:#85d9bb;color:#0d201c}nav[role=tablist] [aria-selected=false]{background:#14242d;color:#dce6ed;border-color:#526675}
+.warning button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin-top:8px}
