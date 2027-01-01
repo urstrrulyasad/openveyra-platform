@@ -83,6 +83,7 @@ public final class OpenVeyraCli {
         out.println("  service rotate-token read|ingest   Linux admin only; stop this installed collector first");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  diagnose --isolated-heap <used-bytes> <max-bytes> [--json]  Confined, read-only heap advisory");
+        out.println("  diagnose --isolated-heap --instance <uuid> --port <loopback-port> [--json]");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("       --osv-signature <raw-signature> --osv-key <trusted-public.der>  Verify signed feed");
         out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");
