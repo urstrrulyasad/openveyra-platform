@@ -107,12 +107,16 @@ ReadWritePaths=${DATA_DIR}
 WantedBy=multi-user.target
 EOF
 
+collector_hash="$(sha256sum < "$STAGE${INSTALL_DIR}/bin/openveyra-enterprise.jar")"
+collector_hash="${collector_hash%% *}"
+[[ "$collector_hash" =~ ^[0-9a-f]{64}$ ]]
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: ${PKG_NAME}
 Version: ${VERSION}
 Section: java
 Priority: optional
 Architecture: amd64
+X-OpenVeyra-Collector-SHA256: ${collector_hash}
 Suggests: bubblewrap (>= 0.8)
 Maintainer: OpenVeyra Project <security@openveyra.org>
 Description: OpenVeyra JDK ${JDK_MAJOR} development fixture (${LABEL})

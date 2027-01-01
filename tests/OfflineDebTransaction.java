@@ -21,8 +21,6 @@ public class OfflineDebTransaction {
         Path dir = Files.createDirectory(ROOT.resolve("stage" + n));
         Path source = Files.createDirectory(ROOT.resolve("src" + n));
         Path control = Files.createDirectory(source.resolve("DEBIAN"));
-        Files.writeString(control.resolve("control"), "Package: openveyra-21\nVersion: " + version
-                + "\nArchitecture: amd64\nMaintainer: Test <fixture@example.invalid>\nDescription: Synthetic CI layout\n");
         Path app = Files.createDirectories(source.resolve("opt/openveyra/jdk-21"));
         Files.writeString(app.resolve("openveyra-runtime.properties"),
                 "selectedJdkMajor=" + (healthy ? 21 : 8) + "\npackageVersion=" + version + "\n");
@@ -31,7 +29,21 @@ public class OfflineDebTransaction {
             Files.copy(Path.of("/usr/bin/true"), launcher);
             if (!launcher.toFile().setExecutable(true)) throw new IOException();
         }
-        Files.writeString(Files.createDirectory(app.resolve("bin")).resolve("openveyra-enterprise.jar"), "fixture");
+        Path collector = Files.createDirectory(app.resolve("bin")).resolve("openveyra-enterprise.jar");
+        try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(collector))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("BOOT-INF/lib/h2-2.4.240.jar"));
+            zip.write(1);
+            zip.putNextEntry(new java.util.zip.ZipEntry("BOOT-INF/classes/db/migration-h2/V1__initial.sql"));
+            zip.write(n == 4 ? 42 : 1);
+            if (n > 1) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("BOOT-INF/classes/db/migration-h2/V2__index.sql"));
+                zip.write(2);
+            }
+        }
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(collector)));
+        Files.writeString(control.resolve("control"), "Package: openveyra-21\nVersion: " + version
+                + "\nX-OpenVeyra-Collector-SHA256: " + (n == 5 ? "0".repeat(64) : sha)
+                + "\nArchitecture: amd64\nMaintainer: Test <fixture@example.invalid>\nDescription: Synthetic CI layout\n");
         Path payload = dir.resolve("payload.bin");
         command("/usr/bin/dpkg-deb", "--build", source.toString(), payload.toString());
         Files.setPosixFilePermissions(payload, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
@@ -73,6 +85,8 @@ public class OfflineDebTransaction {
         apply(0, next, initial);
         apply(2, next, initial);
         apply(3, bad, next);
+        apply(3, fixture(key, 4, true), next); // Same names, different V1 contents.
+        apply(3, fixture(key, 5, true), next); // Signed control digest does not match installed bytes.
         if (!Files.readString(STATE).equals("seq=2\n")
                 || !Files.readString(Path.of("/opt/openveyra/jdk-21/openveyra-runtime.properties"))
                     .contains("packageVersion=0.1.2")) throw new AssertionError("Package and floor disagree");
