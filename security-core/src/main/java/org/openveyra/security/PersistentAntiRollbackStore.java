@@ -12,6 +12,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.PublicKey;
+import java.time.Clock;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeSet;
@@ -99,10 +101,45 @@ public final class PersistentAntiRollbackStore {
         });
     }
 
-    @FunctionalInterface
-    private interface Operation { Snapshot apply(Snapshot current) throws IOException; }
+    /**
+     * Verify against the live protected floor and revocations under the same stable
+     * OS lock used by writers. A verified result is local evidence, not installation.
+     */
+    public UpdateVerifier.VerificationResult verifySignedPayload(UpdateVerifier.Manifest manifest, PublicKey key,
+            Path payload, Clock clock) throws IOException {
+        return locked(current -> verifyAtCurrentState(current, manifest, key, payload, clock));
+    }
 
-    private Snapshot locked(Operation operation) throws IOException {
+    /**
+     * The trusted CLI supplies a fresh private staging directory containing the exact
+     * candidate bytes. Serialize final verification and create-only publication with
+     * floor advancement/revocation. Neither operation advances the floor.
+     */
+    public UpdateVerifier.VerificationResult publishSignedStage(UpdateVerifier.Manifest manifest, PublicKey key,
+            Path workspace, Path destination, Clock clock) throws IOException {
+        return locked(current -> {
+            Path payload = workspace.resolve("payload.bin");
+            FileVaultStore.requirePrivateRegular(payload);
+            FileVaultStore.requirePrivateRegular(workspace.resolve("manifest.txt"));
+            var result = verifyAtCurrentState(current, manifest, key, payload, clock);
+            if (result.valid()) RecoveryManager.publishNewDirectory(workspace, destination);
+            return result;
+        });
+    }
+
+    private static UpdateVerifier.VerificationResult verifyAtCurrentState(Snapshot current,
+            UpdateVerifier.Manifest manifest, PublicKey key, Path payload, Clock clock) {
+        var verified = new UpdateVerifier(key, current.revokedKeys()).verifyFile(manifest, payload, current.sequence(), clock.instant());
+        // An expensive file hash must not allow an expired manifest to be published.
+        if (verified.valid() && !clock.instant().isBefore(manifest.expiresAt()))
+            return new UpdateVerifier.VerificationResult(false, "manifest expired during verification");
+        return verified;
+    }
+
+    @FunctionalInterface
+    private interface Operation<T> { T apply(Snapshot current) throws IOException; }
+
+    private <T> T locked(Operation<T> operation) throws IOException {
         synchronized (JVM_LOCK) {
             FileVaultStore.checkPath(stateFile.getParent(), false);
             try (FileChannel channel = openLock(); FileLock ignored = channel.lock()) {

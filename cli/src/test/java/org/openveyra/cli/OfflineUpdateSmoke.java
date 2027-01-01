@@ -1,6 +1,8 @@
 package org.openveyra.cli;
 
 import org.openveyra.security.UpdateVerifier;
+import org.openveyra.security.PersistentAntiRollbackStore;
+import org.openveyra.security.FileVaultStore;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +13,10 @@ import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.Signature;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -23,7 +29,7 @@ final class OfflineUpdateSmoke {
 
     public static void main(String[] args) throws Exception {
         Path temp = Files.createTempDirectory("openveyra-update-smoke-");
-        try { exercise(temp); System.out.println("Signed update smoke: 21 assertions passed."); }
+        try { exercise(temp); System.out.println("Signed update smoke: protected state and staging assertions passed."); }
         finally {
             try (var paths = Files.walk(temp)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
@@ -36,7 +42,8 @@ final class OfflineUpdateSmoke {
         Path payload = Files.writeString(temp.resolve("source.bin"), "test-only installer bytes");
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(payload)));
         Path key = Files.write(temp.resolve("public.der"), pair.getPublic().getEncoded());
-        Path state = Files.writeString(temp.resolve("state.txt"), "seq=1\n");
+        Path state = temp.resolve("state.txt");
+        PersistentAntiRollbackStore.initialize(state, 1);
         Path manifest = temp.resolve("manifest.txt");
         String good = signed(pair, digest, 2, NOW.plusSeconds(600), "key-1");
         Files.writeString(manifest, good);
@@ -46,6 +53,14 @@ final class OfflineUpdateSmoke {
         var output = new PrintStream(bytes);
         check(run(command, output) == 0, "valid manifest");
         check(bytes.toString().contains("\"authenticated\":true"), "authenticated output");
+        check(bytes.toString().contains("\"protectedState\":true"), "protected state output");
+        Path raw = Files.writeString(temp.resolve("raw.txt"), "seq=1\n");
+        var rawCommand = new ArrayList<>(command);
+        rawCommand.set(rawCommand.indexOf("--state")+1, raw.toString());
+        check(run(rawCommand, output) == 2, "unprovisioned state refused");
+        check(run(with(rawCommand,"--snapshot-only"), output) == 0, "explicit read-only legacy snapshot allowed");
+        check(run(with(rawCommand,"--snapshot-only","--stage",temp.resolve("unsafe-stage").toString()), output) == 2,
+                "snapshot-only cannot publish");
         Path staged = temp.resolve("staged");
         var stage = with(command, "--stage", staged.toString());
         check(run(stage, output) == 0, "valid stage");
@@ -53,6 +68,18 @@ final class OfflineUpdateSmoke {
         check(Files.readString(staged.resolve("manifest.txt")).equals(good), "stage exact manifest");
         check(Files.readString(state).equals("seq=1\n"), "no anti-rollback state mutation");
         check(run(stage, output) == 2, "no stage overwrite");
+        // The current clock is checked again after hashing, before publication.
+        Path expiredStage = temp.resolve("expired-during-verification");
+        var advancingClock = new Clock() {
+            private final AtomicInteger calls = new AtomicInteger();
+            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return calls.getAndIncrement() == 0 ? NOW : NOW.plusSeconds(601); }
+        };
+        check(OfflineUpdateCommand.run(with(command, "--stage", expiredStage.toString()).toArray(String[]::new),
+                output, output, advancingClock) == 2 && !Files.exists(expiredStage),
+                "expired during hash never published");
+
         Files.writeString(manifest, good + "keyId=key-1\n");
         check(run(command, output) == 2, "duplicate field");
         Files.writeString(manifest, signed(pair, digest, 1, NOW.plusSeconds(600), "key-1"));
@@ -62,13 +89,19 @@ final class OfflineUpdateSmoke {
         Files.writeString(manifest, signed(pair, digest, 2, NOW.plusSeconds(600), "key-2"));
         check(run(command, output) == 2, "wrong expected key ID");
         Files.writeString(manifest, good);
-        Files.writeString(state, "seq=1\nrevoked=key-1\n");
-        check(run(command, output) == 2, "revoked key");
+        Path revoked = temp.resolve("revoked-state");
+        var store = PersistentAntiRollbackStore.initialize(revoked, 1);
+        store.revokeKey("key-1");
+        var revokedCommand = new ArrayList<>(command);
+        revokedCommand.set(revokedCommand.indexOf("--state")+1, revoked.toString());
+        check(run(revokedCommand, output) == 2, "revoked key");
+        check(run(with(revokedCommand, "--stage", temp.resolve("revoked-stage").toString()), output) == 2, "revoked key cannot publish");
         Files.writeString(state, "seq=1\nseq=0\n");
         check(run(command, output) == 2, "ambiguous state");
         Files.delete(state);
         check(run(command, output) == 2, "missing trusted state");
         Files.writeString(state, "seq=1\n");
+        FileVaultStore.restrictOwnerOnly(state);
         Files.writeString(payload, "tampered content");
         Path refused = temp.resolve("refused");
         check(run(with(command, "--stage", refused.toString()), output) == 2 && !Files.exists(refused), "tampered payload never published");

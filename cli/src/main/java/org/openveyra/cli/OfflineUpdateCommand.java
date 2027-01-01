@@ -17,6 +17,8 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -24,25 +26,32 @@ import java.util.Set;
 
 /** Operator-controlled offline signature verification and create-only staging, never activation. */
 final class OfflineUpdateCommand {
-    private static final long MAX_PAYLOAD_BYTES = 8L * 1024 * 1024 * 1024;
+    private static final long MAX_PAYLOAD_BYTES = UpdateVerifier.MAX_FILE_BYTES;
     private static final Set<String> REQUIRED = Set.of("--manifest", "--payload", "--public-key", "--key-id", "--state");
     private static final Set<String> MANIFEST_FIELDS = Set.of("product", "versionSequence", "versionLabel", "keyId",
             "payloadSha256", "expiresAtEpochMs", "signatureBase64");
 
     static int run(String[] args, PrintStream out, PrintStream err, Instant now) {
+        return run(args, out, err, Clock.fixed(now, ZoneOffset.UTC));
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream err, Clock clock) {
         Path workspace = null;
         try {
             Map<String, String> options = new HashMap<>();
-            boolean signed = false, json = false;
+            boolean signed = false, json = false, snapshotOnly = false;
             for (int i = 1; i < args.length; i++) {
                 String name = args[i];
                 if (name.equals("--verify-signed") && !signed) { signed = true; continue; }
                 if (name.equals("--json") && !json) { json = true; continue; }
+                if (name.equals("--snapshot-only") && !snapshotOnly) { snapshotOnly = true; continue; }
                 if ((!REQUIRED.contains(name) && !name.equals("--stage")) || i + 1 >= args.length
                         || args[i + 1].startsWith("--") || options.putIfAbsent(name, args[++i]) != null)
                     throw new IllegalArgumentException("Invalid update arguments");
             }
             if (!signed || !options.keySet().containsAll(REQUIRED)) throw new IllegalArgumentException("Missing signed update arguments");
+            if (snapshotOnly && options.containsKey("--stage"))
+                throw new IllegalArgumentException("A snapshot-only verification cannot publish a stage");
 
             byte[] manifestRaw = readBounded(Path.of(options.get("--manifest")), 8192);
             var manifest = manifest(manifestRaw);
@@ -52,11 +61,11 @@ final class OfflineUpdateCommand {
 
             // Trust material is supplied separately by an authorized operator, not from the bundle.
             PublicKey key = key(readBounded(Path.of(options.get("--public-key")), 4096));
-            var state = PersistentAntiRollbackStore.readSnapshot(Path.of(options.get("--state")));
+            Path statePath = Path.of(options.get("--state"));
+            var store = snapshotOnly ? null : new PersistentAntiRollbackStore(statePath);
             Path payload = Path.of(options.get("--payload")).toAbsolutePath().normalize();
             if (!Files.isRegularFile(payload, LinkOption.NOFOLLOW_LINKS)
                     || Files.size(payload) > MAX_PAYLOAD_BYTES) throw new SecurityException("Unsafe payload");
-            var verifier = new UpdateVerifier(key, state.revokedKeys());
             UpdateVerifier.VerificationResult result;
             boolean staged = options.containsKey("--stage");
             if (staged) {
@@ -68,19 +77,25 @@ final class OfflineUpdateCommand {
                 // Verify the exact staged copy, never activate or extract an archive.
                 copyBounded(payload, copy);
                 FileVaultStore.restrictOwnerOnly(copy);
-                result = verifier.verifyFile(manifest, copy, state.sequence(), now);
-                if (!result.valid()) throw new SecurityException("Update verification failed");
                 Path stagedManifest = workspace.resolve("manifest.txt");
                 Files.write(stagedManifest, manifestRaw, StandardOpenOption.CREATE_NEW);
                 FileVaultStore.restrictOwnerOnly(stagedManifest);
-                RecoveryManager.publishNewDirectory(workspace, target);
+                result = store.publishSignedStage(manifest, key, workspace, target, clock);
+                if (!result.valid()) throw new SecurityException("Update verification failed");
                 workspace = null;
             } else {
-                result = verifier.verifyFile(manifest, payload, state.sequence(), now);
+                if (snapshotOnly) {
+                    var state = PersistentAntiRollbackStore.readSnapshot(statePath);
+                    result = new UpdateVerifier(key, state.revokedKeys()).verifyFile(manifest, payload, state.sequence(), clock.instant());
+                    if (result.valid() && !clock.instant().isBefore(manifest.expiresAt()))
+                        throw new SecurityException("Manifest expired during verification");
+                } else {
+                    result = store.verifySignedPayload(manifest, key, payload, clock);
+                }
                 if (!result.valid()) throw new SecurityException("Update verification failed");
             }
-            if (json) out.printf("{\"verified\":true,\"authenticated\":true,\"staged\":%s,\"activated\":false,\"stateChanged\":false}%n", staged);
-            else out.println(staged ? "Signed update verified and staged; not activated." : "Signed update verified; no files or state changed.");
+            if (json) out.printf("{\"verified\":true,\"authenticated\":true,\"staged\":%s,\"activated\":false,\"stateChanged\":false,\"protectedState\":%s}%n", staged, !snapshotOnly);
+            else out.println(staged ? "Signed update verified and staged; not activated." : snapshotOnly ? "Signed update verified against a read-only snapshot; no files or state changed." : "Signed update verified against protected state; no files or state changed.");
             return 0;
         } catch (Exception e) {
             err.println("Signed update refused. Check arguments, protected trust material, signature, sequence, expiry and payload integrity.");
