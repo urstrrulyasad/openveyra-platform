@@ -50,6 +50,7 @@ public final class OpenVeyraCli {
                 case "studio" -> handleStudio(args, out, err);
                 case "diagnose" -> handleDiagnose(args, json, out, err);
                 case "scan" -> handleScan(args, json, out, err);
+                case "inventory" -> RuntimeInventoryCommand.run(args, out, err);
                 case "optimize" -> handleOptimize(args, json, out);
                 case "update" -> handleUpdate(args, json, out, err);
                 case "doctor" -> handleDoctor(manager, json, out);
@@ -79,6 +80,7 @@ public final class OpenVeyraCli {
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
+        out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");

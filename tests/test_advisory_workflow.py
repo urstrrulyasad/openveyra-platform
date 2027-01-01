@@ -31,4 +31,14 @@ class Tests(unittest.TestCase):
             result=runtime_inventory([jar],raw)
             self.assertTrue(any("observed loaded classes" in x["value"] or "observed loaded-class count" in x["value"] for x in result["properties"]))
             self.assertNotIn(str(jar),json.dumps(raw))
+            if os.environ.get("OPENVEYRA_VERIFY_JAVA_INVENTORY") == "true":
+                cp=os.pathsep.join(str(ROOT/p) for p in ["cli/target/classes","security-core/target/classes"])
+                result=json.loads(subprocess.check_output(["java","-cp",cp,"org.openveyra.cli.OpenVeyraCli",
+                    "inventory","correlate","--snapshot",str(files[0]),"--archive",str(jar),"--json"],timeout=20))
+                self.assertFalse(result["snapshotAuthenticated"])
+                self.assertFalse(result["vulnerabilityReachabilityEstablished"])
+                self.assertEqual(result["archives"][0]["sha256"],digest)
+                self.assertTrue(result["archives"][0]["snapshotArchiveMatch"])
+                self.assertGreater(result["archives"][0]["reportedLoadedClassCount"],0)
+
 if __name__=="__main__":unittest.main()
