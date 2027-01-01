@@ -1,7 +1,7 @@
 name: Community Edition native Windows and Linux release candidates
 on:
   pull_request:
-    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'scripts/verify_staged_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
+    paths: ['.github/workflows/community-preview.yml', 'scripts/candidate_package_version.py', 'tests/test_candidate_package_version.py', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'scripts/verify_staged_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
   workflow_dispatch:
     inputs:
       candidate:
@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tests/test_candidate_package_version.py
       - run: python3 tests/test_source_bundle.py
       - run: python3 tests/test_collect_native_package.py
       - run: python3 tests/test_stage_community_release.py
@@ -36,12 +37,8 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test -f scripts/stage_dev_runtimes.py
-          python3 - <<'PY'
-          import os,re,xml.etree.ElementTree as ET
-          v=ET.parse("pom.xml").getroot().find("{*}version").text
-          base=v.removesuffix("-SNAPSHOT")
-          assert re.fullmatch(re.escape(base)+r"-rc\.[1-9][0-9]{0,3}",os.environ["CANDIDATE"]), "candidate must match platform version"
-          PY
+          python3 scripts/candidate_package_version.py --candidate "$CANDIDATE" --format deb
+          python3 scripts/candidate_package_version.py --candidate "$CANDIDATE" --format msi
   native:
     if: github.event_name == 'workflow_dispatch'
     needs: validate
@@ -52,6 +49,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: validate
     uses: ./.github/workflows/windows-native-source.yml
+    with:
+      candidate: ${{ inputs.candidate }}
     permissions:
       contents: read
   package-linux:
@@ -97,9 +96,13 @@ jobs:
           cp -R console/dist/browser/. enterprise/src/main/resources/web/console/
           mvn -B clean verify
       - name: Create physically bundled engineering-preview package from native source artifacts
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
-          bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven \
+          VERSION="$(python3 scripts/candidate_package_version.py --candidate "$CANDIDATE" --format deb)"
+          bash build.sh --jdk-version "${{ matrix.jdk }}" --mode dev --format deb --skip-maven --package-version "$VERSION" \
             --app-jdk-home "$RUNNER_TEMP/ov-app" --mgmt-runtime-home "$RUNNER_TEMP/ov-management"
+          test "$(dpkg-deb -f target/dist/jdk${{ matrix.jdk }}/*.deb Version)" = "$VERSION"
       - name: Install and verify Community Java, private runtime, H2, Studio, and license invariants
         run: |
           bash scripts/smoke_community_deb.sh "${{ matrix.jdk }}" target/dist/jdk${{ matrix.jdk }}/*.deb

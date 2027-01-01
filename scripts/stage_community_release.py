@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 
+from candidate_package_version import versions
 from verify_source_bundle import MAJORS, sha256, source_pin
 
 PLATFORMS = {
@@ -39,8 +40,8 @@ def safe_name(name):
 
 
 def validate_candidate(candidate):
-    require(isinstance(candidate, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]{0,3}", candidate),
-            "invalid release candidate version")
+    require(isinstance(candidate, str), "invalid release candidate version")
+    versions(candidate)
 
 
 def load_manifest(bundle, platform, major, candidate, commit):
@@ -56,10 +57,9 @@ def load_manifest(bundle, platform, major, candidate, commit):
             and data.get("platform") == platform and data.get("platformCommit") == commit
             and type(data.get("applicationJdkMajor")) is int and data["applicationJdkMajor"] == major,
             "package identity or qualification mismatch")
-    if platform == "linux-x64":
-        require(data.get("candidate") == candidate, "Linux candidate mismatch")
-    else:
-        require("candidate" not in data or data["candidate"] == candidate, "Windows candidate mismatch")
+    require(data.get("candidate") == candidate, "candidate mismatch")
+    package_version = versions(candidate)["deb" if platform == "linux-x64" else "msi"]
+    require(data.get("packageVersion") == package_version, "native package version mismatch")
     require(data.get("applicationSourceCommit") == source_pin(major)[2]
             and data.get("managementSourceCommit") == source_pin(21)[2], "source pin mismatch")
     files = data.get("files")
@@ -89,7 +89,7 @@ def load_manifest(bundle, platform, major, candidate, commit):
                     and data.get("installer") == name and data.get("installerSha256") == files[name],
                     "Linux installer name or checksum mismatch")
         else:
-            require(name.startswith("DEV-BUNDLED-NOT-FOR-RELEASE-"), "Windows package must be native development preview")
+            require(name == f"DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-{package_version}-jdk{major}-windows-x64.{extension}", "Windows package version/name mismatch")
         by_extension[extension] = name
         names.add(name)
 

@@ -47,11 +47,13 @@ class CollectorTest(unittest.TestCase):
         shutil.rmtree(self.project / "target")
         self.installers.mkdir(parents=True)
         for suffix in (("msi", "exe") if platform == "windows-x64" else ("deb",)):
-            (self.installers / f"DEV-BUNDLED-NOT-FOR-RELEASE-test.{suffix}").write_bytes(suffix.encode())
+            name = ("openveyra-8_0.1.0-0rc1_amd64.deb" if suffix == "deb" else
+                    f"DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-0.1.1-jdk8-windows-x64.{suffix}")
+            (self.installers / name).write_bytes(suffix.encode())
 
     def run_collect(self, platform):
         return collect(8, platform, self.app, self.mgmt, self.installers, self.output,
-                       "a" * 40, self.license, "0.1.0-rc.1" if platform == "linux-x64" else None)
+                       "a" * 40, self.license, "0.1.0-rc.1")
 
     def test_windows_both_formats_and_both_source_roles_survive_clean(self):
         self.prepare("windows-x64")
@@ -70,6 +72,13 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(data["installer"], "openveyra-community-0.1.0-rc.1-jdk8-linux-amd64.deb")
         self.assertTrue((self.output / "management-openjdk-21-for-jdk8-source.tar.gz").is_file())
         self.assertEqual(data["installerSha256"], sha256(self.output / data["installer"]))
+
+    def test_wrong_native_version_name_refused(self):
+        self.prepare("linux-x64")
+        package = next(self.installers.glob("*.deb"))
+        package.rename(self.installers / "openveyra-8_0.1.0_amd64.deb")
+        with self.assertRaisesRegex(ValueError, "version/name mismatch"):
+            self.run_collect("linux-x64")
 
     def test_tampered_management_archive_is_refused(self):
         self.prepare("windows-x64")

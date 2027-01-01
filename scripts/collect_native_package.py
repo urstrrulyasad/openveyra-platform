@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 
+from candidate_package_version import versions
 from verify_source_bundle import MAJORS, sha256, verify
 
 
@@ -31,8 +32,9 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
         raise ValueError("unsupported native package")
     if not re.fullmatch("[a-f0-9]{40}", platform_commit):
         raise ValueError("invalid platform commit")
-    if platform == "linux-x64" and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]{0,3}", candidate or ""):
-        raise ValueError("invalid Linux candidate")
+    if platform == "linux-x64" and not candidate:
+        raise ValueError("missing Linux candidate")
+    package_version = versions(candidate)["deb" if platform == "linux-x64" else "msi"] if candidate else None
     if output.exists() or output.is_symlink():
         raise ValueError("output must be fresh")
     _, app_pin = verify(app_bundle, major, platform=platform)
@@ -52,6 +54,11 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
         installers = []
         for suffix, matches in expected:
             src = matches[0]
+            if package_version:
+                expected_name = (f"openveyra-{major}_{package_version}_amd64.deb" if platform == "linux-x64"
+                                 else f"DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-{package_version}-jdk{major}-windows-x64.{suffix}")
+                if src.name != expected_name:
+                    raise ValueError("candidate installer version/name mismatch")
             name = src.name if platform == "windows-x64" else f"openveyra-community-{candidate}-jdk{major}-linux-amd64.deb"
             if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
                 raise ValueError("unsafe installer name")
@@ -93,8 +100,10 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
                 "platform": platform, "platformCommit": platform_commit, "applicationJdkMajor": major,
                 "applicationSourceCommit": app_pin, "managementSourceCommit": mgmt_pin,
                 "installers": installers, "sources": sources, "files": files}
+        if candidate:
+            data.update(candidate=candidate, packageVersion=package_version)
         if platform == "linux-x64":
-            data.update(candidate=candidate, installer=installers[0]["name"], installerSha256=installers[0]["sha256"])
+            data.update(installer=installers[0]["name"], installerSha256=installers[0]["sha256"])
         manifest_name = f"manifest-jdk{major}{'-windows' if platform == 'windows-x64' else ''}.json"
         (stage / manifest_name).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         stage.rename(output)

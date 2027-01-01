@@ -34,11 +34,12 @@ class ReleaseMatrixTest(unittest.TestCase):
                     self.bundle(mgmt, 21, platform)
                     installers.mkdir()
                     for extension in layout[1]:
-                        (installers / f"DEV-BUNDLED-NOT-FOR-RELEASE-jdk{major}.{extension}").write_bytes(
+                        (installers / (f"openveyra-{major}_0.1.0-0rc1_amd64.deb" if extension == "deb" else
+                                       f"DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-0.1.1-jdk{major}-windows-x64.{extension}")).write_bytes(
                             f"synthetic {platform} jdk{major} {extension}".encode())
                     collect(major, platform, app, mgmt, installers,
                             self.inputs / layout[0].format(major=major), COMMIT, license_path,
-                            CANDIDATE if platform == "linux-x64" else None)
+                            CANDIDATE)
 
     @staticmethod
     def bundle(path, major, platform):
@@ -72,6 +73,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         for path in manifests:
             data = json.loads(path.read_text())
             self.assertEqual(data["candidate"], CANDIDATE)
+            self.assertEqual(data["packageVersion"], "0.1.0-0rc1" if data["platform"] == "linux-x64" else "0.1.1")
             self.assertEqual({s["role"] for s in data["sources"]}, {"application", "management"})
             self.assertTrue(all(s["archive"] in data["files"] for s in data["sources"]))
             for name, digest in data["files"].items():

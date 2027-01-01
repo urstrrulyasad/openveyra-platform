@@ -9,6 +9,7 @@ import json
 import pathlib
 import re
 
+from candidate_package_version import versions
 from stage_community_release import PLATFORMS, QUALIFICATION, require, safe_name, unique_pairs, validate_candidate
 from verify_source_bundle import MAJORS, sha256, source_pin
 
@@ -51,6 +52,8 @@ def verify(root, candidate, commit):
                     and data.get("platformCommit") == commit and data.get("candidate") == candidate
                     and type(data.get("applicationJdkMajor")) is int and data["applicationJdkMajor"] == major,
                     "staged manifest identity mismatch")
+            require(data.get("packageVersion") == versions(candidate)["deb" if platform == "linux-x64" else "msi"],
+                    "staged package version mismatch")
             require(data.get("applicationSourceCommit") == source_pin(major)[2]
                     and data.get("managementSourceCommit") == source_pin(21)[2],
                     "staged source pin mismatch")

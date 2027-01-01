@@ -6,6 +6,13 @@ set -euo pipefail
 }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 artifact_dir="${1:?directory containing per-major package folders}"
+upgrade_dir="${2:?directory containing versioned JDK 17 package}"
+shopt -s nullglob
+upgrade_files=("$upgrade_dir/"*.deb)
+[[ "${#upgrade_files[@]}" == 1 ]]
+upgrade="${upgrade_files[0]}"
+[[ "$(dpkg-deb -f "$upgrade" Package)" == openveyra-17 ]]
+upgrade_version="$(dpkg-deb -f "$upgrade" Version)"
 majors=(8 17 21)
 declare -A deb port read_tokens ingest_tokens credential_hashes
 for m in "${majors[@]}"; do
@@ -21,6 +28,8 @@ for m in "${majors[@]}"; do
   [[ "$(dpkg-deb -f "${deb[$m]}" Package)" == "openveyra-$m" ]]
   port[$m]="$(python3 "$root/scripts/validate_build_registry.py" --jdk-version "$m" | python3 -c 'import sys,json; print(json.load(sys.stdin)["defaultPort"])')"
 done
+original_version="$(dpkg-deb -f "${deb[17]}" Version)"
+dpkg --compare-versions "$upgrade_version" gt "$original_version"
 [[ "${port[8]}" != "${port[17]}" && "${port[8]}" != "${port[21]}" && "${port[17]}" != "${port[21]}" ]]
 cleanup() {
   local result=$?
@@ -102,6 +111,23 @@ sudo systemctl start openveyra-17
 ready 17
 after="$(authenticated_get "${read_tokens[17]}" -fsS "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
 [[ "$after" -gt "$before" ]]
+# Upgrade and explicitly downgrade only this major on the same code snapshot.
+# Verify actual registered version, installed marker, persisted audit and credentials.
+for fixture in "$upgrade" "${deb[17]}"; do
+  version="$(dpkg-deb -f "$fixture" Version)"
+  sudo dpkg -i "$fixture"
+  [[ "$(dpkg-query -W -f='${Version}' openveyra-17)" == "$version" ]]
+  grep -Fx "packageVersion=$version" /opt/openveyra/jdk-17/openveyra-runtime.properties
+  [[ "$(sudo sha256sum /etc/openveyra/jdk-17.env | awk '{print $1}')" == "${credential_hashes[17]}" ]]
+  if sudo systemctl is-active --quiet openveyra-17; then echo "Unexpected auto-start during version change" >&2; exit 1; fi
+  ready 8
+  ready 21
+  sudo systemctl start openveyra-17
+  ready 17
+  next="$(authenticated_get "${read_tokens[17]}" -fsS "$audit_url" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["events"]))')"
+  [[ "$next" -gt "$after" ]]
+  after="$next"
+done
 sudo dpkg --purge openveyra-17
 if sudo systemctl is-active --quiet openveyra-17; then echo "Expected JDK 17 service to be stopped" >&2; exit 1; fi
 [[ ! -e /opt/openveyra/jdk-17/app-jdk/bin/java ]]
@@ -112,4 +138,4 @@ ready 8
 ready 21
 [[ "$(systemctl show --property=MainPID --value openveyra-8)" == "$pid8" ]]
 [[ "$(systemctl show --property=MainPID --value openveyra-21)" == "$pid21" ]]
-echo 'PASS: side-by-side install, same-version reinstall, persisted H2, and selective purge; unrelated service PIDs unchanged.'
+echo 'PASS: side-by-side install, same-version reinstall, versioned upgrade/downgrade, persisted H2, and selective purge; unrelated service PIDs unchanged.'

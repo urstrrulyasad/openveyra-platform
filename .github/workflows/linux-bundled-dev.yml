@@ -56,6 +56,19 @@ jobs:
             --app-jdk-home "$APP_JDK_HOME" --mgmt-runtime-home "$OV_MGMT_RUNTIME"
       - name: Exercise installed Community JDK, service, Studio, telemetry and CLI
         run: bash scripts/smoke_community_deb.sh "${{ matrix.jdk }}" target/dist/jdk${{ matrix.jdk }}/*.deb
+      - name: Build second version for upgrade and downgrade lifecycle (same code snapshot)
+        if: matrix.jdk == '17'
+        run: |
+          bash build.sh --jdk-version 17 --mode dev --format deb --skip-maven --package-version 0.1.0-0rc2 \
+            --output-dir target/lifecycle-upgrade --app-jdk-home "$APP_JDK_HOME" --mgmt-runtime-home "$OV_MGMT_RUNTIME"
+          test "$(dpkg-deb -f target/lifecycle-upgrade/*.deb Version)" = 0.1.0-0rc2
+      - uses: actions/upload-artifact@v4
+        if: matrix.jdk == '17'
+        with:
+          name: DEV-VERSIONED-UPGRADE-17-linux-amd64
+          path: target/lifecycle-upgrade/*.deb
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk${{ matrix.jdk }}-linux-amd64
@@ -81,5 +94,9 @@ jobs:
         with:
           name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk21-linux-amd64
           path: packages/21
+      - uses: actions/download-artifact@v4
+        with:
+          name: DEV-VERSIONED-UPGRADE-17-linux-amd64
+          path: upgrade
       - name: Validate simultaneous installed systemd services and isolated lifecycle
-        run: bash scripts/smoke_side_by_side_deb.sh packages
+        run: bash scripts/smoke_side_by_side_deb.sh packages upgrade

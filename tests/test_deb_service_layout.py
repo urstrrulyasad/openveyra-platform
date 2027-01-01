@@ -21,12 +21,15 @@ class ServiceLayoutTest(unittest.TestCase):
                 target = root / name / "target"
                 target.mkdir(parents=True)
                 (target / f"openveyra-{name}-fixture.jar").write_bytes(b"synthetic, not executable")
-            for major, port in ((17, 18017), (21, 18021)):
-                subprocess.run(["bash", str(builder), "0.1.0", str(major), str(port),
+            for major, port, version in ((17, 18017, "0.1.0-0rc2"), (21, 18021, "0.1.0")):
+                subprocess.run(["bash", str(builder), version, str(major), str(port),
                                 str(root / "agent/target/openveyra-agent-fixture.jar")], check=True, capture_output=True)
-                package = root / f"target/installers/openveyra-{major}_0.1.0_amd64.deb"
+                package = root / f"target/installers/openveyra-{major}_{version}_amd64.deb"
                 dest = root / f"extract-{major}"
                 subprocess.run(["dpkg-deb", "-R", str(package), str(dest)], check=True, capture_output=True)
+                actual = subprocess.check_output(["dpkg-deb", "-f", str(package), "Version"], text=True).strip()
+                self.assertEqual(actual, version)
+                self.assertIn(f"packageVersion={version}", (dest / f"opt/openveyra/jdk-{major}/openveyra-runtime.properties").read_text())
                 unit = (dest / f"lib/systemd/system/openveyra-{major}.service").read_text()
                 for expected in (f"User=openveyra-{major}", f"Group=openveyra-{major}", f"OPENVEYRA_PORT={port}",
                                  f"ReadWritePaths=/var/lib/openveyra/jdk-{major}", f"EnvironmentFile=/etc/openveyra/jdk-{major}.env",

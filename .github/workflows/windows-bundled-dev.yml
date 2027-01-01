@@ -60,15 +60,26 @@ jobs:
       - run: mvn -B clean verify
       - name: Build physical MSI and offline EXE fixtures
         run: |
-          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME
+          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME -PackageVersion 0.1.1
       - name: Install and uninstall both actual installer formats
         run: |
           $Dir = "target/dist/jdk${{ matrix.jdk }}"
           foreach ($Format in @('msi','exe')) {
             $File = @(Get-ChildItem "$Dir/DEV-BUNDLED-NOT-FOR-RELEASE-*.$Format")
             if ($File.Count -ne 1) { throw "Missing unique $Format installer." }
-            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format
+            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format -ExpectedPackageVersion 0.1.1
           }
+      - name: Build second MSI version for safe upgrade fixture (same code snapshot)
+        if: matrix.jdk == '8'
+        run: |
+          ./build.ps1 -JdkVersion 8 -Mode dev -Format msi -SkipMaven -PackageVersion 0.1.2 -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME -OutputDir target/lifecycle-upgrade
+      - uses: actions/upload-artifact@v4
+        if: matrix.jdk == '8'
+        with:
+          name: DEV-VERSIONED-UPGRADE-8-windows-x64
+          path: target/lifecycle-upgrade/*.msi
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: DEV-BUNDLED-NOT-FOR-RELEASE-jdk${{ matrix.jdk }}-windows-x64
@@ -88,8 +99,12 @@ jobs:
           pattern: DEV-BUNDLED-NOT-FOR-RELEASE-jdk*-windows-x64
           path: ${{ runner.temp }}/ov-coexist-fixtures
           merge-multiple: false
-      - name: Co-install, repair, and selectively uninstall three JDK editions
-        run: ./scripts/smoke_windows_side_by_side.ps1 -ArtifactRoot "${{ runner.temp }}/ov-coexist-fixtures"
+      - uses: actions/download-artifact@v4
+        with:
+          name: DEV-VERSIONED-UPGRADE-8-windows-x64
+          path: ${{ runner.temp }}/ov-upgrade-fixture
+      - name: Co-install, repair, upgrade, reject downgrade and selectively uninstall three JDK editions
+        run: ./scripts/smoke_windows_side_by_side.ps1 -ArtifactRoot "${{ runner.temp }}/ov-coexist-fixtures" -UpgradeArtifactRoot "${{ runner.temp }}/ov-upgrade-fixture"
   local-studio:
     needs: bundle
     runs-on: windows-2022

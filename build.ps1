@@ -7,6 +7,7 @@ param(
     [string]$Mode = "dev",
 
     [string]$PlatformVersion = "0.1.0-SNAPSHOT",
+    [string]$PackageVersion = "",
 
     # Explicitly separate dev portable bundle / dev app-image launcher from real Windows MSI/EXE installers.
     [ValidateSet("bundle", "app-image", "msi", "exe")]
@@ -84,10 +85,11 @@ if ($Format -in @("msi", "exe") -and ($Format -eq "exe" -or $AppJdkHome -or $Mgm
         mvn -f (Join-Path $Root "pom.xml") -B clean verify
         if ($LASTEXITCODE -ne 0) { throw "Maven build failed" }
     }
-    & (Join-Path $Root "packaging\windows\build-bundled-windows.ps1") -Config $Cfg -PlatformVersion $PlatformVersion -Format $Format -AppJdkHome $AppJdkHome -MgmtRuntimeHome $MgmtRuntimeHome -OutputDir $OutputDir
+    & (Join-Path $Root "packaging\windows\build-bundled-windows.ps1") -Config $Cfg -PlatformVersion $PlatformVersion -Format $Format -AppJdkHome $AppJdkHome -MgmtRuntimeHome $MgmtRuntimeHome -OutputDir $OutputDir -PackageVersion $PackageVersion
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     return
 }
+if ($PackageVersion) { throw "-PackageVersion is supported only for bundled DEV MSI/EXE." }
 if ($MgmtRuntimeHome) {
     throw "-MgmtRuntimeHome is currently supported only for bundled dev MSI/EXE."
 }
