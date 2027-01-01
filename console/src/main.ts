@@ -2,6 +2,7 @@ import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from
 import {bootstrapApplication} from '@angular/platform-browser';
 import {JdkReview} from './jdk-review';
 import {CustomAgentStudio} from './custom-agent-studio';
+import {TuningWorksheet} from './tuning-worksheet';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
 import {DatePipe} from '@angular/common';
@@ -30,7 +31,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -168,6 +169,8 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }</tbody></table></div>
  } @else {<p class="muted">No valid adjacent telemetry samples yet. Two samples in the same JVM uptime sequence are required.</p>}
  </section>
+ @defer (on immediate){<ov-tuning-worksheet/>}
+ @error {<p role="alert">Tuning worksheet could not load. Refresh Studio to try again.</p>}
  }
 
  @if(tab()==='jdks'){

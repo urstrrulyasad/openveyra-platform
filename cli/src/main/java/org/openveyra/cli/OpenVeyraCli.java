@@ -88,6 +88,7 @@ public final class OpenVeyraCli {
         out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--self | --instance <uuid> --port <loopback-port>] [--json]   Read-only advice");
+        out.println("  optimize --compare <experiment.json> [--json]   Review paired measurements; no changes");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
         out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");

@@ -12,3 +12,51 @@ Run `python3 tools/aot_experiment.py` with JDK 21/25. It packages a bounded fixt
 5. Compare repeated tests with predefined error/latency/throughput and memory budgets. If the candidate regresses or evidence is insufficient, retain prior settings. Preserve the exact prior JVM image, flags and deployment manifest; rollback by redeploying the prior known-good image/configuration and verify health and SLO. Never auto-mutate a running production JVM.
 
 Advanced compiler/distributed compilation research remains gated on workload evidence and licensing review. No Azul proprietary compiler, C4, Falcon or performance parity claim.
+
+## Compare repeated measurements offline
+
+Studio → Performance → Local tuning experiment worksheet creates a local
+experiment.json. Enter **3–20 matched pairs**; run both configurations against
+the same data, workload, JDK build and process limits, alternating run order
+and using equal warm-up and measurement periods. Keep an independent record
+of the exact previous/candidate configuration and measurements. The worksheet
+does not collect benchmarks or send values to a collector. Leaving the tab
+clears the draft. Keep downloaded files private; do not enter secrets.
+
+    openveyra optimize --compare experiment.json --json
+
+Without Studio, copy the [synthetic example](../console/tests/fixtures/tuning.json)
+and replace all measurements. The format is openveyra.tuning.v1. The local
+file must be regular, UTF-8, at most 64 KiB and contain exactly the fields
+shown. No flags, credentials, executable commands, paths or model responses
+belong in the document. The workload label starts with an ASCII letter or
+digit and may use letters, digits, dots, hyphens and underscores (48 characters
+maximum). JDK majors: 8, 11, 17, 21, 25. One change per experiment:
+
+- HEAP_LIMIT or COLLECTOR: compare separate starts, restart required.
+- UNIFIED_LOGGING (11+ here): dynamic only where supported by the specific
+  JVM and management policy. This tool does not probe or change that JVM.
+
+All measurements are integers: throughput (requests/second) and p99Micros
+(1–1,000,000,000), errorPpm (0–1,000,000), rssMiB (peak resident memory,
+1–16,777,216). Set maximum p99, error and memory budgets **before** measuring,
+in the same units and bounds. Index i in baseline pairs with index i in
+candidate. Keep all measurements, not just the best outcomes.
+
+This is a conservative review rule, not statistical significance or production
+qualification. The CLI compares each pair using exact integer arithmetic:
+
+1. Any candidate budget breach, error-rate increase, throughput loss of at
+   least 5%, or p99 increase of at least 5% returns ROLLBACK_RECOMMENDED.
+2. Otherwise, an out-of-budget baseline returns INCONCLUSIVE_BASELINE.
+3. At least two thirds of pairs must improve the **same** measure (throughput
+   up at least 5%, or p99 down at least 5%). Otherwise: NO_CLEAR_GAIN.
+4. A repeatable gain without a veto returns REVIEW_REQUIRED, never approval.
+
+Exit 0 means ready for human review only; 3 means hold or roll back; 2 means
+invalid input or refused comparison. The CLI checks a process-local single-use
+Sentinel PROPOSE_TUNING capability before evaluating the pairs. It does not
+verify who produced the input or persist policy state across processes. There
+is no deployment, external approval, automatic rollback or JVM attachment.
+On regression keep the last known-good configuration, or restore it through
+the approved deployment process and recheck service budgets.

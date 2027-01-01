@@ -205,3 +205,11 @@ not an interval or exact pause measurement. Unknown heap maximum or zero
 uptime produces unavailable/null ratios. Collector samples cannot establish
 CPU count or actual JDK flag compatibility; advice is for operator review
 only. Neither mode changes any settings.
+
+### Compare tuning experiments
+
+Use Studio → Performance to export 3–20 pairs of measured results, then run
+`openveyra optimize --compare experiment.json --json` for an offline
+[regression and rollback review](PERFORMANCE_EXPERIMENTS.md#compare-repeated-measurements-offline).
+This is separate from live JVM advice. A successful comparison is not an
+approval and never changes any JVM.

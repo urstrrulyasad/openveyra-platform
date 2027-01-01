@@ -65,7 +65,7 @@ try{
  // Derive performance from the two actual retained telemetry samples.
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await page.getByRole('heading',{name:'JVM interval trends'}).waitFor();
- assert.equal(await page.locator('tbody tr').count(),1);
+ assert.equal(await page.locator('table').filter({hasText:'Adjacent retained samples'}).locator('tbody tr').count(),1);
  await page.getByRole('cell',{name:'15.00',exact:true}).waitFor();
  const trendDownload=page.waitForEvent('download');
  await page.getByRole('button',{name:'Export CSV'}).click();
@@ -80,6 +80,49 @@ try{
  assert.equal(values[6],15);
  const trendAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(trendAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'performance panel WCAG automated checks');
+ // The tuning worksheet is a separate local draft, never submitted to the collector.
+ const tune=page.locator('ov-tuning-worksheet');
+ await tune.getByRole('heading',{name:'Local tuning experiment worksheet'}).waitFor();
+ const tuneRequests=[];const tuneCheck=req=>tuneRequests.push([req.method(),req.url(),req.postData()||'']);
+ page.on('request',tuneCheck);
+ const tuneFixture=JSON.parse(await readFile(resolve('tests/fixtures/tuning.json'),'utf8'));
+ const exportTuning=tune.getByRole('button',{name:'Export tuning experiment JSON'});
+ assert(await exportTuning.isDisabled());
+ await tune.getByLabel('Workload label').fill(tuneFixture.workload);
+ await tune.getByLabel('Memory budget (MiB)').fill(String(tuneFixture.memoryBudgetMiB));
+ await tune.getByLabel('Maximum p99 latency (µs)').fill(String(tuneFixture.maxP99Micros));
+ await tune.getByLabel('Maximum error rate (ppm)').fill(String(tuneFixture.maxErrorPpm));
+ const measurementLabels={throughput:'Requests/sec',p99Micros:'p99 (µs)',errorPpm:'Errors (ppm)',rssMiB:'RSS (MiB)'};
+ for(const side of ['baseline','candidate'])for(let i=0;i<3;i++)
+  for(const [key,label] of Object.entries(measurementLabels))
+   await tune.getByLabel('Pair '+(i+1)+' '+side+' '+label,{exact:true}).fill(String(tuneFixture[side][i][key]));
+ await tune.getByText(/All worksheet fields satisfy/).waitFor();
+ await tune.getByRole('button',{name:'Add pair',exact:true}).click();
+ await tune.getByLabel('Pair 4 baseline Requests/sec',{exact:true}).waitFor();
+ assert(await exportTuning.isDisabled());
+ await tune.getByRole('button',{name:'Remove last pair'}).click();
+ await tune.getByText(/All worksheet fields satisfy/).waitFor();
+ await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1e5');
+ await tune.getByText(/Pair 1 baseline: Requests/).waitFor();
+ assert(await exportTuning.isDisabled());
+ await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1000');
+ await tune.getByText(/All worksheet fields satisfy/).waitFor();
+ const tuningDownload=page.waitForEvent('download');
+ await exportTuning.click();
+ assert.deepEqual(JSON.parse(await readFile(await (await tuningDownload).path(),'utf8')),tuneFixture);
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'tuning worksheet mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ const tuneAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(tuneAxe.violations.map(x=>x.id),[]);
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();
+ await tune.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:'Performance',exact:true}).click();
+ await tune.getByLabel('Workload label').waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'');
+ assert(await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).inputValue()==='');
+ page.off('request',tuneCheck);
+ assert(tuneRequests.every(([method,url,body])=>method==='GET'&&!url.includes('orders')&&!body),'worksheet data must stay local');
  await page.getByRole('tab',{name:'Policy review'}).click();
  await page.getByText('Dynamic attach',{exact:true}).waitFor();
  assert.equal(await page.locator('tbody tr').count(),9);
@@ -299,6 +342,15 @@ try{
  assert.deepEqual(agentAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'agent workflow WCAG automated checks');
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'mobile horizontal overflow');
+ await page.getByRole('tab',{name:'Performance',exact:true}).click();
+ await tune.getByLabel('Workload label').fill('transient-draft');
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
+ await tune.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);
+ await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:'Performance',exact:true}).click();
+ await tune.getByLabel('Workload label').waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'');
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
