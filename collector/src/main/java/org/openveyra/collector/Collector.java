@@ -22,6 +22,19 @@ public final class Collector implements AutoCloseable {
     static final String[] MEMORY_FIELDS = {"nonHeapUsedBytes", "nonHeapCommittedBytes", "nonHeapMaxBytes",
         "metaspaceUsedBytes", "metaspaceCommittedBytes", "metaspaceMaxBytes",
         "directBufferUsedBytes", "directBufferCapacityBytes", "directBufferCount"};
+    static final String[] HIKARI_FIELDS = {"hikariPools", "hikariActive", "hikariIdle", "hikariWaiting"};
+
+    // Versions 5..8 extend 1..4 with a complete, fixed set of connection gauges.
+    static long baseSchema(long version) {
+        if (version < 1 || version > 8) throw new IllegalArgumentException("Unknown telemetry schema");
+        return version > 4 ? version - 4 : version;
+    }
+
+    static void validateGauge(String key, long value) {
+        if (key.equals("hikariPools") ? value < 1 || value > 64 : value < 0 || value > 1_000_000)
+            throw new IllegalArgumentException("Invalid pool gauge");
+    }
+
     private static final String[] OP_PREFIXES = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
     private static final String[] OP_SUFFIXES = {"Count", "Errors", "TotalMicros", "MaxMicros",
         "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
@@ -40,7 +53,7 @@ public final class Collector implements AutoCloseable {
             StringBuilder out = new StringBuilder("{\"instanceId\":\"").append(id)
                 .append("\",\"receivedAtEpochMs\":").append(receivedAt);
             for (String key : NUMBERS) out.append(",\"").append(key).append("\":").append(values.get(key));
-            long version = values.get("schemaVersion");
+            long version = baseSchema(values.get("schemaVersion"));
             if (version == 3 || version == 4) {
                 for (String key : MEMORY_FIELDS) out.append(",\"").append(key).append("\":").append(values.get(key));
             }
@@ -50,6 +63,9 @@ public final class Collector implements AutoCloseable {
                         String key = prefix + suffix;
                         out.append(",\"").append(key).append("\":").append(values.get(key));
                     }
+            }
+            if (values.get("schemaVersion") > 4) {
+                for (String key : HIKARI_FIELDS) out.append(",\"").append(key).append("\":").append(values.get(key));
             }
             return out.append('}').toString();
         }
@@ -173,8 +189,8 @@ public final class Collector implements AutoCloseable {
             if (n < min) throw new IllegalArgumentException();
             values.put(key, n);
         }
-        long version = values.get("schemaVersion");
-        if ((version < 1 || version > 4) || values.get("timestampEpochMs") <= 0 ||
+        long version = baseSchema(values.get("schemaVersion"));
+        if (values.get("timestampEpochMs") <= 0 ||
                 values.get("heapUsedBytes") > values.get("heapCommittedBytes") ||
                 (values.get("heapMaxBytes") >= 0 && values.get("heapCommittedBytes") > values.get("heapMaxBytes")))
             throw new IllegalArgumentException();
@@ -221,6 +237,16 @@ public final class Collector implements AutoCloseable {
                 if (remaining != 0) throw new IllegalArgumentException();
             }
         }
+        if (values.get("schemaVersion") > 4) {
+            expected += HIKARI_FIELDS.length;
+            for (String key : HIKARI_FIELDS) {
+                String value = fields.get(key);
+                if (value == null) throw new IllegalArgumentException();
+                long number = Long.parseLong(value);
+                validateGauge(key, number);
+                values.put(key, number);
+            }
+        }
         if (fields.size() != expected) throw new IllegalArgumentException();
         return new Sample(id, now, Map.copyOf(values));
     }
@@ -251,6 +277,7 @@ public final class Collector implements AutoCloseable {
                     v.get("liveThreads"), v.get("gcCollections"), v.get("gcCollectionTimeMs"),
                     v.get("processCpuTimeNs"));
             aggregate.addMemory(v);
+            if (v.get("schemaVersion") > 4) aggregate.addHikari(v);
         }
         return aggregate.render();
     }
@@ -311,6 +338,18 @@ final class FleetPrometheus {
     private final java.math.BigInteger[] memoryTotals = new java.math.BigInteger[MEMORY_METRICS.length];
     private final long[] memoryReporting = new long[MEMORY_METRICS.length];
 
+    private static final String[] HIKARI_METRICS = {"hikari_pools", "hikari_active_connections",
+            "hikari_idle_connections", "hikari_waiting_threads"};
+    private final long[] hikari = new long[HIKARI_METRICS.length];
+    private long reportingHikari;
+
+    void addHikari(Map<String,Long> values) {
+        for (String key : Collector.HIKARI_FIELDS) Collector.validateGauge(key, values.getOrDefault(key, -1L));
+        for (int i = 0; i < hikari.length; i++)
+            hikari[i] = Math.addExact(hikari[i], values.get(Collector.HIKARI_FIELDS[i]));
+        reportingHikari++;
+    }
+
     void addMemory(Map<String, Long> values) {
         for (int i = 0; i < Collector.MEMORY_FIELDS.length; i++) {
             Long value = values.get(Collector.MEMORY_FIELDS[i]);
@@ -348,6 +387,9 @@ final class FleetPrometheus {
     String render() {
         StringBuilder out = new StringBuilder(2048);
         metric(out, "instances", instances);
+        metric(out, "hikari_reporting_instances", reportingHikari);
+        if (reportingHikari > 0)
+            for (int i = 0; i < hikari.length; i++) metric(out, HIKARI_METRICS[i], hikari[i]);
         metric(out, "heap_used_bytes", used);
         metric(out, "heap_committed_bytes", committed);
         metric(out, "heap_max_known_bytes", max);

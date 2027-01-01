@@ -34,6 +34,7 @@ try{
  await page.getByText('High GC collection time',{exact:true}).waitFor();
  assert.equal(await page.locator('tbody tr').count(),2);
  assert.equal(await page.locator('progress').getAttribute('value'),'90');
+ await page.getByText('No HikariCP gauges received in the latest sample. Pool pressure is unknown.',{exact:true}).waitFor();
  await page.getByLabel('Filter by instance ID').fill('not-present');
  await page.getByText('No matching telemetry instances.').waitFor();
  await page.getByLabel('Filter by instance ID').clear();
@@ -430,6 +431,29 @@ try{
  assert.deepEqual(agentAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'agent workflow WCAG automated checks');
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'mobile horizontal overflow');
+ // Ingest a v8 sample after the existing v1-only assertions, keeping the same JVM history.
+ const v8={schemaVersion:8,instanceId:id,timestampEpochMs:Date.now(),uptimeMs:40000,
+  heapUsedBytes:90*1048576,heapCommittedBytes:95*1048576,heapMaxBytes:100*1048576,liveThreads:7,
+  gcCollections:2,gcCollectionTimeMs:6000,processCpuTimeNs:200,
+  hikariPools:2,hikariActive:7,hikariIdle:0,hikariWaiting:3,
+  nonHeapUsedBytes:1048576,nonHeapCommittedBytes:2097152,nonHeapMaxBytes:-1,metaspaceUsedBytes:-1,
+  metaspaceCommittedBytes:-1,metaspaceMaxBytes:-1,directBufferUsedBytes:1024,directBufferCapacityBytes:1024,directBufferCount:2};
+ for(const prefix of ['http','jdbc','pool','kafkaPublish','kafkaConsume'])
+  for(const suffix of ['Count','Errors','TotalMicros','MaxMicros','Le1ms','Le10ms','Le100ms','Le1000ms','Over1000ms'])v8[prefix+suffix]=0;
+ assert.equal((await fetch(root+'/api/v1/metrics',{method:'POST',headers:{'Content-Type':'application/json',
+  Authorization:'Bearer '+ingest},body:JSON.stringify(v8)})).status,204);
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ const poolRegion=page.getByRole('region',{name:'HikariCP connection pool gauges'});
+ await poolRegion.getByText('Participating pools',{exact:true}).waitFor({timeout:15000});
+ const gaugePairs=await poolRegion.locator('dl div').evaluateAll(nodes=>nodes.map(node=>[node.querySelector('dt').textContent,node.querySelector('dd').textContent]));
+ assert.deepEqual(gaugePairs,[['Participating pools','2'],['Active connections','7'],['Idle connections','0'],['Waiting threads','3']]);
+ await poolRegion.getByText(/do not establish saturation/).waitFor();
+ await page.getByRole('cell',{name:'Non-heap',exact:true}).waitFor();
+ await page.getByRole('cell',{name:'Connection acquisition',exact:true}).waitFor();
+ const poolAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(poolAxe.violations.map(x=>x.id),[]);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Hikari gauges mobile overflow');
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await tune.getByLabel('Workload label').fill('transient-draft');
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();

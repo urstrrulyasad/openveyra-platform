@@ -75,7 +75,15 @@ final class ObservedJvm {
         }
         if (chosen == null) throw invalid();
         long version = metric(chosen,"schemaVersion",1);
-        if (version > 4) throw invalid();
+        if (version > 8) throw invalid();
+        for (String field : List.of("hikariPools","hikariActive","hikariIdle","hikariWaiting")) {
+            if (version <= 4) {
+                if (chosen.containsKey(field)) throw invalid();
+            } else {
+                boolean pools = field.equals("hikariPools");
+                if (metric(chosen,field,pools ? 1 : 0) > (pools ? 64 : 1_000_000)) throw invalid();
+            }
+        }
         long receivedAt = metric(chosen,"receivedAtEpochMs",1);
         if (receivedAt > now || now - receivedAt > RETENTION_MS) throw invalid();
         long used = metric(chosen,"heapUsedBytes",0), committed = metric(chosen,"heapCommittedBytes",0);

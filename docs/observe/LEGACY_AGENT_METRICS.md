@@ -75,3 +75,40 @@ TLS 1.2 acceptance, TLS 1.3 when enabled by the provider, hostname mismatch
 rejection even with a permissive global hostname verifier, untrusted
 certificate rejection, incompatible protocol refusal, and no credential
 forwarding on redirect. No production trust material is used or committed.
+
+## Automatic local HikariCP pressure gauges
+
+For Java 8/11 applications already using HikariCP and enabling its JMX
+management beans (for example HikariCP `registerMbeans=true`), opt in with
+`-Dopenveyra.observe.pool.enabled=true` on the monitored JVM. No HikariCP
+library, remote JMX connector, additional endpoint, application hook or
+bytecode rewrite is introduced by the agent. It reads only the platform
+MBeanServer's HikariCP pool beans, not PoolConfig or arbitrary attributes.
+
+The optional block contains only four integers: `hikariPools`,
+`hikariActive`, `hikariIdle` and `hikariWaiting`, each representing
+the aggregate across current local pools (up to 64). Gauges are sampled
+separately and may reflect slightly different instants. They are not
+completed acquisition counts, errors, latency, or maxima. No pool names,
+credentials, JDBC URLs, or other metadata are emitted. Missing beans,
+malformed attributes, mixed bean naming conventions or excessive totals
+omit the entire block. The original operation and memory flags and
+explicit MBean precedence are unchanged. When the gauges are present,
+schema versions 5/6/7/8 extend versions 1/2/3/4 respectively; disabled
+or unavailable gauges preserve the original schema. Use a collector
+that supports those versions.
+
+Update the collector and Studio before enabling the option. Older collectors
+reject unknown schemas, including the entire sample. No input schema flags
+are inferred from pool names. A missing block means unavailable, not zero.
+On Fleet, the connection section shows only the latest sample. The database
+diagnostic can flag observed waiters even without JDBC timings; waiting
+threads in one snapshot do not prove pool exhaustion.
+
+The authenticated Prometheus endpoint exposes
+**openveyra_fleet_hikari_reporting_instances**. When positive, the same
+prefix also exports pools, active_connections, idle_connections and
+waiting_threads. These label-free gauges sum the latest retained measurement
+of each reporting JVM for the authenticated tenant. No previous value is
+carried forward if the latest sample lacks pool data. Per JVM, each of the
+three connection/thread gauges is capped at 1,000,000.

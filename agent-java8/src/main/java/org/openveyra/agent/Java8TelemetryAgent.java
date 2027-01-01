@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Dependency-free Java 8/11-compatible telemetry agent emitting OpenVeyra v1-v4 JSON samples.
+ * Dependency-free Java 8/11-compatible telemetry agent emitting OpenVeyra v1-v8 JSON samples.
  * Fails open on configuration or transport errors; never logs tokens, URLs, or payloads.
  */
 public final class Java8TelemetryAgent {
@@ -206,7 +206,9 @@ public final class Java8TelemetryAgent {
         }
         // Preserve strict v1 defaults and the modern opt-in schema selection.
         String operations = operationMetrics(), memory = memoryPoolMetrics();
-        int schemaVersion = memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4);
+        String hikari = LegacyPoolPressure.sample();
+        int schemaVersion = (memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4))
+                + (hikari.isEmpty() ? 0 : 4);
         return "{\"schemaVersion\":" + schemaVersion + ",\"instanceId\":\"" + id +
                 "\",\"timestampEpochMs\":" + System.currentTimeMillis() +
                 ",\"uptimeMs\":" + runtime.getUptime() +
@@ -216,7 +218,7 @@ public final class Java8TelemetryAgent {
                 ",\"liveThreads\":" + threads.getThreadCount() +
                 ",\"gcCollections\":" + gcCount +
                 ",\"gcCollectionTimeMs\":" + gcMillis +
-                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + "}";
+                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + hikari + "}";
     }
 
     static String memoryPoolMetrics() {

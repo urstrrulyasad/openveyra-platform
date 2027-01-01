@@ -102,4 +102,18 @@ class CommunityDiagnosticsTest {
                 Set.of(SentinelEngine.Capability.INVOKE_EXTERNAL_AI), "custom")));
         assertEquals("JVM Diagnostic Agent", catalog.get("jvm-diagnostic").name());
     }
+
+    @Test void waitersAreEvidenceNotJdbcTimings() {
+        for (long waiters : List.of(0L, 2L, -1L)) {
+            var data = new CommunityDiagnostics.Sample(1000L, Map.of("schemaVersion",5L,"hikariPools",2L,
+                    "hikariActive",8L,"hikariIdle",0L,"hikariWaiting",waiters));
+            var diagnostic = CommunityDiagnostics.run(List.of("database-diagnostic"), ID,
+                    () -> List.of(data), true, () -> false).reports().get(0);
+            assertEquals(waiters < 0 ? CommunityDiagnostics.Status.INSUFFICIENT_DATA :
+                    waiters > 0 ? CommunityDiagnostics.Status.ATTENTION : CommunityDiagnostics.Status.OBSERVED,
+                    diagnostic.status());
+            assertFalse(diagnostic.metrics().containsKey("meanDurationMs"));
+            assertEquals(waiters >= 0, diagnostic.metrics().containsKey("hikariWaiting"));
+        }
+    }
 }

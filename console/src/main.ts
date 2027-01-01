@@ -8,7 +8,7 @@ import {TuningWorksheet} from './tuning-worksheet';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
 import {DatePipe} from '@angular/common';
-import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
+import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows,hasMemoryMetrics,hasOperationMetrics,hikariGauges} from './metrics';
 import type {Instance} from './metrics';
 import {decodeSchedule,encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
 import type {WorkflowMode} from './workflow';
@@ -130,8 +130,8 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(heapPct(vm.latest)!==null){<progress max="100" [value]="heapPct(vm.latest) ?? 0" aria-label="Heap utilization"></progress>}
  <dl><div><dt>Heap used</dt><dd>{{mib(vm.latest.heapUsedBytes)}}</dd></div><div><dt>Heap maximum</dt><dd>{{mib(vm.latest.heapMaxBytes)}}</dd></div><div><dt>GC collections</dt><dd>{{vm.latest.gcCollections}}</dd></div><div><dt>GC time (ms)</dt><dd>{{vm.latest.gcCollectionTimeMs}}</dd></div></dl>
  <h3>Memory pools</h3>
- @if(vm.latest.schemaVersion===3||vm.latest.schemaVersion===4){
- <div class="scroll"><table><caption>Current JVM memory usage; unavailable values are not treated as zero</caption>
+ @if(hasMemoryMetrics(vm.latest)){
+ <div class="scroll" tabindex="0" role="region" aria-label="Memory pool metrics"><table><caption>Current JVM memory usage; unavailable values are not treated as zero</caption>
  <thead><tr><th>Pool</th><th>Used</th><th>Committed</th><th>Maximum</th></tr></thead>
  <tbody>@for(row of memoryRows(vm.latest);track row.label){<tr><td>{{row.label}}</td><td>{{row.used}}</td><td>{{row.committed}}</td><td>{{row.maximum}}</td></tr>}</tbody></table></div>
  <dl><div><dt>Direct buffer memory</dt><dd>{{mib(vm.latest.directBufferUsedBytes ?? -1)}}</dd></div>
@@ -139,14 +139,23 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <div><dt>Direct buffer count</dt><dd>{{(vm.latest.directBufferCount ?? -1) >= 0 ? vm.latest.directBufferCount : 'Unavailable'}}</dd></div></dl>
  } @else {<p class="muted">No optional memory-pool metrics received from this JVM.</p>}
  <h3>Application operation metrics</h3>
- @if(vm.latest.schemaVersion===2||vm.latest.schemaVersion===4){
- <div class="scroll"><table><caption>Process-lifetime aggregate metrics; latency percentiles are histogram ranges</caption>
+ @if(hasOperationMetrics(vm.latest)){
+ <div class="scroll" tabindex="0" role="region" aria-label="Operation timings"><table><caption>Process-lifetime aggregate metrics; latency percentiles are histogram ranges</caption>
  <thead><tr><th>Operation</th><th>Count</th><th>Errors</th><th>Mean (ms)</th><th>Max (ms)</th><th>p95 range</th></tr></thead>
  <tbody>@for(row of operationRows(vm.latest);track row.label){<tr><td>{{row.label}}</td><td>{{row.count}}</td><td>{{row.errors}}</td><td>{{row.meanMs}}</td><td>{{row.maxMs}}</td><td>{{row.p95}}</td></tr>}</tbody></table></div>
  } @else {<p class="muted">No opt-in application operation metrics received from this JVM.</p>}
+ <section aria-labelledby="hikari-heading"><h3 id="hikari-heading">HikariCP connection pool gauges</h3>
+ @if(hikariGauges(vm.latest);as gauges){
+ <p class="muted">Current observed counts across participating pools in the latest sample, not historical totals or all configured pools. These gauges do not establish saturation or diagnose a bottleneck.</p>
+ <dl><div><dt>Participating pools</dt><dd>{{gauges.pools}}</dd></div>
+ <div><dt>Active connections</dt><dd>{{gauges.active}}</dd></div>
+ <div><dt>Idle connections</dt><dd>{{gauges.idle}}</dd></div>
+ <div><dt>Waiting threads</dt><dd>{{gauges.waiting}}</dd></div></dl>
+ } @else {<p class="muted">No HikariCP gauges received in the latest sample. Pool pressure is unknown.</p>}
+ </section>
  <h3>Advisory alerts</h3>
  @for(item of alerts(vm);track item.signal){<div class="warning"><strong>{{item.signal}}</strong><p>{{item.detail}}</p></div>} @empty {<p class="muted">No advisory thresholds triggered in available samples.</p>}
- <h3>Recent samples</h3><div class="scroll"><table><caption>Received time and recorded JVM measurements</caption><thead><tr><th scope="col">Time</th><th scope="col">Heap</th><th scope="col">Threads</th><th scope="col">GC time (ms)</th></tr></thead><tbody>
+ <h3>Recent samples</h3><div class="scroll" tabindex="0" role="region" aria-label="Recent JVM samples"><table><caption>Received time and recorded JVM measurements</caption><thead><tr><th scope="col">Time</th><th scope="col">Heap</th><th scope="col">Threads</th><th scope="col">GC time (ms)</th></tr></thead><tbody>
  @for(row of vm.history;track $index){<tr><td>{{row.receivedAtEpochMs | date:'mediumTime'}}</td><td>{{mib(row.heapUsedBytes)}}</td><td>{{row.liveThreads}}</td><td>{{row.gcCollectionTimeMs}}</td></tr>}
  </tbody></table></div>
  } @else {<h2>Instance details</h2><p class="muted">Waiting for JVM samples.</p>}
@@ -504,7 +513,7 @@ class ConsoleApp implements OnDestroy {
  readonly totalHeap=computed(()=>mib(this.fleet().reduce((sum,x)=>sum+x.latest.heapUsedBytes,0)));
  readonly threadCount=computed(()=>this.fleet().reduce((sum,x)=>sum+x.latest.liveThreads,0));
  readonly alertCount=computed(()=>this.fleet().reduce((sum,x)=>sum+alerts(x).length,0));
- readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;readonly operationRows=operationRows;readonly memoryRows=memoryRows;
+ readonly mib=mib;readonly heapPct=heapPct;readonly alerts=alerts;readonly operationRows=operationRows;readonly memoryRows=memoryRows;readonly hasMemoryMetrics=hasMemoryMetrics;readonly hasOperationMetrics=hasOperationMetrics;readonly hikariGauges=hikariGauges;
  private token='';private generation=0;private timer:ReturnType<typeof setInterval>|undefined;private controller:AbortController|undefined;
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}

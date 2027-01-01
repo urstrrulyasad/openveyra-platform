@@ -379,3 +379,62 @@ test('update recovery refuses malformed, duplicate, oversized, unbounded or non-
   assert.throws(()=>decodeUpdateRecovery(invalid));
  }
 });
+
+import {hikariGauges,hasMemoryMetrics,hasOperationMetrics} from '../src/metrics.ts';
+const hikari={hikariPools:2,hikariActive:7,hikariIdle:0,hikariWaiting:3};
+function poolSample(version:number){
+ const result={...sample,schemaVersion:version} as typeof sample & Record<string,number|string>;
+ const base=version>4?version-4:version;
+ if(base===2||base===4){
+  for(const prefix of ['http','jdbc','pool','kafkaPublish','kafkaConsume'])
+   for(const suffix of ['Count','Errors','TotalMicros','MaxMicros','Le1ms','Le10ms','Le100ms','Le1000ms','Over1000ms'])result[prefix+suffix]=0;
+ }
+ if(base===3||base===4)Object.assign(result,{nonHeapUsedBytes:1048576,nonHeapCommittedBytes:2097152,nonHeapMaxBytes:-1,
+   metaspaceUsedBytes:-1,metaspaceCommittedBytes:-1,metaspaceMaxBytes:-1,directBufferUsedBytes:1024,directBufferCapacityBytes:1024,directBufferCount:2});
+ if(version>=5)Object.assign(result,hikari);
+ return result;
+}
+test('schema 5–8 adds Hikari gauges while preserving schemas 1–4 operations and memory',()=>{
+ for(let version=1;version<=8;version++){
+  const latest=poolSample(version);
+  assert.equal(validateFleet({instances:[{latest,history:[sample,latest]}]}).length,1);
+  assert.equal(hasMemoryMetrics(latest),[3,4,7,8].includes(version));
+  assert.equal(hasOperationMetrics(latest),[2,4,6,8].includes(version));
+  assert.equal(memoryRows(latest).length,[3,4,7,8].includes(version)?2:0);
+  assert.equal(operationRows(latest).length,[2,4,6,8].includes(version)?5:0);
+  assert.deepEqual(hikariGauges(latest),version>=5?{pools:2,active:7,idle:0,waiting:3}:null);
+ }
+ const zero={...poolSample(5),hikariPools:1,hikariActive:0,hikariIdle:0,hikariWaiting:0};
+ assert.deepEqual(hikariGauges(zero),{pools:1,active:0,idle:0,waiting:0});
+ assert.equal(validateFleet({instances:[{latest:zero,history:[]}]}).length,1);
+ const upper={...poolSample(8),hikariPools:64,hikariActive:1000000,hikariIdle:1000000,hikariWaiting:1000000};
+ assert.equal(validateFleet({instances:[{latest:upper,history:[]}]}).length,1);
+});
+test('Hikari gauges reject missing, malformed, unexpected old-schema and out-of-range fields',()=>{
+ for(let version=1;version<=4;version++){
+  for(const field of Object.keys(hikari)){
+   const latest={...poolSample(version),[field]:null};
+   assert.throws(()=>validateFleet({instances:[{latest,history:[]}]}));
+  }
+ }
+ for(let version=5;version<=8;version++){
+  const latest=poolSample(version);
+  for(const field of Object.keys(hikari)){
+   const missing={...latest};delete missing[field];
+   assert.throws(()=>validateFleet({instances:[{latest:missing,history:[]}]}));
+   assert.equal(hikariGauges(missing),null);
+   for(const invalid of [-1,1.5,NaN,Infinity,'1',null,field==='hikariPools'?65:1000001]){
+    const bad={...latest,[field]:invalid};
+    assert.throws(()=>validateFleet({instances:[{latest,history:[bad]}]}));
+    assert.equal(hikariGauges(bad),null);
+   }
+  }
+ }
+ const validate=(latest:unknown)=>validateFleet({instances:[{latest,history:[]}]});
+ assert.throws(()=>validate({...poolSample(5),hikariPools:0}));
+ assert.throws(()=>validate({...poolSample(5),schemaVersion:6})); // missing required operation counters
+ assert.throws(()=>validate({...poolSample(5),schemaVersion:7})); // missing required memory counters
+ assert.throws(()=>validate({...poolSample(6),schemaVersion:8}));
+ assert.throws(()=>validate({...poolSample(7),schemaVersion:8}));
+ assert.throws(()=>validate({...poolSample(8),schemaVersion:9}));
+});
