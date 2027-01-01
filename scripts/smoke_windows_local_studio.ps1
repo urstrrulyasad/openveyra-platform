@@ -55,8 +55,22 @@ try {
     $Identity=Get-Content -LiteralPath (Join-Path $State 'studio.process') -Raw
     $Output=(& $Cmd studio --start --no-browser)-join ' '
     if ($LASTEXITCODE -ne 0 -or $Output -notlike '*already running*' -or $Identity -ne (Get-Content -LiteralPath (Join-Path $State 'studio.process') -Raw)) {throw 'Duplicate Studio startup.'}
+    $Output=(& $Cmd studio --rotate-token read 2>&1)-join ' '
+    if ($LASTEXITCODE -eq 0 -or $Output.Contains($Read) -or $Output.Contains($Ingest)) {throw 'Live rotation allowed or token disclosed.'}
     & $Cmd studio --stop --no-browser
     if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $State 'studio.process'))) {throw 'Studio stop failed.'}
+    $OldRead=$Read
+    $OldIngest=$Ingest
+    $Output=(& $Cmd studio --rotate-token read)-join ' '
+    if ($LASTEXITCODE -ne 0) {throw 'Read token rotation failed.'}
+    $Read=(Get-Content -LiteralPath (Join-Path $State 'read-token') -Raw).Trim()
+    if ($OldRead -ceq $Read -or $Output.Contains($Read) -or $Output.Contains($OldRead) -or $Ingest -cne (Get-Content -LiteralPath (Join-Path $State 'ingest-token') -Raw).Trim()) {throw 'Read rotation isolation failed.'}
+    $Output=(& $Cmd studio --rotate-token ingest)-join ' '
+    if ($LASTEXITCODE -ne 0) {throw 'Ingest token rotation failed.'}
+    $Ingest=(Get-Content -LiteralPath (Join-Path $State 'ingest-token') -Raw).Trim()
+    if ($OldIngest -ceq $Ingest -or $Output.Contains($Ingest) -or $Output.Contains($OldIngest) -or $Read -cne (Get-Content -LiteralPath (Join-Path $State 'read-token') -Raw).Trim()) {throw 'Ingest rotation isolation failed.'}
+    foreach ($Path in @((Join-Path $State 'read-token'),(Join-Path $State 'ingest-token'))) {Assert-Private $Path}
+    $Headers=@{Authorization="Bearer $Read"}
     # Refuse unrelated listeners without exposing local credentials.
     $Listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
     try {
@@ -66,6 +80,10 @@ try {
     } finally {$Listener.Stop()}
     & $Cmd studio --start --no-browser
     if ($LASTEXITCODE -ne 0) {throw 'Studio restart failed.'}
+    $Denied=Invoke-WebRequest "$Base/api/v1/instances" -Headers @{Authorization="Bearer $OldRead"} -SkipHttpErrorCheck -TimeoutSec 10
+    if ($Denied.StatusCode -ne 401) {throw 'Retired read token still accepted.'}
+    $Denied=Invoke-WebRequest "$Base/api/v1/metrics" -Method POST -Headers @{Authorization="Bearer $OldIngest"} -ContentType 'application/json' -Body $Payload -SkipHttpErrorCheck -TimeoutSec 10
+    if ($Denied.StatusCode -ne 401) {throw 'Retired ingest token still accepted.'}
     $Instances=Invoke-RestMethod "$Base/api/v1/instances" -Headers $Headers -TimeoutSec 10
     if (@($Instances.instances).Count -ne 1 -or $Instances.instances[0].latest.instanceId -ne $Id) {throw 'H2 state not retained.'}
     & $Cmd studio --stop --no-browser

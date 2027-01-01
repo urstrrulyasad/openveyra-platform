@@ -78,6 +78,7 @@ public final class OpenVeyraCli {
         out.println("  --help                 Display available commands");
         out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
+        out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
@@ -152,6 +153,24 @@ public final class OpenVeyraCli {
         } catch (IllegalArgumentException e) {
             err.println("Studio port must be an integer from 1 through 65535.");
             return 2;
+        }
+        if (java.util.Arrays.stream(args).anyMatch(v -> v.startsWith("--rotate-token"))) {
+            if (args.length != 3 || !"--rotate-token".equals(args[1])
+                    || !("read".equals(args[2]) || "ingest".equals(args[2])) || !LocalWindowsStudio.windows()) {
+                err.println("Expected Windows studio --rotate-token read|ingest without other options.");
+                return 2;
+            }
+            try {
+                Path base = RuntimeIdentity.resolveInstallBase();
+                var info = RuntimeIdentity.detect(VERSION);
+                if (!"OK".equals(packageHealth(info, base))) throw new IllegalStateException();
+                new LocalWindowsStudio(base, info.selectedJdkMajor(), port).rotateToken(args[2]);
+                out.println("Replaced the private " + args[2] + " token. Update that role's clients before restarting Studio.");
+                return 0;
+            } catch (Exception refused) {
+                err.println("Rotation not confirmed. Check the Windows installation, stopped state and private token files.");
+                return 1;
+            }
         }
         boolean stop = hasFlag(args, "--stop"), start = hasFlag(args, "--start");
         boolean noBrowser = hasFlag(args, "--no-browser");
