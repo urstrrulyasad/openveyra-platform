@@ -152,3 +152,25 @@ failure or a hostile root user.
 
 The separate Windows installer transaction, hardware-backed state, production
 signing and power-loss qualification remain out of scope for this adapter.
+
+### Inspect a possible interruption without changing packages
+
+    openveyra update state recovery --state /root/ov/state --json
+
+The local CLI reads the protected sequence and pending marker together under
+one lock. It never runs the package manager, prints package hashes or signing
+key IDs, removes the marker or changes the floor. Exit 0 means CLEAR (no
+marker), **not** proof of a healthy installation. Exit 2 requires attention:
+
+- RESTORE_PREVIOUS: the protected sequence still identifies the previous
+  version. Confirm no installer process remains active before recovery.
+- CHECK_COMMITTED: the new sequence was recorded. Verify that installed
+  version with the original signed pair; never manually lower the floor.
+- MANUAL_REVIEW: marker data is unsafe, inconsistent, malformed or the key
+  was revoked. Preserve operator state and investigate before proceeding.
+- An invalid or missing protected state or lock can prevent the report
+  itself. Treat any error as unknown, never clear.
+
+The marker is evidence of an incomplete operation, not an authorization.
+Recovery still requires the signed packages and protected key material.
+Initialization refuses a surviving marker even if both other files are gone.

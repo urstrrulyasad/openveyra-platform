@@ -89,6 +89,7 @@ public final class OpenVeyraCli {
         out.println("  update activate-deb|recover-deb <major> <candidate-stage> <previous-stage>");
         out.println("         <public-key> <key-id> <state> --confirm-offline  Linux admin only; changes packages");
         out.println("  update state init --state <new-file> --installed-sequence <n>");
+        out.println("  update state recovery --state <file> [--json]  Inspect interrupted package work without changing it");
         out.println("  update state status --state <file>");
         out.println("  update state revoke --state <file> --key-id <id>  Permanently revoke a signing key");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
