@@ -83,11 +83,8 @@ public final class TelemetryAgent {
             String id = UUID.randomUUID().toString();
             HttpClient client = newClient(uri);
             LocalOtlpExporter optional = null;
-            String otlpEndpoint = System.getenv("OPENVEYRA_OTLP_ENDPOINT");
-            if (otlpEndpoint != null && !otlpEndpoint.isBlank()) {
-                try { optional = new LocalOtlpExporter(URI.create(otlpEndpoint)); }
-                catch (Exception e) { System.err.println("[openveyra] optional OTLP export disabled: invalid loopback endpoint"); }
-            }
+            try { optional = LocalOtlpExporter.configured(System.getenv()); }
+            catch (Exception e) { System.err.println("[openveyra] optional OTLP export disabled: local destination policy refused"); }
             final LocalOtlpExporter otlp = optional;
             ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "openveyra-telemetry");
