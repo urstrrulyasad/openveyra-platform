@@ -32,7 +32,9 @@ trusted boundaries; no claim is made against a compromised OS user or admin.
 Windows does not expose the POSIX hard-link count through this Java API.
 
 The existing passphrase protector remains available for explicit trusted
-local use. Linux Secret Service/headless key protection, HSM integration,
+local use. The [desktop Secret Service adapter](LINUX_DESKTOP_VAULT.md)
+is opt-in for pre-provisioned keys; [headless protection](HEADLESS_VAULT.md)
+is a separate explicit choice. Live desktop qualification, HSM integration,
 multi-process vault transactions, independent recovery/rotation tests, and
 admin-only BYOAI credential setup remain separate work. Java String copies
 used by credential-bearing HTTP headers cannot be guaranteed erased from JVM
