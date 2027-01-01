@@ -175,6 +175,17 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
 fi
 EOF
+# Keep the compiler paired with its VM; never change host java/javac.
+cat >> "$STAGE/DEBIAN/postinst" <<EOF
+if [[ "\$1" == configure ]]; then
+  if [[ -x "${INSTALL_DIR}/app-jdk/bin/java" && -x "${INSTALL_DIR}/app-jdk/bin/javac" ]]; then
+    update-alternatives --install /usr/bin/openveyra-java openveyra-java "${INSTALL_DIR}/app-jdk/bin/java" ${JDK_MAJOR} \\
+      --slave /usr/bin/openveyra-javac openveyra-javac "${INSTALL_DIR}/app-jdk/bin/javac"
+  else
+    update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
+  fi
+fi
+EOF
 cat > "$STAGE/DEBIAN/prerm" <<EOF
 #!/usr/bin/env bash
 set -e
@@ -187,6 +198,11 @@ if [ -d /run/systemd/system ]; then
       fi
       ;;
   esac
+fi
+EOF
+cat >> "$STAGE/DEBIAN/prerm" <<EOF
+if [[ "\$1" == remove ]]; then
+  update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
 fi
 EOF
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'

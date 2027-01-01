@@ -1,11 +1,18 @@
 name: Linux physically bundled development package
 on:
   pull_request:
-    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'tests/test_deb_service_layout.py', 'scripts/fetch_dev_jdk.py', 'scripts/smoke_side_by_side_deb.sh', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
+    paths: ['build.sh', 'packaging/linux/**', 'scripts/stage_dev_runtimes.py', 'tests/test_dev_runtime_packaging.py', 'tests/test_deb_service_layout.py', 'tests/test_linux_offline.py', 'scripts/fetch_dev_jdk.py', 'scripts/smoke_side_by_side_deb.sh', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'cli/**', 'console/**', 'enterprise/**', '.github/workflows/linux-bundled-dev.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  offline-apt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_linux_offline.py
   bundled-deb:
     runs-on: ubuntu-24.04
     strategy:

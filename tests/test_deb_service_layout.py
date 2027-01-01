@@ -1,5 +1,6 @@
 """Inspect generated DEB control scripts and unit files without installing anything."""
 import pathlib
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,17 @@ class ServiceLayoutTest(unittest.TestCase):
                 target = root / name / "target"
                 target.mkdir(parents=True)
                 (target / f"openveyra-{name}-fixture.jar").write_bytes(b"synthetic, not executable")
+            alternatives = root / "alternatives"
+            for path in ("etc/alternatives", "var/lib/dpkg/alternatives", "var/log", "usr/bin"):
+                (alternatives / path).mkdir(parents=True)
+            def select(*args):
+                subprocess.run(["update-alternatives", "--root", str(alternatives), *args],
+                               check=True, capture_output=True)
+            def assert_pair(major):
+                for tool in ("java", "javac"):
+                    choice = alternatives / f"etc/alternatives/openveyra-{tool}"
+                    self.assertEqual(str(choice.readlink()), f"/opt/openveyra/jdk-{major}/app-jdk/bin/{tool}")
+                    self.assertFalse((alternatives / "usr/bin" / tool).exists())
             for major, port, version in ((17, 18017, "0.1.0-0rc2"), (21, 18021, "0.1.0")):
                 subprocess.run(["bash", str(builder), version, str(major), str(port),
                                 str(root / "agent/target/openveyra-agent-fixture.jar")], check=True, capture_output=True)
@@ -55,7 +67,22 @@ class ServiceLayoutTest(unittest.TestCase):
                 prerm = (dest / "DEBIAN/prerm").read_text()
                 self.assertIn(f'systemctl stop "openveyra-{major}.service"', prerm)
                 self.assertIn('case "$1" in', prerm)
+                # Exercise the generated commands without invoking service or user management.
+                args = postinst.split("update-alternatives ", 1)[1].replace("\\\n", " ").splitlines()[0]
+                bin_dir = alternatives / f"opt/openveyra/jdk-{major}/app-jdk/bin"
+                bin_dir.mkdir(parents=True)
+                for name in ("java", "javac"):
+                    (bin_dir / name).touch(mode=0o755)
+                select(*shlex.split(args))
+                assert_pair(major)
                 self.assertNotIn("rm -rf", (dest / "DEBIAN/postrm").read_text())
+
+            select("--set", "openveyra-java", "/opt/openveyra/jdk-17/app-jdk/bin/java")
+            select(*shlex.split(args))
+            assert_pair(17)
+            remove = (root / "extract-17/DEBIAN/prerm").read_text().split("update-alternatives ")[1]
+            select(*shlex.split(remove.splitlines()[0]))
+            assert_pair(21)
 
 
 if __name__ == "__main__":
