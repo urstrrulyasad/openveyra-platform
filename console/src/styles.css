@@ -10,3 +10,8 @@ nav[role=tablist] [aria-selected=true]{background:#85d9bb;color:#0d201c}nav[role
 
 select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;border:1px solid #526675;border-radius:6px;padding:10px 12px}select:focus-visible{outline:3px solid #ffd580;outline-offset:2px}
 .warning,.detail code{overflow-wrap:anywhere}
+
+.lens-picker,.flow-order li{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.flow-order{padding:0;list-style:none}.flow-order li{border-bottom:1px solid #344651;padding:8px 0}
+.flow-order span{flex:1 1 200px;overflow-wrap:anywhere}
+.scroll:focus-visible{outline:3px solid #ffd580;outline-offset:2px}

@@ -11,7 +11,10 @@ import {intervalTrends,signedMib,signedCount,observed,trendCsv} from './trends';
 import {decodeArchiveReport,MAX_SCAN_REPORT_BYTES} from './archive-report';
 import type {ArchiveReport} from './archive-report';
 
-type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
+import {compareFleet,lenses} from './observe';
+import type {Lens} from './observe';
+
+type StudioTab = 'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
@@ -48,9 +51,55 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
   <button type="button" role="tab" [attr.aria-selected]="tab()==='license'" (click)="selectTab('license')">Licensing</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='exchange'" (click)="selectTab('exchange')">Exchange</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='audit'" (click)="selectTab('audit')">Audit ({{auditRows().length}})</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='observe'" (click)="selectTab('observe')">Observe</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='settings'" (click)="selectTab('settings')">Settings</button>
  </nav>
 
  @if(platformErrors().length){<p class="warning" role="status">Unavailable platform data: {{platformErrors().join(', ')}}. Fleet telemetry is independent.</p>}
+ @if(connected() && !pollSeconds()){<p class="warning">Automatic refresh paused. Showing the last snapshot.</p>}
+ @if(tab()==='settings'){
+ <section class="detail"><h2>Session settings</h2>
+ <label for="interval">Automatic refresh</label>
+ <select id="interval" [value]="pollSeconds()" (change)="changePolling(+$any($event.target).value)">
+ <option value="0">Paused</option><option value="5">Every 5 seconds</option>
+ <option value="15">Every 15 seconds</option><option value="60">Every minute</option></select>
+ <p>Controls this browser session only. Pausing lets an in-flight request finish. Disconnecting restores the default.</p>
+ <button type="button" class="secondary" [disabled]="busy()" (click)="refresh()">Refresh now</button>
+ <p role="status">Last successful fleet refresh: {{lastRefresh() ? (lastRefresh() | date:'medium') : 'Unavailable'}}</p>
+ </section>}
+ @if(tab()==='observe'){
+ <section class="detail"><h2>Compare running JVMs</h2>
+ <div class="lens-picker" role="group" aria-label="Measurement">
+ @for(key of lensKeys;track key){
+ <button type="button" [class.secondary]="lens()!==key" [attr.aria-pressed]="lens()===key" (click)="lens.set(key)">{{lenses[key]}}</button>}
+ </div>
+ <label for="observe-search">Find a JVM</label>
+ <input id="observe-search" type="search" [value]="observeFilter()" (input)="observeFilter.set($any($event.target).value)">
+ <p class="muted">Each window ends at the latest received sample and stops at a restart or gap in ordering.
+ @switch(lens()){
+ @case('gc'){Sorted by aggregate GC time / elapsed uptime. This is not a pause percentile and may exceed 100%.}
+ @case('memory'){Sorted by current heap use. Headroom is relative to the reported heap maximum.}
+ @case('threads'){Sorted by current live thread count. Peaks are observed samples, not lifetime maxima.}}</p>
+ <div class="scroll" tabindex="0" role="region" aria-label="JVM comparison">
+ <table><caption>{{lenses[lens()]}} · {{comparisons().length}} {{comparisons().length===1?'JVM':'JVMs'}}</caption>
+ <thead><tr><th scope="col">Instance</th><th scope="col">Received</th><th scope="col">Samples</th><th scope="col">Window</th>
+ @switch(lens()){
+ @case('gc'){<th scope="col">Collections</th><th scope="col">GC time</th><th scope="col">Time ratio</th>}
+ @case('memory'){<th scope="col">Used</th><th scope="col">Peak</th><th scope="col">Change</th><th scope="col">Headroom</th>}
+ @case('threads'){<th scope="col">Live</th><th scope="col">Peak</th><th scope="col">Change</th>}}</tr></thead>
+ <tbody>@for(row of comparisons();track row.id){
+ <tr><td><button type="button" class="secondary" (click)="inspectInstance(row.id)">{{row.id}}</button></td>
+ <td>{{row.latest.receivedAtEpochMs | date:'medium'}}</td><td>{{row.samples}}</td>
+ <td>{{row.elapsed ? row.elapsed/1000+' s' : 'Unavailable'}}</td>
+ @switch(lens()){
+ @case('gc'){<td>{{row.collections??'Unavailable'}}</td><td>{{row.gcMs===null?'Unavailable':row.gcMs+' ms'}}</td>
+ <td>{{row.gcPercent===null?'Unavailable':observed(row.gcPercent)+'%'}}</td>}
+ @case('memory'){<td>{{mib(row.latest.heapUsedBytes)}}</td><td>{{mib(row.peakHeap??-1)}}</td>
+ <td>{{row.heapDelta===null?'Unavailable':signedMib(row.heapDelta)}}</td><td>{{mib(row.headroom??-1)}}</td>}
+ @case('threads'){<td>{{row.latest.liveThreads}}</td><td>{{row.peakThreads??'Unavailable'}}</td>
+ <td>{{row.threadDelta===null?'Unavailable':signedCount(row.threadDelta)}}</td>}}
+ </tr>} @empty {<tr><td [attr.colspan]="lens()==='memory'?8:7">No matching JVMs.</td></tr>}
+ </tbody></table></div></section>}
  @if(tab()==='fleet'){
  <section class="stats" aria-label="Fleet summary">
  <article><span>Active JVMs</span><strong>{{fleet().length}}</strong></article>
@@ -144,6 +193,13 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <select id="workflow-mode" [value]="diagnosticMode()" (change)="setDiagnosticMode($any($event.target).value)" [disabled]="diagnosticBusy()">
  <option value="sequential">Sequential</option><option value="parallel">Parallel (read-only)</option></select>
  <p>Workflow: {{diagnosticPlan().join(diagnosticMode()==='parallel'?' · ':' → ') || 'No agents selected'}}</p>
+ @if(diagnosticPlan().length>1){
+ <ol aria-label="Workflow order" class="flow-order">
+ @for(step of diagnosticPlan();track step;let i=$index){
+ <li><span>{{i+1}}. {{step}}</span>
+ <button type="button" class="secondary" [attr.aria-label]="'Move '+step+' earlier'" [disabled]="diagnosticBusy()||i===0" (click)="moveStep(i,-1)">Earlier</button>
+ <button type="button" class="secondary" [attr.aria-label]="'Move '+step+' later'" [disabled]="diagnosticBusy()||i===diagnosticPlan().length-1" (click)="moveStep(i,1)">Later</button>
+ </li>}</ol>}
  <div class="workflow-controls">
  <label for="workflow-name">Workflow name</label>
  <input id="workflow-name" type="text" maxlength="48" [value]="workflowName()" (input)="workflowName.set($any($event.target).value)" [disabled]="diagnosticBusy()" autocomplete="off">
@@ -288,6 +344,10 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </main><footer>OpenVeyra · Local-first monitoring · Advisory thresholds are not automated tuning.</footer>`
 })
 class ConsoleApp implements OnDestroy {
+ readonly lensKeys:Lens[]=['gc','memory','threads'];readonly lenses=lenses;
+ readonly lens=signal<Lens>('gc');readonly observeFilter=signal('');
+ readonly pollSeconds=signal(5);readonly lastRefresh=signal<number|null>(null);
+ readonly comparisons=computed(()=>compareFleet(this.fleet(),this.lens(),this.observeFilter()));
  readonly tab=signal<StudioTab>('fleet');
  readonly fleet=signal<Instance[]>([]);readonly filter=signal('');readonly selection=signal('');
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
@@ -441,6 +501,18 @@ class ConsoleApp implements OnDestroy {
   finally{clearTimeout(timeout);if(gen===this.generation)this.diagnosticBusy.set(false);}
  }
 
+ moveStep(index:number,direction:-1|1){
+  const next=index+direction,plan=[...this.diagnosticPlan()];
+  if(this.diagnosticBusy()||!plan[index]||!plan[next])return;
+  [plan[index],plan[next]]=[plan[next],plan[index]];
+  this.diagnosticPlan.set(plan);this.diagnosticResult.set(null);this.diagnosticError.set('');this.workflowMessage.set('');
+ }
+ changePolling(seconds:number){
+  if(!this.connected()||![0,5,15,60].includes(seconds))return;
+  if(this.timer)clearInterval(this.timer);
+  this.pollSeconds.set(seconds);
+  this.timer=seconds?setInterval(()=>void this.refresh(),seconds*1000):undefined;
+ }
  async refresh(){
   if(this.busy()||!this.token)return;
   const gen=this.generation;this.busy.set(true);this.error.set('');this.status.set('Connecting…');
@@ -451,7 +523,8 @@ class ConsoleApp implements OnDestroy {
    const result=validateFleet(raw);if(gen!==this.generation)return;
    this.fleet.set(result);this.connected.set(true);this.status.set('Connected');
    void this.loadPlatformData();
-   if(!this.timer)this.timer=setInterval(()=>void this.refresh(),5000);
+   this.lastRefresh.set(Date.now());
+   if(!this.timer&&this.pollSeconds())this.changePolling(this.pollSeconds());
   }catch(e){
    if(gen!==this.generation)return;this.error.set(e instanceof Error?e.message:'Request failed');this.status.set('Connection error');
    if(!this.connected())this.token='';
@@ -460,6 +533,7 @@ class ConsoleApp implements OnDestroy {
 
  logout(){
   this.generation++;this.clearArchiveReport();this.controller?.abort();this.diagnosticController?.abort();this.platformController?.abort();this.platformController=undefined;if(this.timer)clearInterval(this.timer);
+  this.pollSeconds.set(5);this.lastRefresh.set(null);this.lens.set('gc');this.observeFilter.set('');
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);

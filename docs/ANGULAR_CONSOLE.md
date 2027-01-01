@@ -12,3 +12,19 @@ Follow [Enterprise setup](ENTERPRISE.md) to configure and launch the Spring Boot
 The console unit test runs pure telemetry validation and threshold functions with Node's type stripping. CI builds Angular, packages the real collector, starts a disposable PostgreSQL database, and runs Chromium with live API requests, filtering, auth, responsive width and automated axe WCAG checks. Automated accessibility checks do not substitute for manual screen reader review. No mock telemetry is embedded; the controlled browser test seeds known fixture values through the authenticated ingestion API.
 
 For installed Community Edition, see [run Community diagnostic agents](COMMUNITY_AGENT_WORKFLOWS.md) for real tenant-scoped read-only workflows in Studio. No separate AI provider or PostgreSQL is required for standalone H2 use.
+
+## Compare and investigate JVMs
+
+Observe ranks visible JVMs by aggregate GC time ratio, heap use or live threads.
+Each instance has its own window; use the received time, sample count and window
+length to judge comparability. The window stops at an uptime reset or an
+out-of-order arrival. A missing or reset GC counter is unavailable, not zero.
+Select a JVM ID to open its Fleet detail. No additional telemetry is collected.
+
+In Agents, add two or more trusted telemetry agents and use Earlier/Later
+before running or exporting. Parallel mode uses this order for the plan, not
+a guarantee of completion order. Reordering invalidates the previous report.
+
+Settings controls automatic refresh for this tab (5, 15, 60 seconds or paused).
+Refresh now also works while paused. Pausing does not stop an in-flight request
+or the collector. Disconnect clears selection, filters, credentials and settings.
