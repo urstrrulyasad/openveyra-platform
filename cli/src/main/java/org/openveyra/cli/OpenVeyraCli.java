@@ -80,7 +80,8 @@ public final class OpenVeyraCli {
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
-        out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --reviews, --target-jdk)");
+        out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
+        out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
