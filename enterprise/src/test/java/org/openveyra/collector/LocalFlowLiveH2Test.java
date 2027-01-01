@@ -20,6 +20,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class LocalFlowLiveH2Test {
     @TempDir Path temp;
     @Test void scheduledBranchUsesRealSpringCollectorAndEmbeddedDatabase() throws Exception {
+        exercise(false);
+    }
+    @Test void customAgentUsesAuthenticatedReadAndNoSchedule() throws Exception {
+        exercise(true);
+    }
+    // Isolate operations: a branched tick already consumes the per-tenant burst.
+    private void exercise(boolean custom) throws Exception {
         final String read = "synthetic-local-read-long-token", ingest = "synthetic-local-ingest-long-token";
         try (var app = new SpringApplicationBuilder(EnterpriseApplication.class).run(
                 "--server.address=127.0.0.1", "--server.port=0",
@@ -40,9 +47,22 @@ class LocalFlowLiveH2Test {
                 try (var body = post.getOutputStream()) { body.write(sample.getBytes(StandardCharsets.UTF_8)); }
                 assertEquals(204, post.getResponseCode());
             } finally { post.disconnect(); }
-            var out = new PrintStream(new ByteArrayOutputStream());
+            var bytes = new ByteArrayOutputStream();
+            var out = new PrintStream(bytes);
             Path state = temp.resolve("state");
             Clock clock = Clock.systemUTC();
+            if (custom) {
+                String file = java.nio.file.Files.writeString(temp.resolve("agent.json"), CustomAgentPlanTest.EXAMPLE).toString();
+                char[] secret = read.toCharArray();
+                assertEquals(0, LocalFlowCommand.run(new String[]{"run-agent",file,id.toString(),Integer.toString(port)},
+                        state, clock, label -> secret, out, out));
+                assertArrayEquals(new char[secret.length], secret);
+                assertTrue(bytes.toString().contains("jvm-diagnostic: ATTENTION"));
+                assertTrue(bytes.toString().contains("memory-analysis:"));
+                assertFalse(bytes.toString().contains(read));
+                assertFalse(java.nio.file.Files.exists(state));
+                return;
+            }
             assertEquals(0, LocalFlowCommand.run(new String[]{"create","real-h2",id.toString(),"5","sequential","jvm-diagnostic",
                     "ATTENTION","memory-analysis"}, state, clock, null, out, out));
             assertEquals(0, LocalFlowCommand.run(new String[]{"tick", Integer.toString(port)}, state, clock,

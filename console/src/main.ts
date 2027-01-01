@@ -1,6 +1,7 @@
 import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {JdkReview} from './jdk-review';
+import {CustomAgentStudio} from './custom-agent-studio';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
 import {DatePipe} from '@angular/common';
@@ -29,7 +30,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview],
+ imports:[DatePipe,JdkReview,CustomAgentStudio],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -253,6 +254,8 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @for(note of report.recommendations;track $index){<p>{{note}}</p>}
  </article>}
  }</section>
+ @defer (on immediate) {<ov-custom-agent-studio/>}
+ @error {<p role="alert">Custom Agent Studio could not load. Refresh Studio to try again.</p>}
  }
 
  @if(tab()==='ai'){

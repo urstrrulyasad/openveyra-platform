@@ -29,3 +29,10 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .jdk-review .section-head{flex-wrap:wrap}
 .jdk-review dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 .jdk-review input{max-width:100%;min-width:0}
+
+.custom-agent{margin-top:14px;overflow-wrap:anywhere}
+.custom-agent .section-head{flex-wrap:wrap}
+.custom-agent input{max-width:100%;min-width:0}
+.custom-agent input[type=checkbox]{width:auto;margin-right:10px;accent-color:#85d9bb}
+.custom-agent fieldset{min-width:0;margin:12px 0;border-color:#526675}
+.custom-agent dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}

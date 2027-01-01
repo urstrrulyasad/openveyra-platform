@@ -227,3 +227,31 @@ test('collector metadata: decimal major, exact patch and unknown inventory are d
  assert.throws(()=>jdkInventory([{major:8,version:'17.0.11',default:false}]));
  assert.throws(()=>jdkInventory([{major:8,version:'1.8.0_452',default:'true'}]));
 });
+
+import {decodeCustomAgent,encodeCustomAgent,validateCustomAgent,MAX_CUSTOM_AGENT_BYTES} from '../src/custom-agent.ts';
+import {readFileSync} from 'node:fs';
+const customAgent={format:'openveyra.custom-agent.v1',name:'Heap Watch',mode:'parallel',
+ steps:['jvm-diagnostic','memory-analysis'],maxSteps:2,maxSamples:2,capability:'telemetry.read'} as const;
+test('custom agent template is local declarative data with a fixed capability and sample budget',()=>{
+ const text=encodeCustomAgent('Heap Watch','parallel',['jvm-diagnostic','memory-analysis'],2);
+ assert.deepEqual(decodeCustomAgent(text),customAgent);
+ assert.equal(text,readFileSync(new URL('./fixtures/custom-agent.json',import.meta.url),'utf8'));
+ assert.deepEqual(decodeCustomAgent(JSON.stringify(customAgent)),customAgent);
+ assert.deepEqual(validateCustomAgent(customAgent),customAgent);
+ assert.equal(decodeCustomAgent(text.replace('Heap Watch','A')).name,'A');
+ assert.equal(decodeCustomAgent(text.replace('Heap Watch','A'.repeat(48))).name.length,48);
+});
+test('custom agent parser refuses duplicate keys, noncanonical numbers and unsupported data',()=>{
+ const valid=JSON.stringify(customAgent);
+ for(const patch of [{name:''},{name:'a '},{name:' a'},{name:'a\n'},{name:'a.b'},{name:'x'.repeat(49)},
+  {mode:'serial'},{steps:[]},{steps:['shell']},{steps:['jvm-diagnostic','jvm-diagnostic']},
+  {maxSteps:1},{maxSteps:7},{maxSteps:0},{maxSteps:2.5},{maxSamples:1},{capability:'network'},
+  {token:'private'},{instanceId:'private'},{command:'shell'},{url:'https://example.invalid'},{format:'v2'}]){
+  assert.throws(()=>decodeCustomAgent(JSON.stringify({...customAgent,...patch})));
+ }
+ for(const invalid of [valid.replace('{','{"name":"Ignored",'),valid.replace('"maxSteps":2','"maxSteps":2.0'),
+  valid.replace('"maxSamples":2','"maxSamples":2e0'),valid.replace('Heap Watch','Heap\\u0020Watch'),
+  '\uFEFF'+valid,' '.repeat(MAX_CUSTOM_AGENT_BYTES)+valid]){
+  assert.throws(()=>decodeCustomAgent(invalid));
+ }
+});
