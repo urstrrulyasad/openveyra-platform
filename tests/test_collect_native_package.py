@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from collect_native_package import collect
+from native_sbom_fixture import native_archive
 from verify_source_bundle import sha256, source_pin
 
 
@@ -30,7 +31,7 @@ class CollectorTest(unittest.TestCase):
     def bundle(self, path, major, platform):
         path.mkdir()
         remote, tag, pin = source_pin(major)
-        files = {f"openjdk-{major}-{platform}.tar.gz": b"synthetic binary",
+        files = {f"openjdk-{major}-{platform}.tar.gz": native_archive(major, platform),
                  f"openjdk-{major}-source.tar.gz": b"synthetic source",
                  "UPSTREAM-LICENSE": b"synthetic upstream license",
                  "provenance.txt": f"major={major}\nrepository={remote}\ntag={tag}\ncommit={pin}\nplatform={platform}\n".encode(),
@@ -60,6 +61,10 @@ class CollectorTest(unittest.TestCase):
         data = self.run_collect("windows-x64")
         self.assertEqual(len(data["installers"]), 2)
         self.assertEqual(data["managementSourceCommit"], source_pin(21)[2])
+        for source in data["sources"]:
+            sbom = json.loads((self.output / source["nativeSbom"]).read_text())
+            self.assertEqual(sbom["bomFormat"], "CycloneDX")
+            self.assertEqual(len(sbom["components"]), 4)
         self.assertEqual({s["role"] for s in data["sources"]}, {"application", "management"})
         self.assertEqual(data, json.loads((self.output / "manifest-jdk8-windows.json").read_text()))
         self.assertEqual(set(data["files"]), {p.name for p in self.output.iterdir()} - {"manifest-jdk8-windows.json"})

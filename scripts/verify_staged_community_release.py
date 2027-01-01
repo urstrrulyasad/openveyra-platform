@@ -12,6 +12,7 @@ import re
 from candidate_package_version import versions
 from stage_community_release import PLATFORMS, QUALIFICATION, require, safe_name, unique_pairs, validate_candidate
 from verify_source_bundle import MAJORS, sha256, source_pin
+from native_jdk_sbom import archive_digest, validate as validate_native_sbom
 
 
 def verify(root, candidate, commit):
@@ -92,9 +93,13 @@ def verify(root, candidate, commit):
                     ("license", f"{prefix}UPSTREAM-LICENSE-jdk{major}.txt"),
                     ("provenance", f"{prefix}provenance-jdk{major}.txt"),
                     ("buildEvidence", f"{prefix}native-build-evidence-jdk{major}.txt"),
+                    ("nativeSbom", f"{prefix}native-sbom-jdk{major}.cdx.json"),
                 ):
                     require(source.get(key) == name and name in files, "staged source evidence mismatch")
                     expected.add(name)
+                validate_native_sbom(entries[source["nativeSbom"]], source_major, platform,
+                                     source_pin(source_major)[2],
+                                     archive_digest(entries[source["buildEvidence"]], source_major, platform))
                 for stem in ("java-version", "javac-version", "smoke"):
                     expected.add(f"{prefix}{stem}-jdk{major}.txt")
                 smoke = f"{prefix}smoke-jdk{major}.txt"
