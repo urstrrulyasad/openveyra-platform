@@ -30,10 +30,13 @@ final class LocalH2RecoveryCommand {
         try {
             if (args.length == 0 || args.length == 1 && "--help".equals(args[0])) {
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
+                out.println("openveyra manage recovery change-passphrase");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir>");
                 out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
                 return 0;
             }
+            if (args.length == 1 && "change-passphrase".equals(args[0]))
+                return ChangePassphrase.run(keyFile, prompt == null ? null : prompt::read, out, err);
             String action = args[0];
             int positional = switch (action) {
                 case "h2-backup" -> 3;

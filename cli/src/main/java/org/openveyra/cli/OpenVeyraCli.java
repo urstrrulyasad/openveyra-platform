@@ -670,7 +670,7 @@ public final class OpenVeyraCli {
 
     private static int handleRecovery(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String sub = args.length >= 2 ? args[1] : "";
-        if (java.util.Set.of("h2-backup", "h2-restore", "h2-verify").contains(sub))
+        if (java.util.Set.of("h2-backup", "h2-restore", "h2-verify", "change-passphrase").contains(sub))
             return handleLocalMaintenance(args, "--openveyra-local-recovery", err);
         String dir = optionValue(args, "--dir", null);
         if ("snapshot".equals(sub) && dir != null) {
@@ -712,7 +712,7 @@ public final class OpenVeyraCli {
             }
             return 0;
         }
-        err.println("Usage: openveyra manage recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]; or h2-backup, h2-verify, h2-restore");
+        err.println("Usage: openveyra manage recovery <snapshot|verify|restore> --dir <path> [--files <list>|--target <path>]; or h2-backup, h2-verify, h2-restore, change-passphrase");
         return 1;
     }
 
