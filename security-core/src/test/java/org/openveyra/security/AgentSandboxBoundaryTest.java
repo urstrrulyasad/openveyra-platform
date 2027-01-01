@@ -79,6 +79,10 @@ class AgentSandboxBoundaryTest {
             assertEquals(0, result.exitCode(), result.stdout());
             assertTrue(result.stdout().contains("boundary passed"));
             assertEquals("synthetic input", Files.readString(workspace.resolve("input.txt")));
+            var diagnostic = new IsolatedHeapDiagnostic(new SentinelEngine(audit, true), audit);
+            var token = new SentinelEngine.ScopedToken("heap", "heap-agent",
+                    java.util.Set.of(SentinelEngine.Capability.READ_TELEMETRY), java.time.Instant.now().plusSeconds(30), "sample", 1);
+            assertEquals(IsolatedHeapDiagnostic.Pressure.HIGH, diagnostic.analyze(token, 900, 1000).pressure());
             var noisy = sandbox.execute("test-agent", List.of("/usr/bin/python3", "-c", "print('x'*200000)"), workspace, Duration.ofSeconds(10), 1024);
             assertEquals(0, noisy.exitCode(), noisy.stdout());
             assertTrue(noisy.outputTruncated());

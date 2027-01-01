@@ -3,7 +3,12 @@
 The Windows development-fixture build accepts one physically supplied application JDK and an
 independent Java 17+ management image. Use a full JDK matching 8, 11, 17, 21 or 25, a jlink image
 with the required modules, the embedded Studio build and a WiX 5 toolchain plus its Burn
-extension. Set format to "msi" for a real MSI or "exe" for a Burn bootstrapper with an embedded
+extension. Building the fixed heap diagnostic requires the Visual Studio 2022
+x64 C++ toolchain and Windows SDK in the standard installation directory.
+These are build-time only. The staging script records SHA-256 digests of the
+two helper executables in the staged security-core JAR before packaging.
+See [isolated heap diagnostic](SENTINEL_SANDBOX.md#fixed-local-heap-diagnostic).
+Set format to "msi" for a real MSI or "exe" for a Burn bootstrapper with an embedded
 MSI. The earlier incomplete fixture remains separate.
 
 Example, from a prepared developer checkout in PowerShell:

@@ -61,6 +61,8 @@ class Smoke {
     if ($LASTEXITCODE -ne 0 -or -not ($Doctor.healthy -and $Doctor.appJdkBundled -and $Doctor.managementRuntimeBundled -and $Doctor.studioBundled) -or $Doctor.externalDepsRequired -or $Doctor.qualificationStatus -ne 'DEV-FIXTURE-NOT-FOR-RELEASE') { throw 'Installed doctor checks failed.' }
     # Exercise the actual installed launcher, not a direct java -cp test.
     # The CLI jar is thin and requires the bundled security-core dependency.
+    $Heap = & "$Install\openveyra.cmd" diagnose --isolated-heap 90 100 --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not $Heap.isolated -or $Heap.heapPercent -ne 90 -or $Heap.pressure -ne 'HIGH') { throw 'AppContainer heap diagnostic failed.' }
     $CliLicense = & "$Install\openveyra.cmd" manage license --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $CliLicense.edition -ne 'Community' -or -not $CliLicense.standardJvmAllowed) { throw 'Installed launcher cannot load its security dependencies.' }
     $CliProviders = & "$Install\openveyra.cmd" manage ai providers
