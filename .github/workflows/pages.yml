@@ -1,10 +1,10 @@
 name: OpenVeyra documentation and GitHub Pages
 on:
   pull_request:
-    paths: ['website/**', 'tests/test_website.py', '.github/workflows/pages.yml']
+    paths: ['website/**', 'tests/test_website.py', 'scripts/wait_pages_artifact.sh', 'tests/test_pages_artifact.sh', '.github/workflows/pages.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/test_website.py', '.github/workflows/pages.yml']
+    paths: ['website/**', 'tests/test_website.py', 'scripts/wait_pages_artifact.sh', 'tests/test_pages_artifact.sh', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/test_website.py
+      - run: bash tests/test_pages_artifact.sh
       - name: Verify site entry point and assets
         run: test -s website/index.html && test -s website/assets/style.css
   deploy:
@@ -25,8 +26,11 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -36,6 +40,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: website
+          name: ${{ env.PAGES_ARTIFACT }}
+      - name: Wait for this attempt's artifact to be indexed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/wait_pages_artifact.sh
       - name: Deploy site
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
