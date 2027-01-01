@@ -28,3 +28,18 @@ a guarantee of completion order. Reordering invalidates the previous report.
 Settings controls automatic refresh for this tab (5, 15, 60 seconds or paused).
 Refresh now also works while paused. Pausing does not stop an in-flight request
 or the collector. Disconnect clears selection, filters, credentials and settings.
+
+## Policy review and filtered audit export
+
+Policy review compares nine reported settings with the local Banking Mode
+baseline. A difference means review is needed, not a compliance verdict.
+Unavailable endpoints are shown as Unknown. The view uses one completed
+collector refresh, displays the capture time, and cannot change any policy.
+
+Audit filters the current tenant's most recent 100 events by role, action and
+partial instance ID. Export filtered JSON includes UTC epoch milliseconds,
+role and action only. It omits the instance ID, authorization token, filters
+and other response properties. Treat the resulting timestamps and actions as
+private operational data. This is not a complete or signed audit archive.
+Malformed or unavailable responses disable export instead of appearing empty.
+Filters and the review snapshot are cleared on disconnect.

@@ -14,13 +14,14 @@ import type {ArchiveReport} from './archive-report';
 import {compareFleet,lenses} from './observe';
 import type {Lens} from './observe';
 
-type StudioTab = 'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
+import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
+import type {AuditRow} from './policy-review';
+type StudioTab = 'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
-interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
 function array<T>(raw:unknown):T[]{if(!Array.isArray(raw))throw Error('Invalid platform response');return raw as T[]}
 interface Overview {product:string;storageEngine:string;bankingMode:boolean;discoveredJdks:number;registeredAgents:number;approvedAiProviders:number;sentinelKillSwitchActive:boolean;sentinelAuditIntegrityOk:boolean;shieldMode:string}
 
@@ -53,6 +54,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
   <button type="button" role="tab" [attr.aria-selected]="tab()==='audit'" (click)="selectTab('audit')">Audit ({{auditRows().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='observe'" (click)="selectTab('observe')">Observe</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='settings'" (click)="selectTab('settings')">Settings</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='policy'" (click)="selectTab('policy')">Policy review</button>
  </nav>
 
  @if(platformErrors().length){<p class="warning" role="status">Unavailable platform data: {{platformErrors().join(', ')}}. Fleet telemetry is independent.</p>}
@@ -355,12 +357,41 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </section>
  }
 
+ @if(tab()==='policy'){
+ <section class="detail"><h2>Banking Mode baseline</h2>
+ <p>Compare the collector’s reported settings with the local security baseline. This read-only view is not a compliance certification.</p>
+ @if(reviewTime() && !error()){
+ <p class="muted">Snapshot: {{reviewTime() | date:'medium'}} · {{reviewCounts().matches}} matching · {{reviewCounts().issues}} to review · {{reviewCounts().unknown}} unknown</p>
+ <div class="scroll" tabindex="0" role="region" aria-label="Baseline comparison">
+ <table><thead><tr><th scope="col">Control</th><th scope="col">Expected</th><th scope="col">Reported</th><th scope="col">Result</th></tr></thead>
+ <tbody>@for(row of policyRows();track row.rule){
+ <tr><td>{{row.rule}}</td><td>{{row.expected}}</td><td>{{row.observed}}</td><td>{{row.result}}</td></tr>}
+ </tbody></table></div>
+ } @else {<p role="status">Current policy data unavailable.</p>}
+ </section>}
  @if(tab()==='audit'){
  <section class="detail"><h2>Recent Tenant Audit Events</h2>
- <div class="scroll"><table><thead><tr><th>Time</th><th>Role</th><th>Action</th><th>Instance</th></tr></thead><tbody>
- @for(row of auditRows();track $index){<tr><td>{{row.occurredMs | date:'mediumTime'}}</td><td>{{row.role}}</td><td>{{row.action}}</td><td>{{row.instanceId ?? '—'}}</td></tr>}
- @empty {<tr><td colspan="4">No audit events recorded.</td></tr>}
- </tbody></table></div></section>
+ @if(!reviewTime()||error()||platformErrors().includes('audit')){
+ <p role="status">Current audit data unavailable.</p>
+ } @else {
+ <p class="muted">Latest 100 events at most. Exports include only event time, role and action. Instance IDs are omitted.</p>
+ <div class="audit-filters"><div><label for="audit-role">Filter by role</label>
+ <select id="audit-role" [value]="auditRole()" (change)="auditRole.set($any($event.target).value)">
+ <option value="">All roles</option>@for(role of roles();track role){<option [value]="role">{{role}}</option>}</select></div>
+ <div><label for="audit-action">Filter by action</label>
+ <select id="audit-action" [value]="auditAction()" (change)="auditAction.set($any($event.target).value)">
+ <option value="">All actions</option>@for(action of actions();track action){<option [value]="action">{{action}}</option>}</select></div>
+ <div><label for="audit-id">Audit instance ID</label>
+ <input type="search" id="audit-id" maxlength="36" [value]="auditId()" (input)="auditId.set($any($event.target).value)"></div></div>
+ <div class="workflow-controls"><button type="button" class="secondary" (click)="resetAudit()">Clear audit filters</button>
+ <button type="button" (click)="downloadAudit()" [disabled]="!visibleAudit().length">Export filtered JSON</button></div>
+ <div class="scroll" tabindex="0" role="region" aria-label="Filtered events"><table>
+ <caption>{{visibleAudit().length}} of {{auditRows().length}} events · {{reviewTime() | date:'medium'}}</caption>
+ <thead><tr><th scope="col">Time</th><th scope="col">Role</th><th scope="col">Action</th><th scope="col">Instance</th></tr></thead><tbody>
+ @for(row of visibleAudit();track $index){<tr><td>{{row.occurredMs | date:'medium'}}</td><td>{{row.role}}</td><td>{{row.action}}</td><td>{{row.instanceId ?? '—'}}</td></tr>}
+ @empty {<tr><td colspan="4">{{auditRows().length?'No events match your filters.':'No audit events recorded.'}}</td></tr>}
+ </tbody></table></div>}
+ </section>
  }
  }
  </main><footer>OpenVeyra · Local-first monitoring · Advisory thresholds are not automated tuning.</footer>`
@@ -411,6 +442,24 @@ class ConsoleApp implements OnDestroy {
  readonly overview=signal<Overview|null>(null);
  readonly shield=signal<ShieldStatus|null>(null);readonly sentinel=signal<SentinelStatus|null>(null);
  readonly license=signal<LicenseStatus|null>(null);readonly exchange=signal<ExchangeStatus|null>(null);
+ readonly auditRole=signal('');readonly auditAction=signal('');readonly auditId=signal('');
+ readonly reviewTime=signal<number|null>(null);
+ readonly policyRows=signal<ReturnType<typeof review>>([]);
+ readonly reviewCounts=computed(()=>{
+  const rows=this.policyRows(),count=(result:string)=>rows.filter(row=>row.result===result).length;
+  return {matches:count('Matches'),issues:count('Review'),unknown:count('Unknown')};
+ });
+ readonly roles=computed(()=>[...new Set([...this.auditRows().map(e=>e.role),this.auditRole()].filter(Boolean))].sort());
+ readonly actions=computed(()=>[...new Set([...this.auditRows().map(e=>e.action),this.auditAction()].filter(Boolean))].sort());
+ readonly visibleAudit=computed(()=>filterEvents(this.auditRows(),this.auditRole(),this.auditAction(),this.auditId()));
+ resetAudit(){this.auditRole.set('');this.auditAction.set('');this.auditId.set('');}
+ downloadAudit(){
+  if(!this.connected()||!this.reviewTime()||this.error()||this.platformErrors().includes('audit')||!this.visibleAudit().length)return;
+  const url=URL.createObjectURL(new Blob([exportAudit(this.visibleAudit())],{type:'application/json'}));
+  try{
+   const link=document.createElement('a');link.href=url;link.download='openveyra-audit-window.json';link.click();
+  }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }
  readonly platformErrors=signal<string[]>([]);
  private platformController:AbortController|undefined;
  readonly advisoryRows=computed(()=>this.fleet().flatMap(vm=>alerts(vm).map(a=>({...a,instanceId:vm.latest.instanceId}))));
@@ -440,7 +489,7 @@ class ConsoleApp implements OnDestroy {
   if(!this.token||this.platformController)return;
   const gen=this.generation,controller=new AbortController();this.platformController=controller;
   const timeout=setTimeout(()=>controller.abort(),8000);
-  const failures:string[]=[];
+  const failures:string[]=[];let audit:AuditRow[]=[];
   const current=()=>gen===this.generation&&this.platformController===controller;
   const load=async<T>(label:string,path:string,decode:(raw:unknown)=>T,apply:(v:T|null)=>void)=>{
    try{
@@ -456,13 +505,17 @@ class ConsoleApp implements OnDestroy {
     load('JDKs','/api/v1/platform/jdks',v=>array<JdkRow>(v),v=>this.jdks.set(v??[])),
     load('agents','/api/v1/platform/agents',v=>array<AgentRow>(v),v=>this.agents.set(v??[])),
     load('AI providers','/api/v1/platform/ai/providers',v=>array<ProviderRow>(v),v=>this.providers.set(v??[])),
-    load('audit','/api/v1/audit',v=>array<AuditRow>((v as {events:unknown}).events),v=>this.auditRows.set(v??[])),
+    load('audit','/api/v1/audit',auditEvents,v=>{audit=v??[];}),
     load('Shield','/api/v1/platform/shield',shieldStatus,v=>this.shield.set(v)),
     load('Sentinel','/api/v1/platform/sentinel',sentinelStatus,v=>this.sentinel.set(v)),
     load('licensing','/api/v1/platform/license',licenseStatus,v=>this.license.set(v)),
     load('exchange','/api/v1/platform/exchange',exchangeStatus,v=>this.exchange.set(v)),
    ]);
-   if(current())this.platformErrors.set(failures.sort());
+   if(current()){
+    this.platformErrors.set(failures.sort());this.auditRows.set(audit);
+    this.policyRows.set(review(this.shield(),this.sentinel(),this.exchange(),this.license()));
+    this.reviewTime.set(Date.now());
+   }
   }finally{
    clearTimeout(timeout);
    if(current())this.platformController=undefined;
@@ -580,7 +633,7 @@ class ConsoleApp implements OnDestroy {
   this.generation++;this.clearArchiveReport();this.controller?.abort();this.diagnosticController?.abort();this.platformController?.abort();this.platformController=undefined;if(this.timer)clearInterval(this.timer);
   this.pollSeconds.set(5);this.lastRefresh.set(null);this.lens.set('gc');this.observeFilter.set('');
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
-  this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
+  this.resetAudit();this.reviewTime.set(null);this.policyRows.set([]);this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
   this.selection.set('');this.filter.set('');this.performanceSelection.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticMode.set('sequential');this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');

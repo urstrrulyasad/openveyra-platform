@@ -80,6 +80,25 @@ try{
  assert.equal(values[6],15);
  const trendAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(trendAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'performance panel WCAG automated checks');
+ await page.getByRole('tab',{name:'Policy review'}).click();
+ await page.getByText('Dynamic attach',{exact:true}).waitFor();
+ assert.equal(await page.locator('tbody tr').count(),9);
+ await page.getByRole('tab',{name:/^Audit/}).click();
+ await page.getByLabel('Filter by role').selectOption('INGEST');
+ await page.getByLabel('Filter by action').selectOption('sample');
+ await page.getByLabel('Audit instance ID').fill(id);
+ await page.getByText('2 of ',{exact:false}).first().waitFor();
+ const auditFile=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export filtered JSON'}).click();
+ const evidence=await readFile(await (await auditFile).path(),'utf8');
+ assert.equal(JSON.parse(evidence).events.length,2);
+ for(const forbidden of [id,read,ingest])assert(!evidence.includes(forbidden));
+ await page.getByLabel('Audit instance ID').fill('absent');
+ await page.getByText('No events match your filters.').waitFor();
+ assert(await page.getByRole('button',{name:'Export filtered JSON'}).isDisabled());
+ await page.getByRole('button',{name:'Clear audit filters'}).click();
+ const auditAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(auditAxe.violations.map(x=>x.id),[]);
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
