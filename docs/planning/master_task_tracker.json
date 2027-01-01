@@ -551,7 +551,7 @@
       "testRequirements": "Simulation + rollback fault-injection tests.",
       "securityImpact": "No direct AI mutation.",
       "performanceImpact": "No unvalidated flag changes.",
-      "evidence": "Deterministic rules in tools/veyra.py (PR #22, PR #28).",
+      "evidence": "Deterministic rules in tools/veyra.py (PR #22, PR #28). Explicit optimize --self or --instance UUID --port reads authenticated loopback tenant inventory. Selected retained sample yields heap occupancy and lifetime GC ratio, unknown values stay unknown, no settings change. Development regression covers target identity, invalid flags and samples, stale and duplicate instances, credential cleanup and redirect refusal.",
       "blockers": "OV-SENTINEL-001.",
       "contributionReadiness": "blocked_by_deps"
     },

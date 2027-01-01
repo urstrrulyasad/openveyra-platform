@@ -45,6 +45,15 @@ final class BoundedJson {
             bytes = in.readNBytes(maximum + 1);
         }
         if (bytes.length > maximum) throw new IOException("Offline JSON file exceeds size limit");
+        return parseBytes(bytes, retainIntegers);
+    }
+
+    static Object readCollectorSnapshot(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_BYTES) throw invalid();
+        return parseBytes(bytes, true);
+    }
+
+    private static Object parseBytes(byte[] bytes, boolean retainIntegers) throws IOException {
         try {
             String source = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
