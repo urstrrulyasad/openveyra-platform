@@ -120,3 +120,25 @@ test('parallel workflow templates are versioned and reject arbitrary execution m
  for(const mode of ['exec-shell','branch',null])
   assert.throws(()=>decodeWorkflow(JSON.stringify({schemaVersion:2,name:'Invalid',steps,mode})));
 });
+
+import {observation,compareFleet} from '../src/observe.ts';
+test('Observe windows isolate resets and never average unavailable counters',()=>{
+ const older={...sample,uptimeMs:9000,liveThreads:999};
+ const first={...sample,uptimeMs:200,liveThreads:8};
+ const last={...sample,uptimeMs:2200,gcCollections:4,gcCollectionTimeMs:300,heapUsedBytes:80};
+ const vm={latest:last,history:[older,first,last]};
+ const row=observation(vm);
+ assert.equal(row.samples,2);assert.equal(row.elapsed,2000);assert.equal(row.collections,3);
+ assert.equal(row.gcPercent,15);assert.equal(row.threadDelta,-3);assert.equal(row.peakThreads,8);
+ assert.equal(row.peakHeap,90);assert.equal(row.heapDelta,-10);assert.equal(row.headroom,20);
+ assert.equal(observation({latest:last,history:[first]}).gcPercent,15);
+ assert.equal(observation({latest:last,history:[{...first,gcCollectionTimeMs:-1},last]}).gcPercent,null);
+ assert.equal(observation({latest:last,history:[{...first,gcCollections:5},last]}).collections,null);
+ assert.equal(observation({latest:{...last,heapMaxBytes:-1},history:[]}).headroom,null);
+ assert.equal(observation({latest:last,history:[last]}).threadDelta,null);
+ const next={latest:{...sample,instanceId:'bbbbbbbb-0000-0000-0000-000000000001',liveThreads:10},history:[]};
+ assert.equal(compareFleet([next,vm],'gc','')[0].id,last.instanceId);
+ assert.equal(compareFleet([vm,next],'threads','')[0].id,next.latest.instanceId);
+ assert.equal(compareFleet([vm,next],'memory',' BB ').length,1);
+ assert.equal(compareFleet([vm,next],'threads','zz').length,0);
+});

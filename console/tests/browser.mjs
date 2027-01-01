@@ -40,6 +40,28 @@ try{
  await page.getByText(id,{exact:true}).first().waitFor();
  await page.evaluate(axe.source);const report=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(report.violations.map(x=>({id:x.id,impact:x.impact})),[],'WCAG automated checks');
+ // The same live samples drive every Observe lens; no extra instance requests.
+ await page.getByRole('tab',{name:'Observe',exact:true}).click();
+ await page.getByRole('cell',{name:'15.00%',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Memory',exact:true}).click();
+ await page.getByRole('cell',{name:'10.0 MiB',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Threads',exact:true}).click();
+ await page.getByText('Live',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('cell',{name:'7',exact:true}).count(),2);
+ await page.getByLabel('Find a JVM').fill('not-a-match');
+ await page.getByText('No matching JVMs.',{exact:true}).waitFor();
+ await page.getByLabel('Find a JVM').clear();
+ const observeAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(observeAxe.violations.map(x=>x.id),[]);
+ await page.getByRole('button',{name:id,exact:true}).click();
+ await page.getByRole('heading',{name:'Instance details'}).waitFor();
+ await page.getByRole('tab',{name:'Settings',exact:true}).click();
+ await page.getByLabel('Automatic refresh',{exact:true}).selectOption('0');
+ await page.getByText(/Automatic refresh paused/).waitFor();
+ const manualRefresh=page.waitForResponse(r=>r.url().endsWith('/api/v1/instances'));
+ await page.getByRole('button',{name:'Refresh now'}).click();
+ assert.equal((await manualRefresh).status(),200);
+ await page.getByLabel('Automatic refresh',{exact:true}).selectOption('5');
  // Derive performance from the two actual retained telemetry samples.
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await page.getByRole('heading',{name:'JVM interval trends'}).waitFor();
@@ -105,6 +127,10 @@ try{
  await page.getByLabel('Diagnostic instance').selectOption(id);
  await page.getByRole('button',{name:'Add Memory Analysis Agent',exact:true}).click();
  await page.getByRole('button',{name:'Add GC Analysis Agent',exact:true}).click();
+ await page.getByRole('button',{name:'Move gc-analysis earlier'}).click();
+ await page.getByText('1. gc-analysis',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Move gc-analysis later'}).click();
+ await page.getByText('1. memory-analysis',{exact:true}).waitFor();
  await page.getByLabel('Workflow name').fill('Memory and GC');
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'Export workflow'}).click();
