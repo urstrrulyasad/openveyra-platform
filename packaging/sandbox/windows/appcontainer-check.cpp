@@ -1,5 +1,5 @@
 // Native boundary qualification, not a general-purpose command launcher.
-// The sole worker is a private copy of this binary with fixed arguments.
+// The sole worker is the fixed sibling test worker with fixed arguments.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define _WIN32_WINNT 0x0A00
@@ -27,13 +27,9 @@ struct Handle {
     ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
 
-// Workers inherit no output handles. Report only a bounded phase and Win32
-// error through the exit code, never paths, arguments or environment data.
-static DWORD workerPhase = 0;
 static void require(bool ok, const char* phase) {
     if (!ok) {
         const DWORD error = GetLastError();
-        if (workerPhase) ExitProcess(workerPhase * 100000 + (error % 100000));
         std::fprintf(stderr, "AppContainer check refused at %s (Windows %lu)\n", phase, error);
         throw std::runtime_error(phase);
     }
@@ -87,57 +83,6 @@ static void fixture(const fs::path& path, Descriptor& acl) {
     DWORD written = 0;
     require(file.value != INVALID_HANDLE_VALUE &&
         WriteFile(file.value, "OV", 2, &written, nullptr) && written == 2, "fixture");
-}
-
-// A successful process exit alone is insufficient: check effective token,
-// job membership, readable input, rejected writes and an owner-only canary.
-static int worker() {
-    workerPhase = 1;
-    Handle token;
-    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) != FALSE, "token");
-    workerPhase = 2;
-    DWORD app = 0, size = 0;
-    require(GetTokenInformation(token.value, TokenIsAppContainer, &app, sizeof(app), &size)
-        && app == 1, "AppContainer token");
-    workerPhase = 3;
-    TOKEN_GROUPS capabilities{};
-    require(GetTokenInformation(token.value, TokenCapabilities, &capabilities, sizeof(capabilities), &size)
-        && capabilities.GroupCount == 0, "empty capabilities");
-    workerPhase = 4;
-    BOOL inJob = FALSE;
-    require(IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) && inJob, "job membership");
-    workerPhase = 5;
-    wchar_t secret[32]{};
-    require(GetEnvironmentVariableW(L"OV_SANDBOX_SYNTHETIC", secret, 32) == 0
-        && GetLastError() == ERROR_ENVVAR_NOT_FOUND, "empty inherited environment");
-    workerPhase = 6;
-    Handle input(CreateFileW(L"input.dat", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_EXISTING, 0, nullptr));
-    char bytes[2]{};
-    DWORD count = 0;
-    require(input.value != INVALID_HANDLE_VALUE && ReadFile(input.value, bytes, 2, &count, nullptr)
-        && count == 2 && bytes[0] == 'O' && bytes[1] == 'V', "allowed input");
-    workerPhase = 7;
-    Handle write(CreateFileW(L"input.dat", GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
-    require(write.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "read-only input");
-    workerPhase = 8;
-    Handle denied(CreateFileW(L"private.dat", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
-    require(denied.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "private file denial");
-    // The independent child policy must reject a second instance before it starts.
-    workerPhase = 9;
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION pi{};
-    wchar_t args[] = L"check.exe --exit";
-    if (CreateProcessW(L".\\check.exe", args, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        return 45;
-    }
-    const DWORD deniedReason = GetLastError();
-    require(deniedReason == ERROR_ACCESS_DENIED || deniedReason == ERROR_CHILD_PROCESS_BLOCKED,
-        "child process restriction");
-    return 0;
 }
 
 struct Attributes {
@@ -213,9 +158,6 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (argc != 2) return 126;
         const std::wstring mode(argv[1]);
-        if (mode == L"--exit") return 0;
-        if (mode == L"--wait") { Sleep(20000); return 125; }
-        if (mode == L"--worker") return worker();
         if (mode != L"--self-test") return 126;
         Profile profile;
         fs::path folder = fs::temp_directory_path() / profile.name;
@@ -235,7 +177,8 @@ int wmain(int argc, wchar_t** argv) {
         DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
         require(length && length < MAX_PATH, "module path");
         const auto executable = folder / L"check.exe";
-        require(CopyFileW(self, executable.c_str(), TRUE) != FALSE, "worker copy");
+        const auto worker = fs::path(self).parent_path() / L"boundary-worker.exe";
+        require(CopyFileW(worker.c_str(), executable.c_str(), TRUE) != FALSE, "worker copy");
         require(SetFileSecurityW(executable.c_str(), DACL_SECURITY_INFORMATION |
             PROTECTED_DACL_SECURITY_INFORMATION, shared.sd) != FALSE, "worker ACL");
         fixture(folder / L"input.dat", shared);
