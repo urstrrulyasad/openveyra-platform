@@ -51,7 +51,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             out.println("Signed package verified and committed. Service not started.");
             return 0;
         } catch (Exception denied) {
-            err.println("Package transaction refused or interrupted. Check protected inputs, installed version and pending marker before retrying.");
+            err.println("Package transaction refused or interrupted. Check stopped service, protected inputs, installed version and pending marker before retrying.");
             return 2;
         }
     }
@@ -143,6 +143,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     }
 
     @Override public void preflight() throws IOException {
+        LinuxServiceState.requireOffline(major);
         checkPackage(next);
         checkPackage(prior);
         if (!installed(prior) || waitFor(command("/usr/bin/dpkg", "--compare-versions",
@@ -152,13 +153,25 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
 
     private boolean install(SignedPackage item) throws IOException {
         checkPackage(item);
+        // Applies to candidate, automatic restore and explicit interrupted recovery.
+        // An uncertain state leaves the pending marker for an operator.
+        LinuxServiceState.requireOffline(major);
         int code = waitFor(command("/usr/bin/dpkg", "--install", item.payload().toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start(), 600);
-        if (code != 0) return false;
-        return installed(item);
+        if (code != 0) {
+            LinuxServiceState.requireOffline(major);
+            return false;
+        }
+        boolean verified = installed(item);
+        LinuxServiceState.requireOffline(major);
+        return verified;
     }
 
     @Override public boolean applyAndCheck() throws IOException { return install(next); }
     @Override public boolean restoreAndCheck() throws IOException { return install(prior); }
-    @Override public boolean committedVersionPresent() throws IOException { return installed(next); }
+    @Override public boolean committedVersionPresent() throws IOException {
+        boolean verified = installed(next);
+        LinuxServiceState.requireOffline(major);
+        return verified;
+    }
 }

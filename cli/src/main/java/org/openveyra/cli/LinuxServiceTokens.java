@@ -11,7 +11,6 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -24,9 +23,6 @@ final class LinuxServiceTokens {
     private static final Pattern HOME = Pattern.compile("/opt/openveyra/jdk-(8|11|17|21|25)");
     private static final Pattern PAIR = Pattern.compile(
             "OPENVEYRA_INGEST_TOKEN=([a-f0-9]{64})\nOPENVEYRA_READ_TOKEN=([a-f0-9]{64})\n");
-    private static final Set<String> STOPPED = Set.of(
-            "LoadState=loaded", "ActiveState=inactive", "SubState=dead", "MainPID=0");
-
     private LinuxServiceTokens() {}
 
     static int run(String[] args, PrintStream out, PrintStream err) {
@@ -50,15 +46,8 @@ final class LinuxServiceTokens {
         }
     }
 
-    @FunctionalInterface interface Probe { String state() throws IOException; }
-
     private static void require(boolean condition) throws IOException {
         if (!condition) throw new IOException("Unsafe rotation conditions");
-    }
-
-    private static void stopped(Probe probe) throws IOException {
-        String[] lines = probe.state().split("\n", -1);
-        require(lines.length == STOPPED.size() && Set.copyOf(Arrays.asList(lines)).equals(STOPPED));
     }
 
     private static void directory(Path path, int owner) throws IOException {
@@ -83,7 +72,7 @@ final class LinuxServiceTokens {
         return US_ASCII.decode(bytes.flip()).toString();
     }
 
-    static void rotate(Path dir, int owner, String major, String role, Probe probe) throws IOException {
+    static void rotate(Path dir, int owner, String major, String role, LinuxServiceState.Probe probe) throws IOException {
         require(major.matches("8|11|17|21|25") && List.of("read", "ingest").contains(role));
         directory(dir, owner);
         Path dest = dir.resolve("jdk-" + major + ".env");
@@ -91,7 +80,7 @@ final class LinuxServiceTokens {
         try (var original = FileChannel.open(dest, READ, WRITE, NOFOLLOW_LINKS);
              var lock = original.tryLock()) {
             require(lock != null && key.equals(check(dest, owner)));
-            stopped(probe);
+            LinuxServiceState.requireStopped(probe);
             String before = read(original);
             var match = PAIR.matcher(before);
             require(match.matches() && !match.group(1).equals(match.group(2)));
@@ -112,7 +101,7 @@ final class LinuxServiceTokens {
                     while (data.hasRemaining()) file.write(data);
                     file.force(true);
                 }
-                stopped(probe);
+                LinuxServiceState.requireStopped(probe);
                 directory(dir, owner);
                 require(key.equals(check(dest, owner)) && stage.equals(check(tmp, owner))
                         && read(original).equals(before));
