@@ -1,7 +1,7 @@
 name: Community Edition native Windows and Linux release candidates
 on:
   pull_request:
-    paths: ['.github/workflows/community-preview.yml', 'scripts/candidate_package_version.py', 'tests/test_candidate_package_version.py', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'scripts/verify_staged_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
+    paths: ['.github/workflows/community-preview.yml', 'scripts/candidate_package_version.py', 'tests/test_candidate_package_version.py', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'scripts/native_jdk_sbom.py', 'tests/native_sbom_fixture.py', 'tests/test_native_jdk_sbom.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'scripts/verify_staged_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
   workflow_dispatch:
     inputs:
       candidate:
@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tests/test_candidate_package_version.py
       - run: python3 tests/test_source_bundle.py
+      - run: python3 tests/test_native_jdk_sbom.py
       - run: python3 tests/test_collect_native_package.py
       - run: python3 tests/test_stage_community_release.py
       - run: bash -n scripts/smoke_community_deb.sh
@@ -189,7 +190,7 @@ jobs:
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
           Engineering preview for Windows x64 (offline EXE and MSI) and Linux amd64 (DEB): application JDKs 8, 11, 17, 21, 25 plus a separate source-built Java 21 management runtime, Studio and Community catalog.
-          All 15 native installer formats passed the disposable-runner smoke checks. Source pins, corresponding source archives for each application and private management runtime, upstream notices, platform licenses and per-file checksums are attached.
+          All 15 native installer formats passed the disposable-runner smoke checks. Source pins, corresponding source archives for each application and private management runtime, upstream notices, platform licenses, native source-build JDK CycloneDX file inventories and per-file checksums are attached. The inventories do not claim the trimmed management runtime or complete installer dependency graph.
           This is an unsigned draft, **not production-qualified or certified**. Independent security assurance, licensing review, compatibility testing, signing and complete clean-machine lifecycle tests remain pending. Installer internal versions remain the development platform base version; do not use these packages as production upgrades.
           EOF
           gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \

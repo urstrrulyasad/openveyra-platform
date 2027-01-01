@@ -14,6 +14,7 @@ import tempfile
 
 from candidate_package_version import versions
 from verify_source_bundle import MAJORS, sha256, verify
+from native_jdk_sbom import generate
 
 
 def _copy(src, dst, files):
@@ -37,8 +38,8 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
     package_version = versions(candidate)["deb" if platform == "linux-x64" else "msi"] if candidate else None
     if output.exists() or output.is_symlink():
         raise ValueError("output must be fresh")
-    _, app_pin = verify(app_bundle, major, platform=platform)
-    _, mgmt_pin = verify(management_bundle, 21, platform=platform)
+    app_binary, app_pin = verify(app_bundle, major, platform=platform)
+    mgmt_binary, mgmt_pin = verify(management_bundle, 21, platform=platform)
     if platform == "windows-x64":
         expected = [(suffix, sorted(installer_dir.glob(f"DEV-BUNDLED-NOT-FOR-RELEASE-*.{suffix}")))
                     for suffix in ("msi", "exe")]
@@ -65,7 +66,7 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
             _copy(src, stage / name, files)
             installers.append({"name": name, "sha256": files[name]})
 
-        def record_source(role, bundle, source_major, pin, prefix):
+        def record_source(role, bundle, binary, source_major, pin, prefix):
             # Names unique across the entire five-JDK candidate aggregate.
             if role == "application":
                 archive = f"openjdk-{major}-source.tar.gz"
@@ -90,11 +91,14 @@ def collect(major, platform, app_bundle, management_bundle, installer_dir, outpu
                 _copy(bundle / original, stage / name, files)
                 if original in recorded and files[name] != recorded[original]:
                     raise ValueError("copied source evidence does not match verified digest")
+            sbom = f"{prefix}native-sbom-jdk{major}.cdx.json"
+            generate(binary, stage / sbom, source_major, platform, pin, stage / evidence)
+            files[sbom] = sha256(stage / sbom)
             return {"role": role, "major": source_major, "commit": pin, "archive": archive,
-                    "license": license_name, "provenance": provenance, "buildEvidence": evidence}
+                    "license": license_name, "provenance": provenance, "buildEvidence": evidence, "nativeSbom": sbom}
 
-        sources = [record_source("application", app_bundle, major, app_pin, ""),
-                   record_source("management", management_bundle, 21, mgmt_pin, "management-")]
+        sources = [record_source("application", app_bundle, app_binary, major, app_pin, ""),
+                   record_source("management", management_bundle, mgmt_binary, 21, mgmt_pin, "management-")]
         _copy(license_path, stage / f"PLATFORM-LICENSE-jdk{major}.txt", files)
         data = {"edition": "Community", "qualification": "ENGINEERING-PREVIEW-NOT-FOR-PRODUCTION",
                 "platform": platform, "platformCommit": platform_commit, "applicationJdkMajor": major,

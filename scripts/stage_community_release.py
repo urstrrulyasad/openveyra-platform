@@ -14,6 +14,7 @@ import tempfile
 
 from candidate_package_version import versions
 from verify_source_bundle import MAJORS, sha256, source_pin
+from native_jdk_sbom import archive_digest, validate as validate_native_sbom
 
 PLATFORMS = {
     "linux-x64": ("community-candidate-jdk{major}-linux-amd64", ("deb",), "linux-amd64"),
@@ -109,11 +110,15 @@ def load_manifest(bundle, platform, major, candidate, commit):
             "license": f"{prefix}UPSTREAM-LICENSE-jdk{major}.txt",
             "provenance": f"{prefix}provenance-jdk{major}.txt",
             "buildEvidence": f"{prefix}native-build-evidence-jdk{major}.txt",
+            "nativeSbom": f"{prefix}native-sbom-jdk{major}.cdx.json",
         }
         for key, expected_name in expected_source.items():
             require(source.get(key) == expected_name and expected_name in files and expected_name not in names,
                     "missing or aliased source evidence")
             names.add(expected_name)
+        validate_native_sbom(bundle / expected_source["nativeSbom"], expected_major, platform,
+                             source_pin(expected_major)[2],
+                             archive_digest(bundle / expected_source["buildEvidence"], expected_major, platform))
         for stem in ("java-version", "javac-version", "smoke"):
             name = f"{prefix}{stem}-jdk{major}.txt"
             require(name in files and name not in names, "missing source smoke evidence")
@@ -185,7 +190,7 @@ def stage(input_dir, output_dir, candidate, commit):
             out["installers"] = [{"name": rename[name], "sha256": copied[rename[name]]}
                                  for name in installers.values()]
             out["sources"] = [{**source, **{key: rename[source[key]] for key in
-                               ("archive", "license", "provenance", "buildEvidence")}}
+                               ("archive", "license", "provenance", "buildEvidence", "nativeSbom")}}
                               for source in data["sources"]]
             # Keep explicit Linux single-installer convenience fields consistent.
             if platform == "linux-x64":

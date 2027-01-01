@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from collect_native_package import collect
+from native_sbom_fixture import native_archive
 from stage_community_release import PLATFORMS, stage
 from verify_source_bundle import MAJORS, sha256, source_pin
 from verify_staged_community_release import verify
@@ -45,7 +46,7 @@ class ReleaseMatrixTest(unittest.TestCase):
     def bundle(path, major, platform):
         path.mkdir()
         remote, tag, commit = source_pin(major)
-        files = {f"openjdk-{major}-{platform}.tar.gz": b"synthetic binary",
+        files = {f"openjdk-{major}-{platform}.tar.gz": native_archive(major, platform),
                  f"openjdk-{major}-source.tar.gz": b"synthetic source",
                  "UPSTREAM-LICENSE": b"synthetic upstream license",
                  "provenance.txt": f"major={major}\nrepository={remote}\ntag={tag}\ncommit={commit}\nplatform={platform}\n".encode(),
@@ -67,6 +68,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertEqual(len(list(self.output.glob("*.deb"))), 5)
         self.assertEqual(len(list(self.output.glob("*.msi"))), 5)
         self.assertEqual(len(list(self.output.glob("*.exe"))), 5)
+        self.assertEqual(len(list(self.output.glob("*.cdx.json"))), 20)
         manifests = list(self.output.glob("manifest-*.json"))
         self.assertEqual(len(manifests), 10)
         all_content = {}
@@ -133,6 +135,22 @@ class ReleaseMatrixTest(unittest.TestCase):
         (self.output / "manifest-jdk25-linux-amd64.json").unlink()
         self.rewrite_checksums()
         with self.assertRaisesRegex(ValueError, "missing"):
+            verify(self.output, CANDIDATE, COMMIT)
+
+    def test_wrong_native_sbom_pin_refused_even_with_recomputed_hashes(self):
+        self.run_stage()
+        manifest = self.output / "manifest-jdk8-windows-x64.json"
+        data = json.loads(manifest.read_text())
+        sbom = self.output / data["sources"][0]["nativeSbom"]
+        doc = json.loads(sbom.read_text())
+        for field in doc["metadata"]["component"]["properties"]:
+            if field["name"] == "openveyra:sourceCommit":
+                field["value"] = "b" * 40
+        sbom.write_text(json.dumps(doc))
+        data["files"][sbom.name] = sha256(sbom)
+        manifest.write_text(json.dumps(data))
+        self.rewrite_checksums()
+        with self.assertRaisesRegex(ValueError, "native SBOM identity"):
             verify(self.output, CANDIDATE, COMMIT)
 
     def test_missing_windows_bundle_refuses_entire_release(self):

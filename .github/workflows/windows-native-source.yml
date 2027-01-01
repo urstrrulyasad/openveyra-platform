@@ -1,7 +1,7 @@
 name: Native Windows OpenJDK source builds
 on:
   pull_request:
-    paths: ['runtime/build-openjdk-windows.sh', 'runtime/sources.tsv', 'runtime/build-openjdk.sh', 'scripts/install_cygwin_build_tools.ps1', '.github/workflows/windows-native-source.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_windows_bundle.ps1']
+    paths: ['runtime/build-openjdk-windows.sh', 'runtime/sources.tsv', 'runtime/build-openjdk.sh', 'scripts/install_cygwin_build_tools.ps1', '.github/workflows/windows-native-source.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'scripts/native_jdk_sbom.py', 'tests/native_sbom_fixture.py', 'tests/test_native_jdk_sbom.py', 'tests/test_collect_native_package.py', 'scripts/smoke_windows_bundle.ps1']
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -22,6 +22,7 @@ jobs:
           bash -n runtime/build-openjdk-windows.sh
           python3 tests/test_openjdk_source.py
           python3 tests/test_source_bundle.py
+          python3 tests/test_native_jdk_sbom.py
           python3 tests/test_collect_native_package.py
           python3 tests/test_upstream_jdks.py
   build:
