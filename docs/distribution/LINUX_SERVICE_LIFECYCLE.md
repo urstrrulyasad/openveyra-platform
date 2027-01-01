@@ -93,3 +93,20 @@ duplicate credentials, and custom environment files are refused. For custom
 configurations use your existing administrator-managed procedure. After an
 interruption or an unconfirmed rotation, inspect the protected configuration
 before retrying: publication can precede directory synchronization.
+
+## Open Studio from a Linux desktop
+
+Fully bundled DEBs add an Applications entry for each installed major, for
+example **OpenVeyra JDK 21 Studio**. On desktops with xdg-open it opens the
+package's default loopback URL in your browser. Run it as your normal
+desktop user, not as root. It accepts no arguments, carries no token and
+does not start, enable or elevate the collector. If the unit is inactive,
+check its status with the administrator; notify-send is optional.
+
+The service must already be running and ready at the packaged port.
+The unit's active state alone does not authenticate the web server. Verify
+the local address and service before entering a read token. For a custom
+port use the terminal launcher with an explicit port, e.g.
+openveyra-21 studio --port 18021 --no-browser. Neither a desktop nor a
+browser is required for command-line use. Removing a package removes its
+menu entry independently of the remaining installed JDKs.

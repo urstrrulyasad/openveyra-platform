@@ -68,12 +68,24 @@ ready() {
     sleep 1
   done
   sudo systemctl is-active --quiet "openveyra-$m"
+  local desktop="/usr/share/applications/openveyra-$m-studio.desktop"
+  local wrapper="/opt/openveyra/jdk-$m/bin/studio-menu"
+  grep -Fx "Exec=$wrapper" "$desktop"
+  grep -Fx "Name=OpenVeyra JDK $m Studio" "$desktop"
+  test -x "$wrapper"
+  /bin/sh -n "$wrapper"
+  grep -Fx "exec /usr/bin/xdg-open '$url/console/index.html'" "$wrapper"
+  if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$desktop"; fi
   curl -fsS "$url/health" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["status"]=="UP" and d["storage"]=="h2-embedded"'
   curl -fsS "$url/console/index.html" >/dev/null
   authenticated_get "${read_tokens[$m]}" -fsS "$url/api/v1/instances" >/dev/null
 }
 for m in "${majors[@]}"; do
   sudo dpkg -i "${deb[$m]}"
+  # Menu must refuse a stopped service without opening any browser.
+  if env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "/opt/openveyra/jdk-$m/bin/studio-menu"; then
+    echo "Expected stopped service to block desktop startup" >&2; exit 1
+  fi
   conf="/etc/openveyra/jdk-$m.env"
   [[ "$(sudo stat -c '%u:%a:%h' "$conf")" == 0:600:1 ]]
   read_tokens[$m]="$(sudo sed -n 's/^OPENVEYRA_READ_TOKEN=//p' "$conf")"

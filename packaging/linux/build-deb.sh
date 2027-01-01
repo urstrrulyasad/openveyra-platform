@@ -10,6 +10,8 @@ APP_JDK_HOME="${6:-}"
 MGMT_RUNTIME_HOME="${7:-}"
 case "$JDK_MAJOR" in 8|11|17|21|25) ;; *) echo "Unsupported JDK major" >&2; exit 2;; esac
 [[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~:-]*$ && "$DEFAULT_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Invalid package version or port" >&2; exit 2; }
+(( 10#$DEFAULT_PORT >= 1 && 10#$DEFAULT_PORT <= 65535 )) || { echo "Invalid Studio port" >&2; exit 2; }
+DEFAULT_PORT="$((10#$DEFAULT_PORT))"
 if [[ -n "$APP_JDK_HOME" || -n "$MGMT_RUNTIME_HOME" ]]; then
   [[ -n "$APP_JDK_HOME" && -n "$MGMT_RUNTIME_HOME" ]] || { echo "Both runtime homes are required" >&2; exit 3; }
   [[ "$(uname -m)" == x86_64 ]] || { echo "Linux DEV fixture currently requires amd64" >&2; exit 3; }
@@ -74,6 +76,38 @@ cat > "$STAGE/usr/local/bin/openveyra-${JDK_MAJOR}" <<EOF
 exec "${JAVA_LAUNCHER}" -Dopenveyra.home="${INSTALL_DIR}" -Dopenveyra.port="${DEFAULT_PORT}" -cp "${INSTALL_DIR}/bin/*" org.openveyra.cli.OpenVeyraCli "\$@"
 EOF
 chmod 0755 "$STAGE/usr/local/bin/openveyra-${JDK_MAJOR}"
+
+# A desktop session is optional. Never run a browser at install time or start
+# a system unit from the session. The shortcut has no arguments or credentials.
+if [[ -n "$APP_JDK_HOME" ]]; then
+  mkdir -p "$STAGE/usr/share/applications"
+  cat > "$STAGE${INSTALL_DIR}/bin/studio-menu" <<EOF
+#!/bin/sh
+set -eu
+user_id="\$(/usr/bin/id -u)"
+[ "\$#" -eq 0 ] && [ "\$user_id" -gt 0 ] || exit 2
+if ! /usr/bin/systemctl --system is-active --quiet ${PKG_NAME}.service; then
+  if [ -x /usr/bin/notify-send ]; then
+    /usr/bin/notify-send 'OpenVeyra JDK ${JDK_MAJOR} Studio' 'The local collector is unavailable. Ask your administrator to check ${PKG_NAME}.service.'
+  fi
+  exit 1
+fi
+exec /usr/bin/xdg-open 'http://127.0.0.1:${DEFAULT_PORT}/console/index.html'
+EOF
+  chmod 0755 "$STAGE${INSTALL_DIR}/bin/studio-menu"
+  cat > "$STAGE/usr/share/applications/${PKG_NAME}-studio.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=OpenVeyra JDK ${JDK_MAJOR} Studio
+Comment=Open the local JDK ${JDK_MAJOR} collector on port ${DEFAULT_PORT}
+TryExec=/usr/bin/xdg-open
+Exec=${INSTALL_DIR}/bin/studio-menu
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Development;Java;
+EOF
+  chmod 0644 "$STAGE/usr/share/applications/${PKG_NAME}-studio.desktop"
+fi
 
 cat > "$STAGE/lib/systemd/system/openveyra-${JDK_MAJOR}.service" <<EOF
 [Unit]
