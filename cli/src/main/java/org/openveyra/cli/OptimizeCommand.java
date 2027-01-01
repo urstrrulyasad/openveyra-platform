@@ -1,25 +1,15 @@
 package org.openveyra.cli;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
+import org.openveyra.cli.ObservedJvm.Measurement;
 import java.io.PrintStream;
 import java.lang.management.ManagementFactory;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
-import java.net.URI;
-import java.util.Arrays;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /** Fixed local read endpoint, never changes JVM flags or guesses target information. */
 final class OptimizeCommand {
-    private static final long RETENTION_MS = 15 * 60_000L;
-    private record Measurement(long used, long max, long gcMs, long uptime, long threads,
-                               Long processors, Long receivedAt) {}
     private OptimizeCommand() {}
     static int run(String[] args, PrintStream out, PrintStream err) {
         var console = System.console();
@@ -28,7 +18,6 @@ final class OptimizeCommand {
 
     static int run(String[] args, PrintStream out, PrintStream err, Supplier<char[]> prompt) {
         if (args.length > 1 && "--compare".equals(args[1])) return TuningComparison.run(args, out, err);
-        char[] token = null;
         try {
             boolean json = false, self = false;
             String id = null;
@@ -69,80 +58,15 @@ final class OptimizeCommand {
                         ManagementFactory.getThreadMXBean().getThreadCount(),
                         (long) ManagementFactory.getOperatingSystemMXBean().getAvailableProcessors(), null);
             } else {
-                if (prompt == null) throw new IOException("Interactive terminal required");
-                token = prompt.get();
-                if (!validToken(token)) throw new IOException("Invalid read credential");
-                measurement = select(readSnapshot(port, token), id, System.currentTimeMillis());
+                measurement = ObservedJvm.read(id, port, prompt);
             }
             report(measurement, id, json, out);
             return 0;
         } catch (Exception denied) {
             err.println("Optimization advice unavailable. Check arguments, local collector access and retained target sample.");
             return 2;
-        } finally {
-            if (token != null) Arrays.fill(token, '\0');
         }
     }
-
-    private static boolean validToken(char[] token) {
-        if (token == null || token.length < 16 || token.length > 128) return false;
-        for (char ch : token) if (ch < 33 || ch > 126) return false;
-        return true;
-    }
-
-    private static Object readSnapshot(int port, char[] token) throws IOException {
-        var connection = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/api/v1/instances")
-                .toURL().openConnection(Proxy.NO_PROXY);
-        try {
-            long start = System.nanoTime();
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(2000);
-            connection.setReadTimeout(2000);
-            connection.setRequestMethod("GET");
-            connection.setRequestProperty("Authorization", "Bearer " + new String(token));
-            connection.setRequestProperty("Accept", "application/json");
-            if (connection.getResponseCode() != 200 || connection.getContentLengthLong() > BoundedJson.MAX_BYTES)
-                throw new IOException("Collector refused");
-            try (var in = connection.getInputStream(); var bytes = new ByteArrayOutputStream()) {
-                byte[] buffer = new byte[8192];
-                for (int n; (n = in.read(buffer)) != -1;) {
-                    if (System.nanoTime() - start > 5_000_000_000L || bytes.size() + n > BoundedJson.MAX_BYTES)
-                        throw new IOException("Collector response exceeded bound");
-                    bytes.write(buffer, 0, n);
-                }
-                return BoundedJson.readCollectorSnapshot(bytes.toByteArray());
-            }
-        } finally { connection.disconnect(); }
-    }
-
-    private static Measurement select(Object snapshot, String id, long now) throws IOException {
-        if (!(snapshot instanceof Map<?, ?> root) || !(root.get("instances") instanceof List<?> fleet)
-                || fleet.size() > 64) throw invalid();
-        Map<?, ?> chosen = null;
-        for (Object instance : fleet) {
-            if (!(instance instanceof Map<?, ?> entry) || !(entry.get("latest") instanceof Map<?, ?> latest))
-                throw invalid();
-            if (!id.equals(latest.get("instanceId"))) continue;
-            if (chosen != null) throw invalid();
-            chosen = latest;
-        }
-        if (chosen == null) throw invalid();
-        long version = metric(chosen,"schemaVersion",1);
-        if (version > 4) throw invalid();
-        long receivedAt = metric(chosen,"receivedAtEpochMs",1);
-        if (receivedAt > now || now - receivedAt > RETENTION_MS) throw invalid();
-        long used = metric(chosen,"heapUsedBytes",0), committed = metric(chosen,"heapCommittedBytes",0);
-        long max = metric(chosen,"heapMaxBytes",-1);
-        if (used > committed || max >= 0 && committed > max) throw invalid();
-        return new Measurement(used, max, metric(chosen,"gcCollectionTimeMs",0),
-                metric(chosen,"uptimeMs",0), metric(chosen,"liveThreads",0), null, receivedAt);
-    }
-    private static long metric(Map<?, ?> fields, String name, long minimum) throws IOException {
-        if (!(fields.get(name) instanceof Long n) || n < minimum || n > 9_007_199_254_740_991L) throw invalid();
-        return n;
-    }
-    private static IOException invalid() { return new IOException("Invalid or absent target sample"); }
 
     private static String pct(long numerator, long denominator) {
         return denominator <= 0 || numerator < 0 ? "null" : String.format(Locale.ROOT,"%.1f",100.0 * numerator / denominator);

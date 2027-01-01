@@ -69,10 +69,32 @@ command line. Never pass secrets. The report uses integer percentages:
 NORMAL below 75%, ELEVATED from 75% to 89%, HIGH at 90% and above. This is
 an advisory, not evidence of a leak or permission to adjust JVM settings.
 
+Alternatively, select a retained measurement from your authenticated local
+collector instead of copying numeric fields by hand:
+
+    openveyra diagnose --isolated-heap --instance INSTANCE_UUID --port 18021 --json
+
+Use the exact lowercase UUID from Studio and the port of a **trusted**
+collector on 127.0.0.1. Verify the local service before entering a read
+token. The management CLI prompts without terminal echo and reads the
+bounded /api/v1/instances snapshot directly over loopback, without proxies
+or redirects. It requires exactly one matching instance, a receive time
+no more than 15 minutes old, consistent counters and a known positive heap
+limit. It never selects a different JVM, the CLI process or a guessed limit.
+This is a retained measurement, not a fresh sample or a JVM attach operation.
+
+Only the two byte counters enter the confined calculation. Neither the
+collector token, UUID nor snapshot is a worker argument. A successful
+selected-sample JSON result uses source tenant-telemetry and includes
+receivedAtEpochMs. Both modes require the installed worker; see the OS
+requirements below. A read token grants access to the collector, not
+permission to run general commands or inspect arbitrary processes.
+
 The Java API requires a trusted SentinelEngine and an authorized
 READ_TELEMETRY token. The local CLI creates one short-lived, one-call token
-in Banking Mode with an in-memory ledger. It does not fetch telemetry,
-attach, tune, delegate privileges or contact a model. The management process
+in Banking Mode with an in-memory ledger for the calculation. Only the
+selected-instance mode reads telemetry. Neither mode can attach, tune,
+delegate privileges or contact a model. The management process
 validates the returned number against the original operands. Unavailable
 confinement, rejected authorization, malformed data, or native failure return
 exit 2 without a diagnostic or unconfined fallback.
