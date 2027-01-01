@@ -3,6 +3,7 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
+import {decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
 
 type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit';
 interface JdkRow {version:string;major:number;default:boolean}
@@ -107,6 +108,14 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @empty {<tr><td colspan="3">No agents loaded.</td></tr>}
  </tbody></table></div>
  <p>Workflow: {{diagnosticPlan().join(' → ') || 'No agents selected'}}</p>
+ <div class="workflow-controls">
+ <label for="workflow-name">Workflow name</label>
+ <input id="workflow-name" type="text" maxlength="48" [value]="workflowName()" (input)="workflowName.set($any($event.target).value)" [disabled]="diagnosticBusy()" autocomplete="off">
+ <button type="button" class="secondary" (click)="exportWorkflow()" [disabled]="diagnosticBusy()||!diagnosticPlan().length">Export workflow</button>
+ <label for="workflow-file">Import workflow file</label>
+ <input id="workflow-file" type="file" accept=".json,application/json" (change)="importWorkflow($any($event.target))" [disabled]="diagnosticBusy()">
+ @if(workflowMessage()){<p role="status">{{workflowMessage()}}</p>}
+ </div>
  <button type="button" (click)="runDiagnostics()" [disabled]="diagnosticBusy()||!diagnosticInstance()||!diagnosticPlan().length">Run diagnostic workflow</button>
  @if(diagnosticBusy()){<p role="status">Analyzing retained samples…</p>}
  @if(diagnosticError()){<p role="alert" class="error">{{diagnosticError()}}</p>}
@@ -159,6 +168,7 @@ class ConsoleApp implements OnDestroy {
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
  readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
  readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);
+ readonly workflowName=signal('My diagnostics');readonly workflowMessage=signal('');
  readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
  private diagnosticController:AbortController|undefined;
  readonly reportMetrics=(report:AgentReport)=>Object.entries(report.metrics);
@@ -209,6 +219,31 @@ class ConsoleApp implements OnDestroy {
   this.diagnosticPlan.update(plan=>plan.includes(id)?plan.filter(x=>x!==id):[...plan,id]);
   this.diagnosticResult.set(null);
  }
+ exportWorkflow(){
+  if(this.diagnosticBusy()||!this.connected())return;
+  try{
+   const data=encodeWorkflow(this.workflowName(),this.diagnosticPlan());
+   const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+   try{
+    const link=document.createElement('a');link.href=url;link.download='openveyra-workflow.json';link.click();
+    this.workflowMessage.set('Workflow export requested. No instance or credential is included.');
+   }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  }catch{this.workflowMessage.set('Choose a valid workflow name and at least one built-in agent.');}
+ }
+ async importWorkflow(input:HTMLInputElement){
+  const file=input.files?.[0],gen=this.generation;
+  input.value='';
+  if(!file||this.diagnosticBusy()||!this.connected())return;
+  try{
+   if(file.size>MAX_WORKFLOW_BYTES)throw Error('Too large');
+   const workflow=decodeWorkflow(await file.text());
+   if(gen!==this.generation||!this.connected()||this.diagnosticBusy())return;
+   if(!workflow.steps.every(id=>this.agents().some(a=>a.execution==='telemetry'&&a.id===id)))throw Error('Agent unavailable');
+   this.workflowName.set(workflow.name);this.diagnosticPlan.set(workflow.steps);
+   this.diagnosticResult.set(null);this.diagnosticError.set('');
+   this.workflowMessage.set('Workflow imported. Select a JVM and run when ready.');
+  }catch{if(gen===this.generation)this.workflowMessage.set('Workflow refused. Use an OpenVeyra JSON template with supported built-in agents.');}
+ }
  async runDiagnostics(){
   const instance=this.diagnosticInstance(),plan=this.diagnosticPlan();
   if(this.diagnosticBusy()||!this.token||!plan.length||!this.fleet().some(x=>x.latest.instanceId===instance)
@@ -248,6 +283,7 @@ class ConsoleApp implements OnDestroy {
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.selection.set('');this.filter.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
+  this.workflowName.set('My diagnostics');this.workflowMessage.set('');
   this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');
  }
  ngOnDestroy(){this.logout()}

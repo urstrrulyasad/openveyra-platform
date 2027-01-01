@@ -30,3 +30,18 @@ test('v3 memory data remains numeric and missing memory is unavailable',()=>{
   assert.throws(()=>validateFleet({instances:[{latest:{...v3,directBufferCount:-2},history:[]}]}));
   assert.throws(()=>validateFleet({instances:[{latest:{...v3,schemaVersion:4},history:[]}]}));
 });
+
+import {encodeWorkflow,decodeWorkflow} from '../src/workflow.ts';
+test('workflow file is ordered, bounded, declarative and rejects unknown fields',()=>{
+ const steps=['memory-analysis','gc-analysis'];
+ assert.deepEqual(decodeWorkflow(encodeWorkflow('GC review',steps)),{schemaVersion:1,name:'GC review',steps});
+ for(const value of [
+  {schemaVersion:1,name:'test',steps:['exec-shell']},
+  {schemaVersion:1,name:'test',steps:['gc-analysis','gc-analysis']},
+  {schemaVersion:1,name:'test',steps,token:'secret'},
+  {schemaVersion:2,name:'test',steps},
+  {schemaVersion:1,name:'<script>',steps},
+  {schemaVersion:1,name:'test',steps:[]}
+ ]) assert.throws(()=>decodeWorkflow(JSON.stringify(value)));
+ assert.throws(()=>decodeWorkflow(' '.repeat(4097)));
+});

@@ -4,6 +4,18 @@ Open Studio, connect using the collector's read token, and open **Agents**.
 Select a monitored JVM. Add the desired agents in the order you want to run
 them; remove and re-add one to change its order. Choose **Run diagnostic workflow**.
 
+You can create a reusable, named workflow from the allowed built-in agents.
+Enter a workflow name and choose **Export workflow** to save a small JSON
+template locally. Choose **Import workflow file** to load it on this or another
+OpenVeyra installation. The template stores only a schema version, name and
+ordered built-in agent IDs. It contains no read token, instance ID, runtime data
+or execution authority; the selected instance and authorization remain local
+to the active session. Imported templates are checked against the fixed
+allowlist and currently available telemetry agents, and never run automatically.
+Studio never saves the template or credentials to browser storage. Do not put
+sensitive information in workflow names. A malformed, oversized or arbitrary
+tool/code template is refused without replacing the current plan.
+
 Six built-in agents analyze real, retained telemetry:
 
 | Agent | Evidence | Result |

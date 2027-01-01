@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import axe from 'axe-core';
 
@@ -44,6 +45,18 @@ try{
  await page.getByLabel('Diagnostic instance').selectOption(id);
  await page.getByRole('button',{name:'Add Memory Analysis Agent',exact:true}).click();
  await page.getByRole('button',{name:'Add GC Analysis Agent',exact:true}).click();
+ await page.getByLabel('Workflow name').fill('Memory and GC');
+ const downloaded=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export workflow'}).click();
+ const download=await downloaded;
+ const template=JSON.parse(await readFile(await download.path(),'utf8'));
+ assert.deepEqual(template,{schemaVersion:1,name:'Memory and GC',steps:['memory-analysis','gc-analysis']});
+ await page.getByRole('button',{name:/Remove Memory Analysis Agent/}).click();
+ await page.getByLabel('Import workflow file').setInputFiles({name:'workflow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(template))});
+ await page.getByText('Workflow imported. Select a JVM and run when ready.',{exact:true}).waitFor();
+ await page.getByLabel('Import workflow file').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...template,steps:['exec-shell']}))});
+ await page.getByText(/Workflow refused/).waitFor();
+ assert.equal(await page.getByRole('button',{name:/Remove Memory Analysis Agent/}).count(),1);
  await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
  await page.getByRole('heading',{name:'Diagnostic report'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
