@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -43,6 +44,11 @@ public final class LegacyOptionalMetricsSmoke {
             System.clearProperty(mem);
             System.clearProperty(ops);
             String id = UUID.randomUUID().toString();
+            CompletableFuture<String> disabled = new CompletableFuture<>();
+            require(LegacyOperations.publish(() -> disabled) == disabled
+                    && disabled.getNumberOfDependents() == 0, "disabled observer installed");
+            require(LegacyOperations.call(LegacyOperations.Kind.JDBC, () -> 17) == 17, "disabled pass-through");
+            LegacyOperations.record(LegacyOperations.Kind.HTTP, 1, false);
             String baseline = Java8TelemetryAgent.sample(id);
             require(baseline.contains("\"schemaVersion\":1") && !baseline.contains("nonHeap") && !baseline.contains("httpCount"), "opt-in only");
             System.setProperty(mem, "true");
@@ -53,6 +59,7 @@ public final class LegacyOptionalMetricsSmoke {
             require(enabled.contains("\"schemaVersion\":3") && enabled.contains("\"nonHeapUsedBytes\":") && enabled.contains("\"metaspaceUsedBytes\":")
                     && enabled.contains("\"directBufferUsedBytes\":"), "memory metrics");
             require(!enabled.contains("\"httpCount\":"), "missing operation MBean omitted");
+            checkLocalOperations(id);
             String[] prefixes = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
             String[] suffixes = {"Count", "Errors", "TotalMicros", "MaxMicros", "Le1ms",
                     "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
@@ -80,9 +87,17 @@ public final class LegacyOptionalMetricsSmoke {
             bean.data = snapshot(values);
             require(!Java8TelemetryAgent.sample(id).contains("\"jdbcCount\":"), "oversized value rejected");
             values.put("jdbcErrors", 0L);
+            values.put("jdbcLe1ms", 2L);
+            bean.data = snapshot(values);
+            require(!Java8TelemetryAgent.sample(id).contains("\"jdbcCount\":"), "inconsistent histogram rejected");
+            values.put("jdbcLe1ms", 3L);
             values.put("secret", 123L);
             bean.data = snapshot(values);
             require(!Java8TelemetryAgent.sample(id).contains("\"jdbcCount\":"), "unknown field rejected");
+            server.unregisterMBean(name);
+            require(Java8TelemetryAgent.sample(id).contains("\"httpCount\":5"), "local metrics after removal");
+            System.clearProperty(ops);
+            require(!Java8TelemetryAgent.sample(id).contains("\"httpCount\":"), "local export disabled");
             require(buffer.getInt(0) == 7, "direct buffer remains live");
         } finally {
             if (server.isRegistered(name)) server.unregisterMBean(name);
@@ -108,6 +123,57 @@ public final class LegacyOptionalMetricsSmoke {
             pool.shutdownNow();
             Java8TelemetryAgent.resetCountersForTest();
         }
+    }
+
+    private static void checkLocalOperations(String id) throws Exception {
+        String secret = "private-operation-data";
+        for (long micros : new long[]{1_000, 10_000, 100_000, 1_000_000, 1_000_001})
+            LegacyOperations.record(LegacyOperations.Kind.HTTP, micros * 1_000, micros > 1_000_000);
+        LegacyOperations.record(LegacyOperations.Kind.HTTP, -1, false);
+        LegacyOperations.record(LegacyOperations.Kind.POOL, Long.MAX_VALUE, false);
+        final java.sql.SQLException failure = new java.sql.SQLException(secret);
+        try {
+            LegacyOperations.call(LegacyOperations.Kind.JDBC, () -> { throw failure; });
+            throw new AssertionError("checked failure swallowed");
+        } catch (java.sql.SQLException expected) {
+            require(expected == failure, "checked exception identity");
+        }
+        require(LegacyOperations.call(LegacyOperations.Kind.JDBC, () -> secret) == secret, "result identity");
+        CompletableFuture<String> stage = new CompletableFuture<>();
+        require(LegacyOperations.publish(() -> stage) == stage, "future identity");
+        require(Java8TelemetryAgent.sample(id).contains("\"kafkaPublishCount\":0"), "premature publication");
+        stage.complete(secret);
+        LegacyOperations.publish(() -> new CompletableFuture<String>()).cancel(false);
+        LegacyOperations.publish(() -> new CompletableFuture<String>()).completeExceptionally(failure);
+        RuntimeException rejected = new RuntimeException(secret);
+        try {
+            LegacyOperations.publish(() -> { throw rejected; });
+            throw new AssertionError("submission failure swallowed");
+        } catch (RuntimeException expected) {
+            require(expected == rejected, "submission failure identity");
+        }
+        ExecutorService threads = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<?>> work = new ArrayList<>();
+            for (int i = 0; i < 100; i++) {
+                work.add(threads.submit(() -> LegacyOperations.call(LegacyOperations.Kind.KAFKA_CONSUME, () -> 1)));
+            }
+            for (Future<?> f : work) f.get();
+        } finally { threads.shutdownNow(); }
+        String sample = Java8TelemetryAgent.sample(id);
+        for (String field : new String[]{"schemaVersion:4", "httpCount:5", "httpErrors:1",
+                "httpLe1ms:1", "httpLe10ms:1", "httpLe100ms:1", "httpLe1000ms:1", "httpOver1000ms:1",
+                "httpTotalMicros:2111001", "httpMaxMicros:1000001", "jdbcCount:2", "jdbcErrors:1",
+                "poolMaxMicros:86400000000", "kafkaPublishCount:4", "kafkaPublishErrors:3",
+                "kafkaConsumeCount:100"}) {
+            require(sample.replace("}", ",").contains("\"" + field.replace(":", "\":") + ","),
+                    "missing operation metric " + field);
+        }
+        require(!sample.contains(secret) && !sample.contains("SQLException") && sample.length() < 4096,
+                "sensitive or oversized payload");
+        System.clearProperty("openveyra.observe.memory.enabled");
+        require(Java8TelemetryAgent.sample(id).contains("\"schemaVersion\":2"), "operation-only sample");
+        System.setProperty("openveyra.observe.memory.enabled", "true");
     }
 
     private static CompositeData snapshot(Map<String, Object> values) throws Exception {
