@@ -1,5 +1,8 @@
 import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
+import {JdkReview} from './jdk-review';
+import {jdkInventory} from './jdk-selection';
+import type {JdkRow} from './jdk-selection';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
@@ -17,7 +20,6 @@ import type {Lens} from './observe';
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
 import type {AuditRow} from './policy-review';
 type StudioTab = 'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
-interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
@@ -27,7 +29,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe],
+ imports:[DatePipe,JdkReview],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -168,11 +170,16 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }
 
  @if(tab()==='jdks'){
- <section class="detail"><h2>Discovered Local JDKs</h2>
+ <section class="detail"><h2>Collector JDK inventory</h2>
+ <p>Application JDKs discovered on the collector host. The default column reflects that account’s preference, not a project pin.</p>
+ @if(jdkSnapshot()===null){<p role="status">Collector inventory unavailable.</p>} @else {
  <div class="scroll"><table><thead><tr><th>Version</th><th>Major</th><th>Default</th></tr></thead><tbody>
  @for(j of jdks();track $index){<tr><td>{{j.version}}</td><td>{{j.major}}</td><td>{{j.default?'Yes':'No'}}</td></tr>}
  @empty {<tr><td colspan="3">No local JDKs reported.</td></tr>}
- </tbody></table></div></section>
+ </tbody></table></div>}</section>
+ @defer (on immediate) {
+ <ov-jdk-review [inventory]="jdkSnapshot()"/>
+ } @error {<p role="alert">JDK selection review could not load. Refresh Studio to try again.</p>}
  }
 
  @if(tab()==='agents'){
@@ -464,6 +471,7 @@ class ConsoleApp implements OnDestroy {
   }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
  }
  readonly platformErrors=signal<string[]>([]);
+ readonly jdkSnapshot=computed(()=>this.error()||!this.reviewTime()||this.platformErrors().includes('JDKs')?null:this.jdks());
  private platformController:AbortController|undefined;
  readonly advisoryRows=computed(()=>this.fleet().flatMap(vm=>alerts(vm).map(a=>({...a,instanceId:vm.latest.instanceId}))));
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
@@ -505,7 +513,7 @@ class ConsoleApp implements OnDestroy {
   try{
    await Promise.all([
     load('overview','/api/v1/platform/overview',v=>v as Overview,v=>this.overview.set(v)),
-    load('JDKs','/api/v1/platform/jdks',v=>array<JdkRow>(v),v=>this.jdks.set(v??[])),
+    load('JDKs','/api/v1/platform/jdks',jdkInventory,v=>this.jdks.set(v??[])),
     load('agents','/api/v1/platform/agents',v=>array<AgentRow>(v),v=>this.agents.set(v??[])),
     load('AI providers','/api/v1/platform/ai/providers',v=>array<ProviderRow>(v),v=>this.providers.set(v??[])),
     load('audit','/api/v1/audit',auditEvents,v=>{audit=v??[];}),
