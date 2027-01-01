@@ -1,0 +1,12 @@
+{
+  "format": "openveyra.custom-agent.v1",
+  "name": "Heap Watch",
+  "mode": "parallel",
+  "steps": [
+    "jvm-diagnostic",
+    "memory-analysis"
+  ],
+  "maxSteps": 2,
+  "maxSamples": 2,
+  "capability": "telemetry.read"
+}

@@ -35,6 +35,9 @@ final class LocalFlowCommand {
             if (args.length == 0 || args.length == 1 && args[0].equals("--help")) {
                 out.println("openveyra manage flow list | create <name> <instance-uuid> <interval-min> <sequential|parallel> <agents> [<ATTENTION|INSUFFICIENT_DATA|ANY_FINDING|ALWAYS> <follow-up-agents>]");
                 out.println("openveyra manage flow import|replace <name> <instance-uuid> <schedule.json>  (initially paused)");
+                out.println("openveyra manage flow validate-agent <plan.json>");
+                out.println("openveyra manage flow run-agent <plan.json> <instance-uuid> <loopback-port>");
+                out.println("openveyra manage flow import-agent <name> <instance-uuid> <interval-min> <plan.json>  (initially paused)");
                 out.println("openveyra manage flow export <name> <new-schedule.json>");
                 out.println("openveyra manage flow pause|resume|remove <name>");
                 out.println("openveyra manage flow tick|watch <loopback-port> (prompts for local collector read token)");
@@ -45,6 +48,36 @@ final class LocalFlowCommand {
                 case "list" -> {
                     if (args.length != 1) throw new IllegalArgumentException();
                     for (var plan : schedule.list()) describe(out, plan);
+                }
+                case "validate-agent", "run-agent", "import-agent" -> {
+                    boolean run = args[0].equals("run-agent");
+                    boolean validate = args[0].equals("validate-agent");
+                    if (args.length != (validate ? 2 : run ? 4 : 5)) throw new IllegalArgumentException();
+                    var plan = CustomAgentPlan.read(Path.of(args[run || validate ? 1 : 4]));
+                    out.printf("Plan: %s | %s | telemetry.read | %d/%d steps | up to 2 samples%n",
+                            plan.name(), plan.mode(), plan.steps().size(), plan.maxSteps());
+                    out.println("Diagnostics: " + String.join(",", plan.steps()));
+                    if (validate) return 0;
+                    UUID id = UUID.fromString(args[2]);
+                    if (!id.toString().equals(args[2])) throw new IllegalArgumentException();
+                    if (!run) {
+                        schedule.importPaused(args[1], id, plan.steps(), plan.mode(),
+                                DiagnosticSchedule.Trigger.NEVER, List.of(), Integer.parseInt(args[3]));
+                        out.println("Imported paused. Review with manage flow list before explicit resume.");
+                        return 0;
+                    }
+                    int port = Integer.parseInt(args[3]);
+                    if (port < 1 || port > 65535 || !Integer.toString(port).equals(args[3]))
+                        throw new IllegalArgumentException();
+                    if (prompt == null) {
+                        err.println("An interactive terminal is required for the local read token.");
+                        return 2;
+                    }
+                    out.printf("Target: %s on 127.0.0.1:%d%n", id, port);
+                    secret = prompt.read("Local collector read token: ");
+                    var batch = diagnose(port, secret, id, plan.steps(), plan.mode());
+                    for (int i = 0; i < plan.steps().size(); i++)
+                        out.printf("%s: %s%n", plan.steps().get(i), batch.statuses().get(i));
                 }
                 case "export" -> {
                     if (args.length != 3) throw new IllegalArgumentException();
