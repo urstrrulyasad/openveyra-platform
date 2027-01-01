@@ -1,7 +1,7 @@
 name: Community Edition native Windows and Linux release candidates
 on:
   pull_request:
-    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
+    paths: ['.github/workflows/community-preview.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_community_deb.sh', 'scripts/smoke_installed_community.py', 'scripts/stage_community_release.py', 'scripts/verify_staged_community_release.py', 'tests/test_stage_community_release.py', 'enterprise/**']
   workflow_dispatch:
     inputs:
       candidate:
@@ -12,7 +12,7 @@ on:
       create_draft:
         description: 'Create a draft prerelease only after all 15 native installer formats pass'
         type: boolean
-        default: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -160,17 +160,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: community-candidate-complete-matrix
           path: release
-      - name: Verify staged assets
+      - name: Verify downloaded staged assets against trusted revision
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
-          test "$(find release -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq 5
-          test "$(find release -maxdepth 1 -type f -name '*.msi' | wc -l)" -eq 5
-          test "$(find release -maxdepth 1 -type f -name '*.exe' | wc -l)" -eq 5
-          test "$(find release -maxdepth 1 -type f -name 'manifest-jdk*.json' | wc -l)" -eq 10
-          (cd release && sha256sum -c SHA256SUMS)
+          python3 scripts/verify_staged_community_release.py --release release \
+            --candidate "$CANDIDATE" --platform-commit "$GITHUB_SHA"
       - name: Create draft GitHub prerelease (never publish automatically)
         env:
           GH_TOKEN: ${{ github.token }}
