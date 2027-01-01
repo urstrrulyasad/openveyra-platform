@@ -11,10 +11,10 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 37 |
+| `IMPLEMENTED` | 36 |
 | `IN PROGRESS` | 8 |
 | `RESEARCH REQUIRED` | 2 |
-| `VERIFIED` | 9 |
+| `VERIFIED` | 10 |
 
 ## Evidence-Based Readiness Metrics
 
@@ -22,13 +22,13 @@
 
 | Metric | Value |
 |---|---:|
-| `verifiedCompletionPct` | 15.0% |
+| `verifiedCompletionPct` | 16.7% |
 | `implementationOrHigherPct` | 76.7% |
-| `effortWeightedVerifiedPct` | 2.9% |
+| `effortWeightedVerifiedPct` | 4.3% |
 | `effortWeightedImplOrHigherPct` | 71.6% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 27.3% |
-| `communityVerificationPct` | 16.4% |
+| `communityVerificationPct` | 18.2% |
 | `enterpriseVerificationPct` | 17.9% |
 | `bankingVerificationPct` | 0.0% |
 | `windowsPackagingVerificationPct` | 0.0% |
@@ -54,7 +54,7 @@
 | Phase 12 | 28.0 |
 | Phase 13 | 70.0 |
 
-## Verified / Release Ready Tasks (9)
+## Verified / Release Ready Tasks (10)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -64,11 +64,12 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `VERIFIED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
+| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `VERIFIED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
 | `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `VERIFIED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `VERIFIED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
 | `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `VERIFIED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 
-## In Progress / Implemented / In Review (45)
+## In Progress / Implemented / In Review (44)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -78,7 +79,6 @@
 | `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `IMPLEMENTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
 | `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
 | `OV-RELEASE-001` | 1 | Release Engineering | shared | P0 | 4 | `IMPLEMENTED` | — | Maven multi-module build & GitHub Actions CI across JDK 8/11/17/21/25, unit tests, PostgreSQL, Angular, and optional Kind (legacy OV-002). |
-| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `IMPLEMENTED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
 | `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `IMPLEMENTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `IN PROGRESS` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |

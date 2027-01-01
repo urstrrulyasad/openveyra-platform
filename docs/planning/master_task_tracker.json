@@ -371,14 +371,14 @@
       "estimatedDays": 12,
       "complexity": "high",
       "owner": "ai-agent",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "acceptanceCriteria": "Standalone collector starts and persists with zero external PostgreSQL/Docker/K8s/Python/Node; migrations, concurrent writes, retention, backup/restore verified on H2.",
       "testRequirements": "JUnit/Spring integration tests on real H2 file DB + existing PostgreSQL E2E preserved.",
       "securityImpact": "File DB permissions, no hardcoded secrets, per-tenant limiter, tenant-scoped audit API.",
       "performanceImpact": "Bounded disk/retention; zero external DB latency.",
-      "evidence": "enterprise/ FleetStore (TransactionTemplate-wrapped) + db/migration-h2/ + TenantRateLimiter + GET /api/v1/audit; EnterpriseH2Test 2/2 PASS; live H2 startup verified. Initial H2 test error was PowerShell inline JSON quote-escaping, not H2. Backup/restore & encryption-at-rest + PostgreSQL CI regression re-run pending. Real H2 persistence/retention/tenant API and backup/restore tests, PostgreSQL CI and installed H2 service passed on PRs #86 and #88. Added explicit concurrent transactional H2 ingestion with 8 workers/80 attempts, tenant caps, audit pruning and induced audit constraint failure requiring full rollback. Hosted execution pending.",
-      "blockers": "None",
-      "contributionReadiness": "ready"
+      "evidence": "enterprise/ FleetStore (TransactionTemplate-wrapped) + db/migration-h2/ + TenantRateLimiter + GET /api/v1/audit; EnterpriseH2Test 2/2 PASS; live H2 startup verified. Initial H2 test error was PowerShell inline JSON quote-escaping, not H2. Backup/restore & encryption-at-rest + PostgreSQL CI regression re-run pending. Real H2 persistence/retention/tenant API and backup/restore tests, PostgreSQL CI and installed H2 service passed on PRs #86 and #88. Added explicit concurrent transactional H2 ingestion with 8 workers/80 attempts, tenant caps, audit pruning and induced audit constraint failure requiring full rollback. Hosted execution pending. Hosted full Maven verification job 164580728183 (workflow 53148061097) passed all seven real EnterpriseH2Test cases, including the new concurrent transactional write/rollback case, and both H2BackupServiceTest cases with zero skips/errors; PostgreSQL upgrade and expiry workflow 53148061096 passed. Scope of embedded H2 functional acceptance verified, not power-loss/crash cutover qualification.",
+      "blockers": "None for embedded database functional acceptance; wider crash/power-loss and production recovery qualification tracked separately.",
+      "contributionReadiness": "complete"
     },
     {
       "taskId": "OV-INSTALL-002",
