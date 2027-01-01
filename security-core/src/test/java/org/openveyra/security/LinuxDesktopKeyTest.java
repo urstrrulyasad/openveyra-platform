@@ -48,7 +48,7 @@ class LinuxDesktopKeyTest {
 
     @Test void fixedReadOnlySelectorCannotInheritOtherCredentials() {
         var command = new LinuxDesktopKey(ID, "1".repeat(64)).command(Path.of("/run/user/1001"));
-        assertEquals(List.of("/usr/bin/secret-tool","lookup","application","org.openveyra.vault",
+        assertEquals(List.of(Path.of("/usr/bin/secret-tool").toString(),"lookup","application","org.openveyra.vault",
                 "purpose","master-key-v1","vault-id",ID.toString()), command.command());
         assertEquals(Set.of("PATH","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","LC_ALL"),command.environment().keySet());
         assertEquals(ProcessBuilder.Redirect.DISCARD, command.redirectError());
