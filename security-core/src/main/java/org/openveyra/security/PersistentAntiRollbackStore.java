@@ -95,6 +95,27 @@ public final class PersistentAntiRollbackStore {
     public record SignedPackage(UpdateVerifier.Manifest manifest, Path payload) {}
     public enum Outcome { COMMITTED, RESTORED }
 
+    /** Read-only readiness check. No package-manager calls, receipt or reusable authorization. */
+    public void verifySignedPair(SignedPackage candidate, SignedPackage previous,
+                                 PublicKey key, Clock clock) throws IOException {
+        locked(current -> {
+            var prior = previous.manifest();
+            var next = candidate.manifest();
+            if (!Files.notExists(pendingFile(), NOFOLLOW) || prior.versionSequence() < 1
+                    || prior.versionSequence() != current.sequence()
+                    || next.versionSequence() <= prior.versionSequence()
+                    || !prior.keyId().equals(next.keyId()))
+                throw new SecurityException("Invalid or pending upgrade pair");
+            requireSigned(previous, key, current.revokedKeys(), clock);
+            requireSigned(candidate, key, current.revokedKeys(), clock);
+            // The first manifest may have expired while hashing the second package.
+            var now = clock.instant();
+            if (!now.isBefore(prior.expiresAt()) || !now.isBefore(next.expiresAt()))
+                throw new SecurityException("Expired upgrade pair");
+            return null;
+        });
+    }
+
     /**
      * Serialize revalidation, native replacement, health check and floor publication.
      * A durable intent marker survives abrupt termination. With an unchanged floor

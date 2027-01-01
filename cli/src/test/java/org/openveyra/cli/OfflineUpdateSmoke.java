@@ -130,7 +130,7 @@ final class OfflineUpdateSmoke {
     private static void check(boolean condition, String name) {
         if (!condition) throw new AssertionError("Signed update smoke failed: " + name);
     }
-    private static String signed(KeyPair pair, String digest, long sequence, Instant expiry, String id) throws Exception {
+    static String signed(KeyPair pair, String digest, long sequence, Instant expiry, String id) throws Exception {
         var unsigned = new UpdateVerifier.Manifest("openveyra", sequence, "0.2.0", id, digest, expiry, "");
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(pair.getPrivate());
