@@ -11,10 +11,10 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 38 |
+| `IMPLEMENTED` | 36 |
 | `IN PROGRESS` | 8 |
 | `RESEARCH REQUIRED` | 2 |
-| `VERIFIED` | 8 |
+| `VERIFIED` | 10 |
 
 ## Evidence-Based Readiness Metrics
 
@@ -22,14 +22,14 @@
 
 | Metric | Value |
 |---|---:|
-| `verifiedCompletionPct` | 13.3% |
+| `verifiedCompletionPct` | 16.7% |
 | `implementationOrHigherPct` | 76.7% |
-| `effortWeightedVerifiedPct` | 2.4% |
+| `effortWeightedVerifiedPct` | 4.3% |
 | `effortWeightedImplOrHigherPct` | 71.6% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 27.3% |
-| `communityVerificationPct` | 14.5% |
-| `enterpriseVerificationPct` | 14.3% |
+| `communityVerificationPct` | 18.2% |
+| `enterpriseVerificationPct` | 17.9% |
 | `bankingVerificationPct` | 0.0% |
 | `windowsPackagingVerificationPct` | 0.0% |
 | `linuxPackagingVerificationPct` | 0.0% |
@@ -54,7 +54,7 @@
 | Phase 12 | 28.0 |
 | Phase 13 | 70.0 |
 
-## Verified / Release Ready Tasks (8)
+## Verified / Release Ready Tasks (10)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -64,10 +64,12 @@
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `VERIFIED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
+| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `VERIFIED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
 | `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `VERIFIED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `VERIFIED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
+| `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `VERIFIED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 
-## In Progress / Implemented / In Review (46)
+## In Progress / Implemented / In Review (44)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -77,7 +79,6 @@
 | `OV-JDK-005` | 1 | OpenVeyra Runtime | Community | P2 | 8 | `IMPLEMENTED` | OV-JDK-002 | Automated upstream OpenJDK tag/SHA drift detector, patch-sync PR generator, and future Java 27 tracking. |
 | `OV-JVM-001` | 1 | OpenVeyra Runtime | Community | P0 | 8 | `IMPLEMENTED` | — | Build separate Java 8-compatible agent module (agent-java8) using HttpURLConnection, TLS 1.2+ enforcement, v1 schema, health counters, and zero external deps for JDK 8/11. |
 | `OV-RELEASE-001` | 1 | Release Engineering | shared | P0 | 4 | `IMPLEMENTED` | — | Maven multi-module build & GitHub Actions CI across JDK 8/11/17/21/25, unit tests, PostgreSQL, Angular, and optional Kind (legacy OV-002). |
-| `OV-INSTALL-001` | 2 | Installer | Community | P0 | 12 | `IMPLEMENTED` | — | Implement embedded pure-Java H2 default database + FleetStore persistence abstraction alongside optional PostgreSQL Enterprise HA backend, plus per-tenant rate limiter and audit API. |
 | `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `IMPLEMENTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `IN PROGRESS` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |
@@ -112,7 +113,6 @@
 | `OV-INSTALL-005` | 2 | Installer | shared | P0 | 3 | `IMPLEMENTED` | OV-ARCH-001 | Explicitly separate dev app-image launcher (-Format app-image) and portable bundle from real Windows EXE/MSI installers; forbid silent fallback. |
 | `OV-INSTALL-006` | 2 | Installer | shared | P0 | 10 | `IMPLEMENTED` | OV-JDK-008, OV-INSTALL-002, OV-INSTALL-005 | Real offline Windows EXE installer bootstrapper (WiX Burn) bundling selected app JDK, private mgmt runtime, platform modules, and Studio. |
 | `OV-INSTALL-007` | 2 | Installer | shared | P1 | 6 | `IN PROGRESS` | OV-INSTALL-002, OV-INSTALL-003 | Qualify side-by-side OpenVeyra 8, 17, and 21 installed concurrently with isolated dirs, ports, services, upgrades, and uninstalls. |
-| `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `IMPLEMENTED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 | `OV-CLI-001` | 2 | OpenVeyra Runtime | Community | P0 | 6 | `IMPLEMENTED` | OV-JDK-009 | Minimal optional openveyra CLI with real live MXBean/jcmd diagnostics, OSV-separated scan, live optimize, explicit runtime identity, and manage subcommands. |
 | `OV-SENTINEL-003` | 4 | OpenVeyra Sentinel | Community | P0 | 12 | `IN PROGRESS` | OV-SENTINEL-002 | Implement working Windows AppContainer/restricted-token provisioning and Linux namespace/seccomp execution tests proving permitted + prohibited isolation. |
 | `OV-VAULT-002` | 4 | OpenVeyra Vault | Community | P0 | 4 | `IMPLEMENTED` | OV-VAULT-001 | Real Windows DPAPI CurrentUser master-key wrap/unwrap storing only encrypted DPAPI blob on disk with owner-only ACLs. |

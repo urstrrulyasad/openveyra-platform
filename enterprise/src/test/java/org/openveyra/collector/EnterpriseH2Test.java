@@ -161,6 +161,52 @@ class EnterpriseH2Test {
     }
 
     @Test
+    void concurrentTransactionalH2IngestionEnforcesCapsAndRollsBackFailedAudit() throws Exception {
+        JdbcDataSource ds = h2(temp.resolve("concurrent-transactional"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        JdbcTemplate db = new JdbcTemplate(ds);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+        JdbcFleetStore store = new JdbcFleetStore(db, tx, false, 120_000L, 2, 3, 8);
+        long now = System.currentTimeMillis();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+        try {
+            for (int i = 0; i < 8; i++) {
+                String tenant = i < 4 ? "alpha" : "beta";
+                String id = UUID.randomUUID().toString();
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    int accepted = 0;
+                    for (int attempt = 0; attempt < 10; attempt++)
+                        if (store.save(tenant, sample(id, now + attempt))) accepted++;
+                    return accepted;
+                }));
+            }
+            start.countDown();
+            int accepted = 0;
+            for (var f : futures) accepted += f.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(40, accepted);
+        } finally {
+            pool.shutdownNow();
+        }
+        for (String tenant : java.util.List.of("alpha", "beta")) {
+            assertEquals(2L, db.queryForObject("SELECT COUNT(DISTINCT instance_id) FROM telemetry_sample WHERE tenant_id=?", Long.class, tenant));
+            assertEquals(6L, db.queryForObject("SELECT COUNT(*) FROM telemetry_sample WHERE tenant_id=?", Long.class, tenant));
+            assertEquals(8L, db.queryForObject("SELECT COUNT(*) FROM telemetry_audit WHERE tenant_id=?", Long.class, tenant));
+        }
+        // Induce a database-side failure after the telemetry insert. The
+        // actual application transaction must roll back both changes.
+        db.execute("ALTER TABLE telemetry_audit ADD CONSTRAINT reject_fixture CHECK (tenant_id <> 'rollback-fixture')");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> store.save("rollback-fixture", sample(UUID.randomUUID().toString(), now)));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM telemetry_sample WHERE tenant_id='rollback-fixture'", Long.class));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM telemetry_audit WHERE tenant_id='rollback-fixture'", Long.class));
+        assertEquals(12L, db.queryForObject("SELECT COUNT(*) FROM telemetry_sample", Long.class));
+    }
+
+    @Test
     void tenantRateLimiterPreventsNoisyNeighborStarvation() {
         TenantRateLimiter limiter = new TenantRateLimiter(2, 4, 4);
         assertTrue(limiter.permitAt("alpha", 10L));
