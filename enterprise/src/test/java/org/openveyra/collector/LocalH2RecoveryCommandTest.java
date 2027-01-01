@@ -51,6 +51,22 @@ class LocalH2RecoveryCommandTest {
                 key, inputs(pass), out, out));
         assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-verify",snapshot.toString()},
                 key, inputs("wrong-test-passphrase"), out, out));
+        Path scratch = Files.createDirectory(temp.resolve("scratch"));
+        Path keep = Files.writeString(scratch.resolve("keep"), "do not change");
+        Path sourceDb = database.resolveSibling("openveyra.mv.db");
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] original = digest.digest(Files.readAllBytes(sourceDb));
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-check",snapshot.toString(),scratch.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,dbPass), out, out), output.toString());
+        assertTrue(output.toString().contains("No database published"));
+        assertArrayEquals(original,digest.digest(Files.readAllBytes(sourceDb)));
+        try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep),contents.toList()); }
+        assertEquals("do not change",Files.readString(keep));
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-check",snapshot.toString(),scratch.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,"incorrect-password"), out, out));
+        try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep),contents.toList()); }
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-check",snapshot.toString(),snapshot.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,dbPass), out, out));
         assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-restore",snapshot.toString(),restored.toString(),"openveyra",
                 "--db-user","maintenance"}, key, inputs(pass,dbPass), out, out), output.toString());
         var restoredDs = new JdbcDataSource();
@@ -69,6 +85,9 @@ class LocalH2RecoveryCommandTest {
         assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-restore",snapshot.toString(),temp.resolve("tampered").toString(),"openveyra",
                 "--db-user","maintenance"},key,inputs(pass,dbPass),out,out));
         assertFalse(Files.exists(temp.resolve("tampered")));
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-check",snapshot.toString(),scratch.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,dbPass), out, out));
+        try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep),contents.toList()); }
     }
 
     @Test void canonicalizesExistingDatabaseWithoutWeakeningPathChecks() throws Exception {
@@ -124,6 +143,8 @@ class LocalH2RecoveryCommandTest {
         assertEquals(2,LocalH2RecoveryCommand.run(new String[]{"h2-backup",temp.resolve("missing").toString(),temp.resolve("snapshot").toString()},key,noPrompt,out,out));
         assertEquals(2,LocalH2RecoveryCommand.run(new String[]{"h2-backup","db;INIT=bad",temp.resolve("snapshot").toString()},key,noPrompt,out,out));
         assertEquals(2,LocalH2RecoveryCommand.run(new String[]{"h2-verify",temp.resolve("snapshot").toString()},key,null,out,out));
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-check",temp.resolve("snapshot").toString(),
+                temp.resolve("missing-scratch").toString()},key,noPrompt,out,out));
         assertFalse(Files.exists(key));
     }
 }

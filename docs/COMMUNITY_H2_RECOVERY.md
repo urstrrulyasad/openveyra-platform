@@ -15,12 +15,13 @@ or open a network maintenance endpoint.
 ```text
 openveyra manage recovery h2-backup <database-base> <new-snapshot-dir>
 openveyra manage recovery h2-verify <snapshot-dir>
+openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir>
 openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> openveyra
 ```
 
 On Linux use the version-specific command (for example `openveyra-21`).
 A non-default H2 database user can be selected with `--db-user <user>` in
-the backup and restore commands. The database password and recovery passphrase
+the backup, check and restore commands. The database password and recovery passphrase
 are entered at hidden terminal prompts, not in environment variables, command
 arguments or Studio. Blank database passwords are only appropriate where the
 local installation specifically uses them. No command accepts arbitrary JDBC
@@ -47,6 +48,23 @@ appropriate access controls. Authentication detects tampering, not disclosure.
 The online backup primitive is covered by live H2 integration tests; this CLI
 uses a stopped database, not a remote online backup administration service.
 No crash/power-loss or production disaster-recovery certification is claimed.
+
+## Exercise recovery without publishing a database
+
+`h2-verify` authenticates the manifest and payload digests, but does not
+prove that the H2 ZIP can be opened. Use `h2-check` after taking a trusted
+backup to exercise the same authenticated staging, bounded ZIP extraction,
+H2 credential validation and read-only schema checks as restore.
+Choose an existing protected scratch directory outside the snapshot;
+allow space for the staged archive and expanded database. The operation
+does not open the original database or publish any database, and cleans
+the temporary private workspaces even when verification fails. An abnormal
+termination or filesystem cleanup failure can leave private staging data;
+inspect and remove the abandoned workspace only after the process is stopped.
+No arbitrary SQL or JDBC URL is accepted. Do not open snapshots from
+untrusted database sources, even if authenticated locally. Successful
+checks do not certify every stored record, application readiness, or
+compatibility with future H2 versions.
 
 ## Change the local backup passphrase
 

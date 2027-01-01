@@ -62,17 +62,35 @@ final class H2BackupService {
 
     static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey,
                                     String dbUser, String dbPassword) throws IOException, SQLException {
+        recover(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, true);
+    }
+
+    /** Exercise the exact authenticated extraction and offline schema check; publish nothing. */
+    static void checkOnlineBackup(Path snapshotDir, Path workDir, SecretKey macKey,
+                                  String dbUser, String dbPassword) throws IOException, SQLException {
+        Path root = workDir.toAbsolutePath().normalize();
+        if (!Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || !root.toRealPath().equals(root.toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                || root.toRealPath().startsWith(snapshotDir.toRealPath()))
+            throw new SecurityException("Expected existing private scratch directory outside snapshot");
+        recover(snapshotDir, root, "openveyra-check", macKey, dbUser, dbPassword, false);
+    }
+
+    private static void recover(Path snapshotDir, Path destination, String dbName, SecretKey macKey,
+                                String dbUser, String dbPassword, boolean publish) throws IOException, SQLException {
         requireKey(macKey);
         if (dbUser == null || !dbUser.matches("[a-zA-Z0-9_.-]{1,64}") || dbPassword == null
                 || dbPassword.length() > 4096) throw new SecurityException("Invalid database credentials");
         if (dbName == null || !dbName.matches("[a-zA-Z0-9_-]{1,80}"))
             throw new SecurityException("Invalid database base name");
-        Path target = targetDbDir.toAbsolutePath().normalize();
-        if (target.getParent() == null || Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        Path target = destination.toAbsolutePath().normalize();
+        if (publish && (target.getParent() == null || Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)))
             throw new SecurityException("Restore destination must be new and offline");
-        if (target.toString().contains(";"))
+        Path parent = publish ? target.getParent() : target;
+        if (target.toString().contains(";") || parent.toString().startsWith("\\")
+                || parent.toString().chars().anyMatch(c -> c < 32))
             throw new SecurityException("Invalid database path");
-        Path workspace = RecoveryManager.createPrivateWorkspace(target.getParent());
+        Path workspace = RecoveryManager.createPrivateWorkspace(parent);
         Path database = null;
         try {
             Path verified = workspace.resolve("verified");
@@ -81,17 +99,21 @@ final class H2BackupService {
                 if (!files.map(p -> p.getFileName().toString()).toList().equals(List.of(BACKUP_ZIP)))
                     throw new SecurityException("Expected exactly one authenticated H2 backup ZIP");
             }
-            database = RecoveryManager.createPrivateWorkspace(target.getParent());
+            database = RecoveryManager.createPrivateWorkspace(parent);
+            Path real = database.toRealPath();
+            if (real.toString().contains(";") || real.toString().startsWith("\\")
+                    || real.toString().chars().anyMatch(c -> c < 32))
+                throw new SecurityException("Invalid canonical database path");
             Path dbFile = database.resolve(dbName + ".mv.db");
             extractSingleMvStore(verified.resolve(BACKUP_ZIP), dbFile);
             FileVaultStore.restrictOwnerOnly(dbFile);
             // IFEXISTS prevents a malformed archive from being accepted as a newly created empty database.
-            String url = "jdbc:h2:file:" + database.resolve(dbName)
+            String url = "jdbc:h2:file:" + real.resolve(dbName)
                     + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r";
             try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
                 verifyOpenVeyraSchema(conn);
             }
-            RecoveryManager.publishNewDirectory(database, target);
+            if (publish) RecoveryManager.publishNewDirectory(database, target);
         } finally {
             try {
                 if (database != null) deleteWorkspace(database);
@@ -136,10 +158,30 @@ final class H2BackupService {
     }
 
     private static void verifyOpenVeyraSchema(Connection connection) throws SQLException {
-        try (Statement statement = connection.createStatement()) {
-            statement.executeQuery("SELECT tenant_id, instance_id, payload FROM telemetry_sample WHERE 1=0").close();
-            statement.executeQuery("SELECT tenant_id, role_name, action FROM telemetry_audit WHERE 1=0").close();
+        requireTable(connection, "TELEMETRY_SAMPLE",
+                java.util.Set.of("SEQ", "TENANT_ID", "INSTANCE_ID", "RECEIVED_MS", "PAYLOAD"));
+        requireTable(connection, "TELEMETRY_AUDIT",
+                java.util.Set.of("SEQ", "TENANT_ID", "OCCURRED_MS", "ROLE_NAME", "ACTION", "INSTANCE_ID"));
+    }
+
+    private static void requireTable(Connection connection, String table, java.util.Set<String> required)
+            throws SQLException {
+        // Metadata checks do not evaluate expressions or views in the restored database.
+        var metadata = connection.getMetaData();
+        String pattern = table.replace("_", metadata.getSearchStringEscape() + "_");
+        try (var tables = metadata.getTables(null, "PUBLIC", pattern, new String[]{"BASE TABLE"})) {
+            if (!tables.next() || !table.equals(tables.getString("TABLE_NAME"))
+                    || !"PUBLIC".equals(tables.getString("TABLE_SCHEM")) || tables.next())
+                throw new SQLException("Expected OpenVeyra base table");
         }
+        var columns = new java.util.HashSet<String>();
+        try (var rows = metadata.getColumns(null, "PUBLIC", pattern, null)) {
+            while (rows.next()) {
+                if (table.equals(rows.getString("TABLE_NAME")) && "PUBLIC".equals(rows.getString("TABLE_SCHEM")))
+                    columns.add(rows.getString("COLUMN_NAME"));
+            }
+        }
+        if (!columns.containsAll(required)) throw new SQLException("OpenVeyra schema incomplete");
     }
 
     private static void requireKey(SecretKey key) {
