@@ -80,7 +80,7 @@ public final class OpenVeyraCli {
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
-        out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
+        out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --reviews, --target-jdk)");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
@@ -339,7 +339,7 @@ public final class OpenVeyraCli {
     private static int handleScan(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String file = optionValue(args, "--file", args.length >= 2 && !args[1].startsWith("--") ? args[1] : null);
         if (file == null || file.isBlank()) {
-            err.println("Usage: openveyra scan --file <application.jar> [--osv-db <osv.json>] [--target-jdk 8|11|17|21|25] [--json]");
+            err.println("Usage: openveyra scan --file <application.jar> [--osv-db <osv.json>] [--reviews <reviews.json>] [--target-jdk 8|11|17|21|25] [--json]");
             return 1;
         }
         String targetRaw = optionValue(args, "--target-jdk", null);
@@ -368,7 +368,16 @@ public final class OpenVeyraCli {
             err.println("Supply an offline advisory JSON file after --osv-db.");
             return 2;
         }
+        String reviewFile = optionValue(args, "--reviews", null);
+        long reviewFlags = java.util.Arrays.stream(args).filter("--reviews"::equals).count();
+        if (reviewFlags > 1 || reviewFlags == 1 && (osvDbPath == null || reviewFile == null
+                || reviewFile.isBlank() || reviewFile.startsWith("--"))) {
+            err.println("Supply one offline review JSON file after --reviews, with --osv-db.");
+            return 2;
+        }
         OfflineOsvScanner.Result result = null;
+        String advisoryReview = "null";
+        boolean reviewInputInvalid = false;
         if (osvDbPath != null) {
             try {
                 result = OfflineOsvScanner.scan(bom, Path.of(osvDbPath));
@@ -378,24 +387,34 @@ public final class OpenVeyraCli {
             }
         }
         boolean evaluated = result != null;
+        if (evaluated) {
+            var reviewDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+            try {
+                advisoryReview = AdvisoryReview.report(result, reviewFile == null ? null : Path.of(reviewFile), reviewDate);
+            } catch (java.io.IOException | IllegalArgumentException e) {
+                err.println("Offline review annotations refused: " + e.getMessage());
+                reviewInputInvalid = true;
+                advisoryReview = AdvisoryReview.report(result, null, reviewDate);
+            }
+        }
         List<String> findings = evaluated ? result.findings() : List.of();
         List<String> reviews = evaluated ? result.requiresReview() : List.of();
         boolean complete = evaluated && result.coverageComplete() && bom.warnings().isEmpty();
         String note = evaluated
-                ? "Offline supplied dataset only; unmatched does not imply safe. Inventory is not runtime reachability."
+                ? "Offline supplied dataset only; authenticity and currency not verified. Unmatched does not imply safe. Inventory is not runtime reachability."
                 : "SBOM inventory only; no offline advisory dataset supplied. Zero findings does not mean zero vulnerabilities.";
         if (json) {
             out.printf("{\"sbomInventory\":%s,\"vulnerabilityScan\":{\"osvDatabaseLoaded\":%s,"
                             + "\"vulnerabilitiesEvaluated\":%s,\"format\":\"%s\",\"advisoryCount\":%d,"
                             + "\"knownCoordinates\":%d,\"unidentifiedComponents\":%d,\"coverageCompleteForSuppliedData\":%s,"
                             + "\"findingsCount\":%d,\"findings\":%s,\"requiresReviewCount\":%d,\"requiresReview\":%s,"
-                            + "\"inventoryWarningCount\":%d,\"note\":\"%s\"},\"dependencyAnalysis\":{"
+                            + "\"inventoryWarningCount\":%d,\"note\":\"%s\",\"reviewInputInvalid\":%s,\"advisoryReview\":%s},\"dependencyAnalysis\":{"
                             + "\"agent\":\"dependency-analysis\",\"knownCoordinates\":%d,\"unidentifiedComponents\":%d,"
                             + "\"versionConflictCount\":%d,\"conflictCoordinates\":%s,\"truncated\":%s},\"migrationAnalysis\":%s}%n",
                     bom.toCycloneDxJson(), evaluated, evaluated, evaluated ? result.format() : "none",
                     evaluated ? result.advisoryCount() : 0, evaluated ? result.knownCoordinates() : 0,
                     evaluated ? result.unidentifiedComponents() : 0, complete,
-                    findings.size(), jsonStrings(findings), reviews.size(), jsonStrings(reviews), bom.warnings().size(), esc(note),
+                    findings.size(), jsonStrings(findings), reviews.size(), jsonStrings(reviews), bom.warnings().size(), esc(note), reviewInputInvalid, advisoryReview,
                     dependency.knownCoordinates(), dependency.unidentifiedComponents(), dependency.conflicts(),
                     jsonStrings(dependency.conflictCoordinates()), dependency.truncated(), migrationJson(migration));
         } else {
@@ -408,6 +427,7 @@ public final class OpenVeyraCli {
             findings.forEach(f -> out.println("  FINDING: " + f));
             reviews.forEach(r -> out.println("  REVIEW: " + r));
             out.println(note);
+            if (evaluated) out.println("Advisory review (VEX status preview): " + advisoryReview);
             out.printf("Dependency analysis: known=%d unidentified=%d version conflicts=%d%n",
                     dependency.knownCoordinates(), dependency.unidentifiedComponents(), dependency.conflicts());
             dependency.conflictCoordinates().forEach(c -> out.println("  VERSION REVIEW: " + c));
@@ -419,7 +439,7 @@ public final class OpenVeyraCli {
             }
         }
         if (!findings.isEmpty() || migration != null && migration.newerHeaders() > 0) return 3;
-        return evaluated && !complete || migration != null && "manual-review-required".equals(migration.outcome()) ? 2 : 0;
+        return reviewInputInvalid || evaluated && !complete || migration != null && "manual-review-required".equals(migration.outcome()) ? 2 : 0;
     }
 
     private static String migrationJson(ArchiveDiagnostics.Migration m) {
