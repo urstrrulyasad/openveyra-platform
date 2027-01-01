@@ -1,10 +1,15 @@
 package org.openveyra.agent;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.management.ObjectName;
+import javax.management.openmbean.CompositeData;
 import javax.net.ssl.SSLContext;
 import java.io.OutputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.BufferPoolMXBean;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.lang.management.RuntimeMXBean;
@@ -19,41 +24,52 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Dependency-free Java 8/11-compatible telemetry agent emitting OpenVeyra v1 JSON samples.
+ * Dependency-free Java 8/11-compatible telemetry agent emitting OpenVeyra v1-v4 JSON samples.
  * Fails open on configuration or transport errors; never logs tokens, URLs, or payloads.
  */
 public final class Java8TelemetryAgent {
-    private static final AtomicLong SENT_COUNT = new AtomicLong();
-    private static final AtomicLong FAILURE_COUNT = new AtomicLong();
-    private static final AtomicInteger LAST_STATUS = new AtomicInteger();
-    private static final AtomicLong LAST_SUCCESS_MS = new AtomicLong();
+    /** One coherent snapshot, also available to Java 8/11 monitoring clients. */
+    public static final class Health {
+        private final long sentCount, failureCount, lastSuccessEpochMs;
+        private final int lastStatusCode;
+
+        private Health(long sentCount, long failureCount, int lastStatusCode, long lastSuccessEpochMs) {
+            this.sentCount = sentCount;
+            this.failureCount = failureCount;
+            this.lastStatusCode = lastStatusCode;
+            this.lastSuccessEpochMs = lastSuccessEpochMs;
+        }
+
+        public long sentCount() { return sentCount; }
+        public long failureCount() { return failureCount; }
+        public int lastStatusCode() { return lastStatusCode; }
+        public long lastSuccessEpochMs() { return lastSuccessEpochMs; }
+    }
+
+    private static final AtomicReference<Health> HEALTH =
+            new AtomicReference<Health>(new Health(0, 0, 0, 0));
 
     private Java8TelemetryAgent() {}
 
-    public static long sentCount() { return SENT_COUNT.get(); }
-    public static long failureCount() { return FAILURE_COUNT.get(); }
-    public static int lastStatusCode() { return LAST_STATUS.get(); }
-    public static long lastSuccessEpochMs() { return LAST_SUCCESS_MS.get(); }
+    public static Health health() { return HEALTH.get(); }
+    public static long sentCount() { return health().sentCount(); }
+    public static long failureCount() { return health().failureCount(); }
+    public static int lastStatusCode() { return health().lastStatusCode(); }
+    public static long lastSuccessEpochMs() { return health().lastSuccessEpochMs(); }
 
-    static void recordOutcome(int status, long nowMs) {
-        LAST_STATUS.set(status);
-        if (status >= 200 && status < 300) {
-            SENT_COUNT.incrementAndGet();
-            LAST_SUCCESS_MS.set(nowMs);
-        } else {
-            FAILURE_COUNT.incrementAndGet();
-        }
+    static void recordOutcome(final int status, final long nowMs) {
+        final boolean success = status >= 200 && status < 300;
+        HEALTH.updateAndGet(previous -> new Health(
+                previous.sentCount() + (success ? 1 : 0),
+                previous.failureCount() + (success ? 0 : 1),
+                status, success ? Math.max(previous.lastSuccessEpochMs(), nowMs) : previous.lastSuccessEpochMs()));
     }
 
     static void resetCountersForTest() {
-        SENT_COUNT.set(0);
-        FAILURE_COUNT.set(0);
-        LAST_STATUS.set(0);
-        LAST_SUCCESS_MS.set(0);
+        HEALTH.set(new Health(0, 0, 0, 0));
     }
 
     public static void premain(String args, Instrumentation instrumentation) {
@@ -187,7 +203,10 @@ public final class Java8TelemetryAgent {
         if (ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean) {
             cpuNanos = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getProcessCpuTime();
         }
-        return "{\"schemaVersion\":1,\"instanceId\":\"" + id +
+        // Preserve strict v1 defaults and the modern opt-in schema selection.
+        String operations = operationMetrics(), memory = memoryPoolMetrics();
+        int schemaVersion = memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4);
+        return "{\"schemaVersion\":" + schemaVersion + ",\"instanceId\":\"" + id +
                 "\",\"timestampEpochMs\":" + System.currentTimeMillis() +
                 ",\"uptimeMs\":" + runtime.getUptime() +
                 ",\"heapUsedBytes\":" + heap.getUsed() +
@@ -196,7 +215,82 @@ public final class Java8TelemetryAgent {
                 ",\"liveThreads\":" + threads.getThreadCount() +
                 ",\"gcCollections\":" + gcCount +
                 ",\"gcCollectionTimeMs\":" + gcMillis +
-                ",\"processCpuTimeNs\":" + cpuNanos + "}";
+                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + "}";
+    }
+
+    static String memoryPoolMetrics() {
+        try {
+            if (!Boolean.getBoolean("openveyra.observe.memory.enabled")) return "";
+            MemoryUsage nonHeap = ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();
+            MemoryUsage metaspace = null;
+            for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+                if ("Metaspace".equals(pool.getName()) && pool.getType() == MemoryType.NON_HEAP) {
+                    metaspace = pool.getUsage();
+                    break;
+                }
+            }
+            long directUsed = -1, directCapacity = -1, directCount = -1;
+            for (BufferPoolMXBean pool : ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)) {
+                if ("direct".equals(pool.getName())) {
+                    directUsed = boundedMetric(pool.getMemoryUsed());
+                    directCapacity = boundedMetric(pool.getTotalCapacity());
+                    directCount = boundedMetric(pool.getCount());
+                    break;
+                }
+            }
+            return memoryUsage("nonHeap", nonHeap) + memoryUsage("metaspace", metaspace)
+                    + ",\"directBufferUsedBytes\":" + directUsed
+                    + ",\"directBufferCapacityBytes\":" + directCapacity
+                    + ",\"directBufferCount\":" + directCount;
+        } catch (Exception | LinkageError ignored) {
+            return "";
+        }
+    }
+
+    private static String memoryUsage(String prefix, MemoryUsage usage) {
+        long used = usage == null ? -1 : boundedMetric(usage.getUsed());
+        long committed = usage == null ? -1 : boundedMetric(usage.getCommitted());
+        long max = usage == null ? -1 : boundedMetric(usage.getMax());
+        if (used < 0 || committed < used) { used = -1; committed = -1; max = -1; }
+        if (max >= 0 && max < committed) max = -1;
+        return ",\"" + prefix + "UsedBytes\":" + used
+                + ",\"" + prefix + "CommittedBytes\":" + committed
+                + ",\"" + prefix + "MaxBytes\":" + max;
+    }
+
+    private static long boundedMetric(long value) {
+        return value >= 0 && value <= 9_007_199_254_740_991L ? value : -1;
+    }
+
+    // Same exact numeric MBean contract as the modern agent. The legacy
+    // application must opt in and supply the compatible local MBean itself.
+    static String operationMetrics() {
+        try {
+            if (!Boolean.getBoolean("openveyra.observe.enabled")) return "";
+            javax.management.MBeanServer server = ManagementFactory.getPlatformMBeanServer();
+            ObjectName name = new ObjectName("org.openveyra.observe:type=Runtime");
+            if (!server.isRegistered(name)) return "";
+            Object attribute = server.getAttribute(name, "Snapshot");
+            if (!(attribute instanceof CompositeData)) return "";
+            CompositeData data = (CompositeData) attribute;
+            String[] prefixes = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
+            String[] suffixes = {"Count", "Errors", "TotalMicros", "MaxMicros",
+                    "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
+            if (data.getCompositeType().keySet().size() != prefixes.length * suffixes.length) return "";
+            StringBuilder result = new StringBuilder();
+            for (String prefix : prefixes) {
+                for (String suffix : suffixes) {
+                    String key = prefix + suffix;
+                    Object raw = data.get(key);
+                    if (!(raw instanceof Long)) return "";
+                    long n = ((Long) raw).longValue();
+                    if (n < 0 || n > 9_007_199_254_740_991L) return "";
+                    result.append(",\"").append(key).append("\":").append(n);
+                }
+            }
+            return result.toString();
+        } catch (Exception | LinkageError ignored) {
+            return "";
+        }
     }
 }
-

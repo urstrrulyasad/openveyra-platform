@@ -39,6 +39,7 @@ jobs:
           PROBE=org.openveyra.agent.LegacyShieldProbe
           unset OPENVEYRA_ENDPOINT OPENVEYRA_TOKEN JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
           "$JAVA" -version
+          "$JAVA" -javaagent:"$AGENT" -cp "$CP" org.openveyra.agent.LegacyOptionalMetricsSmoke
           "$JAVA" -javaagent:"$AGENT" -cp "$CP" "$PROBE" off
           "$JAVA" -javaagent:"$AGENT"=shield=protect -cp "$CP" "$PROBE" protect
           # Existing global filter and invalid opt-in must not silently allow

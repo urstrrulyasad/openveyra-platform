@@ -24,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class Java8TelemetryAgentTest {
     @Test
+    void optionalMetricsAndCoherentHealth() throws Exception {
+        LegacyOptionalMetricsSmoke.exercise();
+    }
+
+    @Test
     void validatesLoopbackAndHttpsEndpoints() {
         assertTrue(Java8TelemetryAgent.validEndpoint(URI.create("https://collector.example/api/v1/metrics")));
         assertTrue(Java8TelemetryAgent.validEndpoint(URI.create("http://127.0.0.1:8080/api/v1/metrics")));

@@ -206,7 +206,8 @@ class Smoke {
         env.update(OPENVEYRA_ENDPOINT=f"http://127.0.0.1:{args.port}/api/v1/metrics",
                    OPENVEYRA_TOKEN=ingest, OPENVEYRA_INTERVAL_SECONDS="1")
         command([javac, source], env=env)
-        target = subprocess.Popen([str(java), "-javaagent:" + str(agent), "-cp", str(work),
+        target = subprocess.Popen([str(java), "-Dopenveyra.observe.memory.enabled=true",
+                                   "-javaagent:" + str(agent), "-cp", str(work),
                                    "Smoke", str(args.major)], env=env, stdin=subprocess.PIPE,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -223,6 +224,11 @@ class Smoke {
                 time.sleep(1)
             require(latest is not None and latest["heapUsedBytes"] >= 0 and latest["liveThreads"] > 0,
                     "No real JVM telemetry reached embedded H2")
+            require(latest["schemaVersion"] == 3 and latest["nonHeapUsedBytes"] >= 0
+                    and latest["nonHeapCommittedBytes"] >= latest["nonHeapUsedBytes"]
+                    and latest["directBufferUsedBytes"] >= 0 and latest["directBufferCapacityBytes"] >= 0
+                    and latest["directBufferCount"] >= 0 and latest["metaspaceUsedBytes"] >= 0,
+                    "Optional real memory-pool telemetry did not reach embedded H2")
             diagnosis = json.loads(command(cli + ["diagnose", "--pid", str(target.pid), "--json"]))
             require(diagnosis["source"] == "jcmd" and diagnosis["targetPid"] == target.pid
                     and diagnosis["vmVersion"] and not diagnosis["syncAi"],
