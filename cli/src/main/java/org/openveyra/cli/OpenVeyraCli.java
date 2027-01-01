@@ -51,7 +51,7 @@ public final class OpenVeyraCli {
                 case "diagnose" -> handleDiagnose(args, json, out, err);
                 case "scan" -> handleScan(args, json, out, err);
                 case "inventory" -> RuntimeInventoryCommand.run(args, out, err);
-                case "optimize" -> handleOptimize(args, json, out);
+                case "optimize" -> OptimizeCommand.run(args, out, err);
                 case "update" -> handleUpdate(args, json, out, err);
                 case "doctor" -> handleDoctor(manager, json, out);
                 case "manage" -> handleManage(manager, args, json, out, err);
@@ -85,7 +85,7 @@ public final class OpenVeyraCli {
         out.println("       --osv-signature <raw-signature> --osv-key <trusted-public.der>  Verify signed feed");
         out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
-        out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
+        out.println("  optimize [--self | --instance <uuid> --port <loopback-port>] [--json]   Read-only advice");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
         out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");
@@ -483,42 +483,6 @@ public final class OpenVeyraCli {
     private static String jsonStrings(List<String> values) {
         return values.stream().map(v -> "\"" + esc(v) + "\"")
                 .collect(java.util.stream.Collectors.joining(",", "[", "]"));
-    }
-
-    private static int handleOptimize(String[] args, boolean json, java.io.PrintStream out) {
-        MemoryMXBean mem = ManagementFactory.getMemoryMXBean();
-        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
-        RuntimeMXBean rt = ManagementFactory.getRuntimeMXBean();
-        OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
-        long gcTimeMs = 0;
-        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
-            long t = gc.getCollectionTime();
-            if (t > 0) gcTimeMs += t;
-        }
-        long used = mem.getHeapMemoryUsage().getUsed();
-        long max = Math.max(1L, mem.getHeapMemoryUsage().getMax());
-        double heapPct = Math.round((used * 1000.0) / max) / 10.0;
-        long uptime = Math.max(1L, rt.getUptime());
-        double gcPct = Math.round((gcTimeMs * 1000.0) / uptime) / 10.0;
-        int procs = os.getAvailableProcessors();
-        int liveThreads = threads.getThreadCount();
-        String advice;
-        if (gcPct >= 5.0) {
-            advice = "Measured GC time ratio is elevated (" + gcPct + "%); evaluate heap sizing and GenZGC (JDK 21+) with repeatable JMH benchmarks.";
-        } else if (heapPct >= 80.0) {
-            advice = "Measured heap occupancy is high (" + heapPct + "%); review allocation rate and right-size -Xmx after load testing.";
-        } else {
-            advice = "Measured heap (" + heapPct + "%) and GC time (" + gcPct + "%) are within healthy baseline; validate any flag change with JMH before applying.";
-        }
-        if (json) {
-            out.printf("{\"source\":\"mxbean-live\",\"autoMutation\":false,\"measured\":{\"heapUsedPct\":%.1f,\"gcTimePct\":%.1f,\"liveThreads\":%d,\"processors\":%d},\"recommendation\":\"%s\"}%n",
-                    heapPct, gcPct, liveThreads, procs, esc(advice));
-        } else {
-            out.printf("Measured heap / GC : %.1f%% / %.1f%% (threads=%d, cpus=%d)%n", heapPct, gcPct, liveThreads, procs);
-            out.println("Auto-mutation      : disabled (requires authorization)");
-            out.println("Recommendation     : " + advice);
-        }
-        return 0;
     }
 
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {

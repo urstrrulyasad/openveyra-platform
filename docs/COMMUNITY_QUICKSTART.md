@@ -109,7 +109,7 @@ No separate install, discover or Java-download command is required.
 | `studio` | Open the management console |
 | `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
 | `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
-| `optimize` | Advisory tuning based on live CLI JVM measurements; never changes application settings automatically |
+| `optimize` | Advisory tuning for the CLI JVM by default; explicitly select an observed JVM with --instance and --port |
 | `update state init/status/revoke` | Provision, inspect and permanently revoke keys in a protected local state file (never reset or activate). |
 | `jdk list` | Enumerate local application JDK metadata, including side-by-side OpenVeyra installations. |
 | `jdk home` / `jdk run -- ...` | Resolve the selected JDK and explicitly run its Java executable; no machine-wide PATH change. |
@@ -185,3 +185,23 @@ for that invocation only. The root is not persisted. No Java process is
 launched by these metadata checks. The separate jdk run command probes the
 selected binary before running it. These commands never change OS PATH,
 system alternatives or JAVA_HOME.
+
+### Optimize a selected monitored JVM
+
+`openveyra optimize --self --json` describes only the local CLI JVM.
+To review a monitored application, use its instance UUID from Studio and
+the configured loopback collector port:
+
+    openveyra optimize --instance INSTANCE_UUID --port 8080 --json
+
+The command prompts for the collector's read token without echoing it. It
+uses only the selected latest retained sample from the authenticated local
+inventory, rejects missing or malformed targets (no fallback to self), and
+does not follow redirects or proxies. Replace the placeholder with the exact
+UUID and adjust the port for your installation. Stale samples older than
+15 minutes, duplicate selected instances, and oversized inventory responses
+are refused. GC percentage is cumulative GC time divided by JVM uptime,
+not an interval or exact pause measurement. Unknown heap maximum or zero
+uptime produces unavailable/null ratios. Collector samples cannot establish
+CPU count or actual JDK flag compatibility; advice is for operator review
+only. Neither mode changes any settings.
