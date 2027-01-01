@@ -22,3 +22,5 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .schedule fieldset{min-width:0;margin:12px 0;border:1px solid #526675;overflow-wrap:anywhere}
 .schedule input[type=checkbox]{width:auto;margin-right:10px;accent-color:#85d9bb}
 .schedule input[type=number]{max-width:160px}.schedule button{display:block;margin:15px 0}
+.audit-filters{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+.audit-filters select{width:100%}

@@ -155,3 +155,25 @@ test('schedule export contains only bounded declarative fields and built-in agen
  assert.throws(()=>encodeSchedule(15,'parallel',['gc-analysis'],'ALWAYS',['shell']));
  assert.throws(()=>encodeSchedule(15,'parallel',['gc-analysis'],'UNSUPPORTED',['gc-analysis']));
 });
+
+import {auditEvents,filterEvents,exportAudit,review} from '../src/policy-review.ts';
+test('audit filters project only approved fields; export omits runtime IDs',()=>{
+ const event={occurredMs:1000,role:'INGEST',action:'sample',instanceId:sample.instanceId,other:'never-export'};
+ const events=auditEvents({events:[event,{...event,role:'READ',action:'inventory',instanceId:null}]});
+ assert.equal(filterEvents(events,'INGEST','sample','000001').length,1);
+ assert.equal(filterEvents(events,'READ','','000001').length,0);
+ assert.equal(filterEvents(events,'','inventory','').length,1);
+ assert.equal(filterEvents(events,'','','').length,2);
+ const text=exportAudit(events);
+ assert.equal(text.includes(sample.instanceId),false);assert.equal(text.includes('never-export'),false);
+ assert.deepEqual(JSON.parse(text).events[0],{occurredMs:1000,role:'INGEST',action:'sample'});
+ for(const invalid of [{occurredMs:0},{occurredMs:1e20},{role:'READ\n'},{action:'bad action'},{instanceId:'not-a-uuid'}])
+  assert.throws(()=>auditEvents({events:[{...event,...invalid}]}));
+ assert.throws(()=>auditEvents({events:Array(101).fill(event)}));
+});
+test('missing policy data is unknown rather than a match',()=>{
+ assert.ok(review(null,null,null,null).every(x=>x.result==='Unknown'));
+ const result=review(null,{killSwitchActive:false,bankingMode:false,auditEntries:0,auditHeadHash:'0'.repeat(64),auditIntegrityOk:true},null,null);
+ assert.equal(result[0].result,'Review');
+ assert.equal(result[1].result,'Unknown');
+});
