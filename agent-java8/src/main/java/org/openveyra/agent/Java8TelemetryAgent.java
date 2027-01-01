@@ -263,33 +263,16 @@ public final class Java8TelemetryAgent {
         return value >= 0 && value <= 9_007_199_254_740_991L ? value : -1;
     }
 
-    // Same exact numeric MBean contract as the modern agent. The legacy
-    // application must opt in and supply the compatible local MBean itself.
+    // Existing local MBeans take precedence over the optional application hooks.
     static String operationMetrics() {
         try {
             if (!Boolean.getBoolean("openveyra.observe.enabled")) return "";
             javax.management.MBeanServer server = ManagementFactory.getPlatformMBeanServer();
             ObjectName name = new ObjectName("org.openveyra.observe:type=Runtime");
-            if (!server.isRegistered(name)) return "";
+            if (!server.isRegistered(name)) return LegacyOperations.encode(null);
             Object attribute = server.getAttribute(name, "Snapshot");
             if (!(attribute instanceof CompositeData)) return "";
-            CompositeData data = (CompositeData) attribute;
-            String[] prefixes = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
-            String[] suffixes = {"Count", "Errors", "TotalMicros", "MaxMicros",
-                    "Le1ms", "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
-            if (data.getCompositeType().keySet().size() != prefixes.length * suffixes.length) return "";
-            StringBuilder result = new StringBuilder();
-            for (String prefix : prefixes) {
-                for (String suffix : suffixes) {
-                    String key = prefix + suffix;
-                    Object raw = data.get(key);
-                    if (!(raw instanceof Long)) return "";
-                    long n = ((Long) raw).longValue();
-                    if (n < 0 || n > 9_007_199_254_740_991L) return "";
-                    result.append(",\"").append(key).append("\":").append(n);
-                }
-            }
-            return result.toString();
+            return LegacyOperations.encode((CompositeData) attribute);
         } catch (Exception | LinkageError ignored) {
             return "";
         }
