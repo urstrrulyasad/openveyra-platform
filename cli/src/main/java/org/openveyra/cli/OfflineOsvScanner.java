@@ -31,6 +31,17 @@ final class OfflineOsvScanner {
 
     static Result scan(SbomScanner.Bom bom, Path file) throws IOException {
         Object raw = BoundedJson.read(file);
+        if (raw instanceof Map<?, ?> root && root.containsKey("vulns")
+                && (root.containsKey("format") || root.containsKey("issuedAt") || root.containsKey("expiresAt")))
+            throw new IOException("Signed feed envelope requires explicit signature and key.");
+        return evaluate(bom, raw);
+    }
+
+    static Result signed(SbomScanner.Bom bom, Path file, Path signature, Path key) throws IOException {
+        return evaluate(bom, SignedAdvisoryFeed.verify(file, signature, key, java.time.Instant.now()));
+    }
+
+    private static Result evaluate(SbomScanner.Bom bom, Object raw) throws IOException {
         Map<String, List<Affected>> index = new LinkedHashMap<>();
         Map<String, String> exactMap = null;
         int advisoryCount = 0;
