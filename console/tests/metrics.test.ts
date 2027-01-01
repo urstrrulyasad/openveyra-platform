@@ -87,3 +87,28 @@ test('counter resets, unavailable values and out-of-order intervals are not conv
  assert.deepEqual(intervalTrends({latest:after,history:[after,before]}),[]);
  assert.deepEqual(intervalTrends({latest:after,history:[before,{...after,instanceId:'different'}]}),[]);
 });
+
+import {decodeArchiveReport} from '../src/archive-report.ts';
+const inventoryReport={
+ sbomInventory:{bomFormat:'CycloneDX',specVersion:'1.5',version:1,components:[{type:'library',name:'demo',group:'example',version:'1.0'}]},
+ vulnerabilityScan:{osvDatabaseLoaded:false,vulnerabilitiesEvaluated:false,advisoryCount:0,coverageCompleteForSuppliedData:false,
+  findingsCount:0,findings:[],requiresReviewCount:0,requiresReview:[],inventoryWarningCount:0},
+ dependencyAnalysis:{agent:'dependency-analysis',knownCoordinates:1,unidentifiedComponents:0,versionConflictCount:0,conflictCoordinates:[],truncated:false},
+ migrationAnalysis:{evaluated:false}
+};
+test('archive viewer distinguishes inventory only from evaluated vulnerabilities',()=>{
+ const result=decodeArchiveReport(JSON.stringify(inventoryReport));
+ assert.equal(result.componentCount,1);assert.equal(result.evaluated,false);assert.equal(result.coverageComplete,false);
+ const evaluated={...inventoryReport,vulnerabilityScan:{...inventoryReport.vulnerabilityScan,
+   osvDatabaseLoaded:true,vulnerabilitiesEvaluated:true,advisoryCount:1,findingsCount:1,findings:['TEST-VULN: example:demo']}};
+ assert.deepEqual(decodeArchiveReport(JSON.stringify(evaluated)).findings,['TEST-VULN: example:demo']);
+});
+test('archive viewer rejects inconsistent counts and claims of certified migration',()=>{
+ const scan=inventoryReport.vulnerabilityScan;
+ for(const v of [
+  {...inventoryReport,vulnerabilityScan:{...scan,coverageCompleteForSuppliedData:true}},
+  {...inventoryReport,vulnerabilityScan:{...scan,findingsCount:1}},
+  {...inventoryReport,dependencyAnalysis:{...inventoryReport.dependencyAnalysis,knownCoordinates:2}},
+  {...inventoryReport,migrationAnalysis:{evaluated:true,agent:'java-migration',compatibilityCertified:true}},
+ ])assert.throws(()=>decodeArchiveReport(JSON.stringify(v)));
+});
