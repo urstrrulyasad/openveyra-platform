@@ -167,6 +167,25 @@ An expired or revoked recovery key needs independent operator intervention.
 Never use this to reset the floor. Recovery is not protection from disk
 failure or a hostile root user.
 
+#### Collector identity and embedded database history
+
+Use packages built with the X-OpenVeyra-Collector-SHA256 DEB control field.
+The signed payload covers this digest. The adapter checks the installed
+collector against the retained DEB, not just its version label. Missing
+metadata is not inferred: keep the original maintenance CLI and signed
+pair for recovery of any earlier pending transaction.
+
+Before committing a replacement, while the service remains offline, the
+adapter compares the two collectors without running either one. The H2
+driver must be byte-identical. Existing numbered H2 SQL migrations must
+retain their names and bytes, starting at V1 without gaps. Only additional
+consecutive versions are accepted. A confirmed mismatch after installation
+causes restoration of the prior signed package before advancing the floor;
+an ambiguous IO failure leaves the marker for explicit recovery. The
+check does not inspect a live database, validate new SQL semantics, authorize
+schema downgrade or cover custom Flyway locations. Verify a backup and
+test the actual data migration separately before service restart.
+
 The separate Windows installer transaction, hardware-backed state, production
 signing and power-loss qualification remain out of scope for this adapter.
 

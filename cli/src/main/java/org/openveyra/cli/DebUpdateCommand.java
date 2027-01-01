@@ -17,6 +17,8 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     private final String name, major;
     private final SignedPackage next, prior;
 
+    private DebUpdateLayout previousLayout;
+
     private DebUpdateCommand(String major, SignedPackage next, SignedPackage prior) {
         this.major = major;
         name = "openveyra-" + major;
@@ -126,27 +128,33 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             throw new SecurityException("Package identity refused");
     }
 
-    private boolean installed(SignedPackage item) throws IOException {
+    private String collectorHash(SignedPackage item) throws IOException {
+        return output("/usr/bin/dpkg-deb", "-f", item.payload().toString(), "X-OpenVeyra-Collector-SHA256");
+    }
+
+    private DebUpdateLayout installed(SignedPackage item) throws IOException {
         String status = output("/usr/bin/dpkg-query", "-W", "-f=${Status}|${Architecture}|${Version}", name);
         if (!status.equals("install ok installed|amd64|" + item.manifest().versionLabel())
-                || !output("/usr/bin/dpkg", "--verify", name).isEmpty()) return false;
+                || !output("/usr/bin/dpkg", "--verify", name).isEmpty()) return null;
         Path base = Path.of("/opt/openveyra/jdk-" + major);
         var metadata = new java.util.Properties();
         try (var in = Files.newInputStream(trusted(base.resolve("openveyra-runtime.properties")))) {
             metadata.load(in);
         }
-        return major.equals(metadata.getProperty("selectedJdkMajor"))
+        if (!(major.equals(metadata.getProperty("selectedJdkMajor"))
                 && item.manifest().versionLabel().equals(metadata.getProperty("packageVersion"))
                 && Files.isExecutable(trusted(base.resolve("app-jdk/bin/java")))
-                && Files.isExecutable(trusted(base.resolve("mgmt-runtime/bin/java")))
-                && Files.size(trusted(base.resolve("bin/openveyra-enterprise.jar"))) > 0;
+                && Files.isExecutable(trusted(base.resolve("mgmt-runtime/bin/java"))))) return null;
+        return DebUpdateLayout.inspect(trusted(base.resolve("bin/openveyra-enterprise.jar")), collectorHash(item));
     }
 
     @Override public void preflight() throws IOException {
         LinuxServiceState.requireOffline(major);
         checkPackage(next);
         checkPackage(prior);
-        if (!installed(prior) || waitFor(command("/usr/bin/dpkg", "--compare-versions",
+        previousLayout = installed(prior);
+        if (previousLayout == null || !collectorHash(next).matches("[a-f0-9]{64}")
+                || waitFor(command("/usr/bin/dpkg", "--compare-versions",
                 next.manifest().versionLabel(), "gt", prior.manifest().versionLabel()).start(), 10) != 0)
             throw new SecurityException("Unexpected version");
     }
@@ -162,15 +170,19 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             LinuxServiceState.requireOffline(major);
             return false;
         }
-        boolean verified = installed(item);
+        var layout = installed(item);
+        boolean verified = layout != null && (item == prior || layout.extendsHistory(previousLayout));
         LinuxServiceState.requireOffline(major);
         return verified;
     }
 
-    @Override public boolean applyAndCheck() throws IOException { return install(next); }
+    @Override public boolean applyAndCheck() throws IOException {
+        if (previousLayout == null) throw new SecurityException("Missing prior database layout");
+        return install(next);
+    }
     @Override public boolean restoreAndCheck() throws IOException { return install(prior); }
     @Override public boolean committedVersionPresent() throws IOException {
-        boolean verified = installed(next);
+        boolean verified = installed(next) != null;
         LinuxServiceState.requireOffline(major);
         return verified;
     }

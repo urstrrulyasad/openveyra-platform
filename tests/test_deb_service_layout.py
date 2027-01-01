@@ -1,4 +1,5 @@
 """Inspect generated DEB control scripts and unit files without installing anything."""
+import hashlib
 import pathlib
 import shlex
 import shutil
@@ -41,6 +42,9 @@ class ServiceLayoutTest(unittest.TestCase):
                 subprocess.run(["dpkg-deb", "-R", str(package), str(dest)], check=True, capture_output=True)
                 actual = subprocess.check_output(["dpkg-deb", "-f", str(package), "Version"], text=True).strip()
                 self.assertEqual(actual, version)
+                expected_hash = hashlib.sha256(b"synthetic, not executable").hexdigest()
+                self.assertEqual(expected_hash, subprocess.check_output(
+                    ["dpkg-deb", "-f", str(package), "X-OpenVeyra-Collector-SHA256"], text=True).strip())
                 self.assertIn(f"packageVersion={version}", (dest / f"opt/openveyra/jdk-{major}/openveyra-runtime.properties").read_text())
                 unit = (dest / f"lib/systemd/system/openveyra-{major}.service").read_text()
                 for expected in (f"User=openveyra-{major}", f"Group=openveyra-{major}", f"OPENVEYRA_PORT={port}",
