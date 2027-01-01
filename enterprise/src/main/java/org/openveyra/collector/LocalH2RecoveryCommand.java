@@ -32,6 +32,7 @@ final class LocalH2RecoveryCommand {
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery change-passphrase");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir>");
+                out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
                 return 0;
             }
@@ -39,7 +40,7 @@ final class LocalH2RecoveryCommand {
                 return ChangePassphrase.run(keyFile, prompt == null ? null : prompt::read, out, err);
             String action = args[0];
             int positional = switch (action) {
-                case "h2-backup" -> 3;
+                case "h2-backup", "h2-check" -> 3;
                 case "h2-verify" -> 2;
                 case "h2-restore" -> 4;
                 default -> throw new IllegalArgumentException("Invalid recovery action");
@@ -56,7 +57,10 @@ final class LocalH2RecoveryCommand {
             phase = "database-path";
             if ("h2-backup".equals(action)) first = existingDatabase(first);
             phase = "destination";
-            if (second != null && Files.exists(second, LinkOption.NOFOLLOW_LINKS))
+            if ("h2-check".equals(action)) {
+                if (!Files.isDirectory(second, LinkOption.NOFOLLOW_LINKS))
+                    throw new SecurityException("Existing private work directory required");
+            } else if (second != null && Files.exists(second, LinkOption.NOFOLLOW_LINKS))
                 throw new SecurityException("Destination already exists");
             if ("h2-restore".equals(action) && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
                 throw new SecurityException("Invalid database name");
@@ -92,6 +96,10 @@ final class LocalH2RecoveryCommand {
                     phase = "authenticated-backup";
                     H2BackupService.createOnlineBackup(new JdbcTemplate(source), second, macKey);
                     out.println("Authenticated embedded H2 snapshot created. Contents are not encrypted; store securely.");
+                } else if ("h2-check".equals(action)) {
+                    phase = "authenticated-check";
+                    H2BackupService.checkOnlineBackup(first, second, macKey, dbUser, password);
+                    out.println("Authenticated backup opened read-only in private staging and schema checked. No database published.");
                 } else {
                     phase = "authenticated-restore";
                     H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password);

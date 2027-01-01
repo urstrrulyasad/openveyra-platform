@@ -28,6 +28,8 @@ class H2BackupServiceTest {
         JdbcTemplate jdbc = new JdbcTemplate(ds);
         JdbcFleetStore store = new JdbcFleetStore(jdbc, false, 60_000L, 10, 10, 100);
 
+        // JDBC metadata treats underscores as wildcards unless escaped.
+        jdbc.execute("CREATE TABLE TELEMETRYXSAMPLE (OTHER INT)");
         long now = System.currentTimeMillis();
         String id1 = UUID.randomUUID().toString();
         String json1 = "{\"schemaVersion\":1,\"instanceId\":\"" + id1
@@ -67,6 +69,32 @@ class H2BackupServiceTest {
                 () -> H2BackupService.restoreOnlineBackup(snapDir, temp.resolve("bad"), "openveyra", wrongKey));
     }
 
+    @Test void authenticatedArchiveWithViewsInsteadOfBaseTablesIsRefused() throws Exception {
+        // No externally supplied SQL or scripts. Construct a local schema fixture explicitly.
+        Path archive = temp.resolve("openveyra-h2-online.zip");
+        try (var conn = java.sql.DriverManager.getConnection("jdbc:h2:file:" + temp.resolve("fixture"), "sa", "");
+             var statement = conn.createStatement()) {
+            statement.execute("CREATE VIEW TELEMETRY_SAMPLE AS SELECT CAST(1 AS BIGINT) SEQ, "
+                    + "'local' TENANT_ID, CAST('00000000-0000-0000-0000-000000000001' AS UUID) INSTANCE_ID, CAST(1 AS BIGINT) RECEIVED_MS, '{}' PAYLOAD");
+            statement.execute("CREATE TABLE TELEMETRY_AUDIT(SEQ BIGINT, TENANT_ID VARCHAR, OCCURRED_MS BIGINT,"
+                    + "ROLE_NAME VARCHAR, ACTION VARCHAR, INSTANCE_ID UUID)");
+            statement.execute("BACKUP TO '" + archive.toString().replace("'", "''") + "'");
+        }
+        org.openveyra.security.FileVaultStore.restrictOwnerOnly(archive);
+        SecretKey key = KeyGenerator.getInstance("HmacSHA256").generateKey();
+        Path snapshot = temp.resolve("snapshot");
+        org.openveyra.security.RecoveryManager.createAuthenticatedSnapshot(snapshot, java.util.List.of(archive), key);
+        assertTrue(org.openveyra.security.RecoveryManager.verifyAuthenticatedSnapshot(snapshot, key));
+        Path scratch = java.nio.file.Files.createDirectory(temp.resolve("scratch"));
+        assertThrows(java.sql.SQLException.class,
+                () -> H2BackupService.checkOnlineBackup(snapshot, scratch, key, "sa", ""));
+        try (var entries = java.nio.file.Files.list(scratch)) { assertEquals(0L, entries.count()); }
+        Path target = temp.resolve("destination");
+        assertThrows(java.sql.SQLException.class,
+                () -> H2BackupService.restoreOnlineBackup(snapshot, target, "openveyra", key));
+        assertFalse(java.nio.file.Files.exists(target));
+    }
+
     @Test
     void backupRestoreRefusesNullKeyExistingTargetAndUnsafeArchive() throws Exception {
         SecretKey key = KeyGenerator.getInstance("HmacSHA256").generateKey();
@@ -86,6 +114,10 @@ class H2BackupServiceTest {
         }
         Path snapshot = temp.resolve("signed");
         org.openveyra.security.RecoveryManager.createAuthenticatedSnapshot(snapshot, java.util.List.of(zip), key);
+        Path scratch = java.nio.file.Files.createDirectory(temp.resolve("scratch"));
+        assertThrows(SecurityException.class, () ->
+                H2BackupService.checkOnlineBackup(snapshot, scratch, key, "sa", ""));
+        try (var contents = java.nio.file.Files.list(scratch)) { assertEquals(0L,contents.count()); }
         Path target = temp.resolve("rejected");
         assertThrows(SecurityException.class, () ->
                 H2BackupService.restoreOnlineBackup(snapshot, target, "openveyra", key));
