@@ -110,6 +110,7 @@ No separate install, discover or Java-download command is required.
 | `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
 | `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
 | `optimize` | Advisory tuning based on live CLI JVM measurements; never changes application settings automatically |
+| `update state init/status/revoke` | Provision, inspect and permanently revoke keys in a protected local state file (never reset or activate). |
 | `jdk list` | Enumerate local application JDK metadata, including side-by-side OpenVeyra installations. |
 | `jdk home` / `jdk run -- ...` | Resolve the selected JDK and explicitly run its Java executable; no machine-wide PATH change. |
 | `jdk verify <file> --sha256 <digest>` | Check archive integrity only. |

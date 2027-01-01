@@ -83,6 +83,9 @@ public final class OpenVeyraCli {
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
         out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");
+        out.println("  update state init --state <new-file> --installed-sequence <n>");
+        out.println("  update state status --state <file>");
+        out.println("  update state revoke --state <file> --key-id <id>  Permanently revoke a signing key");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
         out.println("  jdk list               List locally discovered application JDKs (metadata only)");
         out.println("  jdk home [--project <dir>] [--root <trusted-dir>]  Resolve selected installed application JDK");
@@ -442,6 +445,7 @@ public final class OpenVeyraCli {
     }
 
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        if (args.length > 1 && "state".equals(args[1])) return UpdateStateCommand.run(args, out, err);
         if (hasFlag(args, "--verify-signed")) return OfflineUpdateCommand.run(args, out, err, java.time.Instant.now());
         String verifyFile = optionValue(args, "--verify", null);
         if (verifyFile != null) {
