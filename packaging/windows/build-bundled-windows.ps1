@@ -4,14 +4,18 @@ param(
     [Parameter(Mandatory)][ValidateSet('msi','exe')][string]$Format,
     [Parameter(Mandatory)][string]$AppJdkHome,
     [Parameter(Mandatory)][string]$MgmtRuntimeHome,
-    [Parameter(Mandatory)][string]$OutputDir
+    [Parameter(Mandatory)][string]$OutputDir,
+    [string]$PackageVersion = ""
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Major = [int]$Config.major
 if ($Major -notin @(8,11,17,21,25)) { throw 'Unsupported application JDK.' }
 $Wix = Get-Command wix -ErrorAction Stop
-$Version = $PlatformVersion -replace '-SNAPSHOT$',''
+$Version = if ($PackageVersion) { $PackageVersion } else { $PlatformVersion -replace '-SNAPSHOT$','' }
+if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') { throw 'Invalid MSI package version.' }
+$Parts = $Version.Split('.') | ForEach-Object { [int]$_ }
+if ($Parts[0] -gt 255 -or $Parts[1] -gt 255 -or $Parts[2] -gt 65535) { throw 'MSI version outside numeric bounds.' }
 $Out = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ("ov-stage-" + [guid]::NewGuid())
 $Modules = @('java.base','java.desktop','java.instrument','java.logging','java.management','java.naming','java.net.http','java.security.jgss','java.sql','java.xml','jdk.attach','jdk.crypto.ec','jdk.jfr','jdk.unsupported')
@@ -63,7 +67,7 @@ try {
         if (-not $Index -or $Index.Length -eq 0) { throw 'Studio is not embedded in the platform JAR.' }
     } finally { $Zip.Dispose() }
     Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination "$Stage\LICENSE"
-    @("selectedJdkMajor=$Major","buildMode=dev","appJdkDir=app-jdk","qualificationStatus=DEV-FIXTURE-NOT-FOR-RELEASE") |
+    @("selectedJdkMajor=$Major","buildMode=dev","packageVersion=$Version","appJdkDir=app-jdk","qualificationStatus=DEV-FIXTURE-NOT-FOR-RELEASE") |
         Set-Content -Encoding ascii -LiteralPath "$Stage\openveyra-runtime.properties"
     @(
         '@echo off',

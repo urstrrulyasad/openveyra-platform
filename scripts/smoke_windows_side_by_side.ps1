@@ -1,10 +1,12 @@
-param([Parameter(Mandatory)][string]$ArtifactRoot)
+param([Parameter(Mandatory)][string]$ArtifactRoot, [Parameter(Mandatory)][string]$UpgradeArtifactRoot)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Requires a disposable GitHub-hosted runner.'
 }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ArtifactRoot = (Resolve-Path -LiteralPath $ArtifactRoot).Path
+$Upgrade = @(Get-ChildItem -LiteralPath $UpgradeArtifactRoot -Recurse -File -Filter 'DEV-BUNDLED-NOT-FOR-RELEASE-*jdk8-windows-x64.msi')
+if ($Upgrade.Count -ne 1) { throw 'Expected exactly one upgrade fixture for JDK 8.' }
 $Temp = Join-Path $env:RUNNER_TEMP ("ov-win-coexist-" + [guid]::NewGuid())
 $Items = @{}
 $Majors = @('8','17','21')
@@ -135,6 +137,25 @@ try {
     foreach ($Major in $Majors) { Assert-Isolated $Items[$Major] }
     if ($Items['17'].Process.Id -ne $Pid17 -or $Items['21'].Process.Id -ne $Pid21) { throw 'Unrelated process restarted.' }
 
+    # A real MSI major upgrade from 0.1.1 to 0.1.2 using identical code.
+    # Keep the old source MSI for the downgrade-denial check; uninstall only the current one.
+    $Old = $Items['8'].Installer
+    Stop-Management $Items['8']
+    $Items['8'].Installer = $Upgrade[0].FullName
+    Invoke-Package $Items['8'] install
+    $Registered = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -eq 'OpenVeyra JDK 8 Community (DEV preview)' -and $_.WindowsInstaller -eq 1 })
+    if ($Registered.Count -ne 1 -or $Registered[0].DisplayVersion -ne '0.1.2') { throw 'Upgrade did not replace the original MSI registration.' }
+    if ('packageVersion=0.1.2' -notin (Get-Content -LiteralPath (Join-Path $Items['8'].Install 'openveyra-runtime.properties'))) { throw 'Upgrade payload version mismatch.' }
+    $DowngradeLog = Join-Path $Items['8'].Work 'downgrade.log'
+    $Rejected = Start-Process -FilePath msiexec.exe -ArgumentList @('/i', ('"{0}"' -f $Old), '/qn', '/norestart', '/l*v', ('"{0}"' -f $DowngradeLog)) -Wait -PassThru
+    if ($Rejected.ExitCode -ne 1603) { throw "Expected Windows Installer downgrade rejection, got $($Rejected.ExitCode)." }
+    if ('packageVersion=0.1.2' -notin (Get-Content -LiteralPath (Join-Path $Items['8'].Install 'openveyra-runtime.properties'))) { throw 'Rejected downgrade modified installed version.' }
+    Assert-Installed $Items['8']
+    Start-Management $Items['8']
+    foreach ($Major in $Majors) { Assert-Isolated $Items[$Major] }
+    if ($Items['17'].Process.Id -ne $Pid17 -or $Items['21'].Process.Id -ne $Pid21) { throw 'Upgrade restarted an unrelated process.' }
+
     # Selectively remove the Burn-installed variant while the other two run.
     Stop-Management $Items['17']
     Invoke-Package $Items['17'] uninstall
@@ -144,7 +165,7 @@ try {
     Assert-Isolated $Items['8']
     Assert-Isolated $Items['21']
     if ($Items['21'].Process.Id -ne $Pid21) { throw 'Unrelated JDK 21 process restarted.' }
-    Write-Host 'Windows JDK 8/17/21 co-install, authenticated fleet isolation, independent H2, MSI repair and selective Burn uninstall passed.'
+    Write-Host 'Windows JDK 8/17/21 co-install, authenticated fleet isolation, independent H2, MSI repair, versioned upgrade, downgrade rejection and selective Burn uninstall passed.'
 } catch {
     Get-ChildItem -LiteralPath $Temp -Recurse -File | Where-Object { $_.Name -in @('server.out','server.err') } | ForEach-Object {
         Get-Content -LiteralPath $_.FullName -Tail 20

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('8','11','17','21','25')][string]$JdkVersion,
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][ValidateSet('msi','exe')][string]$Format
+    [Parameter(Mandatory)][ValidateSet('msi','exe')][string]$Format,
+    [string]$ExpectedPackageVersion = ''
 )
 # Disposable CI machines only; never automatically remove a customer installation.
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,16 @@ function Invoke-Installer([switch]$Uninstall) {
 try {
     $InstallAttempted = $true
     Invoke-Installer
+    if ($ExpectedPackageVersion) {
+        $Registered = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object { $_.DisplayName -eq "OpenVeyra JDK $JdkVersion Community (DEV preview)" -and $_.WindowsInstaller -eq 1 })
+        if ($Registered.Count -ne 1 -or $Registered[0].DisplayVersion -ne $ExpectedPackageVersion) {
+            throw 'Installed MSI registration does not match expected candidate version.'
+        }
+        if ("packageVersion=$ExpectedPackageVersion" -notin (Get-Content -LiteralPath "$Install\openveyra-runtime.properties")) {
+            throw 'Installed runtime metadata does not match package version.'
+        }
+    }
     Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue
     $Java = Join-Path $Install 'app-jdk\bin\java.exe'
     $Javac = Join-Path $Install 'app-jdk\bin\javac.exe'

@@ -64,6 +64,7 @@ fi
 cat > "$STAGE${INSTALL_DIR}/openveyra-runtime.properties" <<EOF
 selectedJdkMajor=${JDK_MAJOR}
 buildMode=dev
+packageVersion=${VERSION}
 appJdkDir=app-jdk
 qualificationStatus=${LABEL}
 EOF

@@ -4,6 +4,11 @@ on:
     paths: ['runtime/build-openjdk-windows.sh', 'runtime/sources.tsv', 'runtime/build-openjdk.sh', 'scripts/install_cygwin_build_tools.ps1', '.github/workflows/windows-native-source.yml', 'scripts/verify_source_bundle.py', 'tests/test_source_bundle.py', 'scripts/collect_native_package.py', 'tests/test_collect_native_package.py', 'scripts/smoke_windows_bundle.ps1']
   workflow_dispatch:
   workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -143,25 +148,36 @@ jobs:
           Copy-Item console/dist/browser/* enterprise/src/main/resources/web/console/ -Recurse -Force
       - run: mvn -B clean verify
       - name: Build physical MSI and offline EXE from independently compiled JDKs
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
-          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME
+          $Version = ''
+          if ($env:CANDIDATE) {
+            $Version = python scripts/candidate_package_version.py --candidate $env:CANDIDATE --format msi
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid candidate version.' }
+          }
+          "OV_PACKAGE_VERSION=$Version" >> $env:GITHUB_ENV
+          ./build.ps1 -JdkVersion "${{ matrix.jdk }}" -Mode dev -Format exe -SkipMaven -AppJdkHome $env:OV_APP_JDK -MgmtRuntimeHome $env:OV_MGMT_RUNTIME -PackageVersion $Version
       - name: Install and uninstall both actual installer formats
         run: |
           $Dir = "target/dist/jdk${{ matrix.jdk }}"
           foreach ($Format in @('msi','exe')) {
             $File = @(Get-ChildItem "$Dir/DEV-BUNDLED-NOT-FOR-RELEASE-*.$Format")
             if ($File.Count -ne 1) { throw "Missing unique $Format installer." }
-            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format
+            ./scripts/smoke_windows_bundle.ps1 -JdkVersion "${{ matrix.jdk }}" -Installer $File[0].FullName -Format $Format -ExpectedPackageVersion $env:OV_PACKAGE_VERSION
           }
       - name: Record installer source and platform checksums
         env:
           MAJOR: ${{ matrix.jdk }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
+          $CandidateArgs = @()
+          if ($env:CANDIDATE) { $CandidateArgs = @('--candidate', $env:CANDIDATE) }
           python scripts/collect_native_package.py --major $env:MAJOR --platform windows-x64 `
             --app-bundle (Join-Path $env:RUNNER_TEMP 'ov-app-source-bundle') `
             --management-bundle (Join-Path $env:RUNNER_TEMP 'ov-management-source-bundle') `
             --installer-dir "target/dist/jdk$env:MAJOR" --output native-package `
-            --platform-commit $env:GITHUB_SHA --license-path LICENSE
+            --platform-commit $env:GITHUB_SHA --license-path LICENSE @CandidateArgs
           if ($LASTEXITCODE -ne 0) { throw 'Installer source evidence collection failed.' }
       - uses: actions/upload-artifact@v4
         with:
