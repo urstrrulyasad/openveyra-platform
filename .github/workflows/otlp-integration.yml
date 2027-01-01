@@ -1,0 +1,26 @@
+name: Local OpenTelemetry Collector interoperability
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - 'tests/test_otlp_collector.py'
+      - '.github/workflows/otlp-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-otlp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B -pl agent -am clean verify
+      - name: Verify the real OTLP HTTP receiver decodes live Java telemetry
+        run: python3 tests/test_otlp_collector.py
