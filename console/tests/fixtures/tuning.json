@@ -1,0 +1,49 @@
+{
+  "format": "openveyra.tuning.v1",
+  "change": "HEAP_LIMIT",
+  "workload": "orders",
+  "jdk": 21,
+  "memoryBudgetMiB": 2048,
+  "maxP99Micros": 50000,
+  "maxErrorPpm": 100,
+  "baseline": [
+    {
+      "throughput": 1000,
+      "p99Micros": 4000,
+      "errorPpm": 0,
+      "rssMiB": 512
+    },
+    {
+      "throughput": 1010,
+      "p99Micros": 4050,
+      "errorPpm": 0,
+      "rssMiB": 512
+    },
+    {
+      "throughput": 1020,
+      "p99Micros": 4100,
+      "errorPpm": 0,
+      "rssMiB": 512
+    }
+  ],
+  "candidate": [
+    {
+      "throughput": 1100,
+      "p99Micros": 3900,
+      "errorPpm": 0,
+      "rssMiB": 530
+    },
+    {
+      "throughput": 1110,
+      "p99Micros": 3950,
+      "errorPpm": 0,
+      "rssMiB": 530
+    },
+    {
+      "throughput": 1120,
+      "p99Micros": 4000,
+      "errorPpm": 0,
+      "rssMiB": 530
+    }
+  ]
+}

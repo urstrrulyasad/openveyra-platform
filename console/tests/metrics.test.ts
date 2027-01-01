@@ -276,3 +276,49 @@ test('custom agent parser refuses duplicate keys, noncanonical numbers and unsup
   assert.throws(()=>decodeCustomAgent(invalid));
  }
 });
+
+import {blankExperiment,blankPair,encodeExperiment,integer,workloadValid,MAX_PAIRS,MIN_PAIRS} from '../src/tuning.ts';
+import type {ExperimentDraft} from '../src/tuning.ts';
+function tuningDraft():ExperimentDraft{
+ const draft=blankExperiment();
+ Object.assign(draft,{workload:'orders',memoryBudgetMiB:'2048',maxP99Micros:'50000',maxErrorPpm:'100'});
+ for(const [i,pair] of draft.pairs.entries()){
+  pair.baseline={throughput:String(1000+i*10),p99Micros:String(4000+i*50),errorPpm:'0',rssMiB:'512'};
+  pair.candidate={throughput:String(1100+i*10),p99Micros:String(3900+i*50),errorPpm:'0',rssMiB:'530'};
+ }
+ return draft;
+}
+test('tuning worksheet exports exactly the paired synthetic CLI fixture without unapproved metadata',()=>{
+ const draft=tuningDraft();
+ Object.assign(draft,{token:'do not export',instanceId:'do not export'});
+ Object.assign(draft.pairs[0].baseline,{arbitrary:'do not export'});
+ const text=encodeExperiment(draft);
+ assert.equal(text,readFileSync(new URL('./fixtures/tuning.json',import.meta.url),'utf8'));
+ assert.equal(JSON.parse(text).baseline.length,MIN_PAIRS);
+ assert.equal(JSON.parse(text).candidate[2].throughput,1120);
+ assert.throws(()=>encodeExperiment(blankExperiment()));
+});
+test('bounded integer and workload validation does not accept blanks, whitespace, floats or exponents',()=>{
+ for(const bad of ['',' ','1\n',' 1','1.0','1e1','01','+1','-1','NaN','Infinity','1000000001','9007199254740993'])
+  assert.equal(integer(bad,0,1000000000),null);
+ assert.equal(integer('0',0,1000000000),0);
+ assert.equal(integer('0',1,1000000000),null);
+ assert.equal(integer('1000000000',1,1000000000),1000000000);
+ for(const bad of ['',' foo','x\n','foo bar','-foo','a'.repeat(49),'☃'])assert(!workloadValid(bad));
+ assert(workloadValid('a'.repeat(48)));assert(workloadValid('A.0_1-2'));
+});
+test('tuning worksheet refuses unsupported JDK/change, out-of-bounds budgets or missing paired measurements',()=>{
+ for(const patch of [{change:'SHELL'},{jdk:19},{jdk:8,change:'UNIFIED_LOGGING'},{maxErrorPpm:'1000001'},
+  {memoryBudgetMiB:'0'},{memoryBudgetMiB:'16777217'},{maxP99Micros:'0'},{maxP99Micros:'1000000001'}])
+  assert.throws(()=>encodeExperiment({...tuningDraft(),...patch}));
+ for(const patch of [{rssMiB:'0'},{rssMiB:'16777217'},{errorPpm:'1000001'},{p99Micros:'0'},{throughput:'0'},{throughput:'1e6'}]){
+  const draft=tuningDraft();Object.assign(draft.pairs[0].candidate,patch);assert.throws(()=>encodeExperiment(draft));
+ }
+ const draft=tuningDraft();
+ draft.pairs.pop();assert.throws(()=>encodeExperiment(draft));
+ draft.pairs.push(blankPair());assert.throws(()=>encodeExperiment(draft));
+ draft.pairs=Array.from({length:MAX_PAIRS},()=>tuningDraft().pairs[0]);
+ assert.equal(JSON.parse(encodeExperiment(draft)).baseline.length,MAX_PAIRS);
+ draft.pairs.push(tuningDraft().pairs[0]);assert.throws(()=>encodeExperiment(draft));
+ assert.equal(JSON.parse(encodeExperiment({...tuningDraft(),jdk:11,change:'UNIFIED_LOGGING'})).jdk,11);
+});

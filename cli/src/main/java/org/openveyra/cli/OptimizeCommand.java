@@ -27,6 +27,7 @@ final class OptimizeCommand {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err, Supplier<char[]> prompt) {
+        if (args.length > 1 && "--compare".equals(args[1])) return TuningComparison.run(args, out, err);
         char[] token = null;
         try {
             boolean json = false, self = false;
