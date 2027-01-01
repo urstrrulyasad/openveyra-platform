@@ -44,7 +44,8 @@ class MsiUpdateCommandTest {
         final List<Long> attempts = new ArrayList<>();
         int exit;
         long installed = 1;
-        boolean sameCode, transactionChecked;
+        boolean sameCode, transactionChecked, bundled;
+        @Override public boolean relatedBundle() { return bundled; }
         @Override public String productCode(SignedPackage item, boolean requireRollback) {
             if (requireRollback) transactionChecked = true;
             return sameCode ? "same" : item.manifest().versionLabel();
@@ -134,5 +135,45 @@ class MsiUpdateCommandTest {
         assertTrue(f.attempts.isEmpty());
         assertFalse(f.transactionChecked);
         assertFalse(db.recoveryRequired());
+    }
+
+    @Test void refuseBundlesAtPreflightReplacementRecoveryAndConfirmation() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        var operation = new MsiUpdateCommand(f, next, prior);
+        f.bundled = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        assertFalse(db.recoveryRequired());
+        assertFalse(f.transactionChecked);
+        f.bundled = false;
+        operation.preflight();
+        f.bundled = true;
+        assertThrows(IOException.class, operation::applyAndCheck);
+        assertThrows(IOException.class, operation::restoreAndCheck);
+        assertThrows(IOException.class, operation::committedVersionPresent);
+        assertTrue(f.attempts.isEmpty());
+        f.bundled = false;
+        f.exit = 3010;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        f.installed = 0;
+        f.bundled = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        assertEquals(List.of(2L),f.attempts);
+        assertTrue(db.recoveryRequired());
+        assertEquals(1,db.currentSequence());
+    }
+
+    @Test void bundleIdentityIsDifferentForEachSupportedMajorAndNotCallerSupplied() {
+        for (String major : List.of("8","11","17","21","25"))
+            assertEquals(String.format(Locale.ROOT,"{D4B2C9A1-5A18-4F6D-9B72-3C8C4E12%04d}", Integer.parseInt(major)),
+                    WindowsMsi.bundleCode(major));
+        var output = new ByteArrayOutputStream();
+        var stream = new PrintStream(output);
+        for (String args : List.of("bundle-status","bundle-status 22","bundle-status 21 --install",
+                "bundle-status 21 --json extra","bundle-status arbitrary"))
+            assertEquals(2, OpenVeyraCli.run(("update " + args).split(" "), stream, stream));
+        assertFalse(output.toString().contains("arbitrary"));
     }
 }

@@ -98,6 +98,7 @@ public final class OpenVeyraCli {
         out.println("  update verify-pair <candidate-stage> <previous-stage> <public-key> <key-id> <state> [--json]");
         out.println("  update activate-deb|recover-deb <major> <candidate-stage> <previous-stage>");
         out.println("         <public-key> <key-id> <state> --confirm-offline  Linux admin only; changes packages");
+        out.println("  update bundle-status <major> [--json]  Inspect local Windows EXE registration only");
         out.println("  update activate-msi|recover-msi <major> <key-id> --confirm-offline");
         out.println("         Windows admin only; uses the protected local maintenance directory");
         out.println("  update state init --state <new-file> --installed-sequence <n>");
@@ -518,6 +519,8 @@ public final class OpenVeyraCli {
             return OfflineUpdateCommand.verifyPair(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && ("activate-deb".equals(args[1]) || "recover-deb".equals(args[1])))
             return DebUpdateCommand.run(args, out, err);
+        if (args.length > 1 && "bundle-status".equals(args[1]))
+            return WindowsMsi.bundleStatus(args, out, err);
         if (args.length > 1 && ("activate-msi".equals(args[1]) || "recover-msi".equals(args[1])))
             return MsiUpdateCommand.run(args, out, err);
         if (args.length > 1 && "state".equals(args[1])) return UpdateStateCommand.run(args, out, err);

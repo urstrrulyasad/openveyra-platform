@@ -12,6 +12,7 @@ import java.time.Clock;
 final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInstaller {
     enum Presence { EXACT, ABSENT, OTHER }
     interface Installer {
+        boolean relatedBundle() throws IOException;
         String productCode(SignedPackage item, boolean requireRollback) throws IOException;
         Presence presence(SignedPackage item, String code) throws IOException;
         int install(SignedPackage item) throws IOException;
@@ -74,7 +75,12 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         }
     }
 
+    private void requireDirect() throws IOException {
+        if (installer.relatedBundle()) throw new IOException("Related Windows EXE registration");
+    }
+
     @Override public void preflight() throws IOException {
+        requireDirect();
         nextCode = installer.productCode(candidate, true);
         String previousCode = installer.productCode(previous, false);
         if (nextCode.equals(previousCode) || installer.presence(previous, previousCode) != Presence.EXACT)
@@ -83,7 +89,9 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
 
     @Override public boolean applyAndCheck() throws IOException {
         if (nextCode == null) throw new SecurityException("Missing MSI preflight");
+        requireDirect();
         int code = installer.install(candidate);
+        requireDirect();
         // 1603: completed fatal error. Native rollback must still be independently confirmed.
         if (code == 1603) return false;
         if (code != 0) throw new IOException("Installer outcome requires operator review");
@@ -93,16 +101,22 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     @Override public boolean restoreAndCheck() throws IOException {
         // The store authenticates only the previous package before this recovery branch.
         // Never open candidate MSI metadata here, uninstall a product or bypass a downgrade guard.
+        requireDirect();
         String previousCode = installer.productCode(previous, false);
         return switch (installer.presence(previous, previousCode)) {
             case EXACT -> true;
-            case ABSENT -> installer.install(previous) == 0
-                    && installer.presence(previous, previousCode) == Presence.EXACT;
+            case ABSENT -> {
+                requireDirect();
+                int result = installer.install(previous);
+                requireDirect();
+                yield result == 0 && installer.presence(previous, previousCode) == Presence.EXACT;
+            }
             case OTHER -> false;
         };
     }
 
     @Override public boolean committedVersionPresent() throws IOException {
+        requireDirect();
         return installer.presence(candidate, installer.productCode(candidate, true)) == Presence.EXACT;
     }
 }

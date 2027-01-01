@@ -65,6 +65,13 @@ class Smoke {
     if ($LASTEXITCODE -ne 0 -or -not $Heap.isolated -or $Heap.heapPercent -ne 90 -or $Heap.pressure -ne 'HIGH') { throw 'AppContainer heap diagnostic failed.' }
     $CliLicense = & "$Install\openveyra.cmd" manage license --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $CliLicense.edition -ne 'Community' -or -not $CliLicense.standardJvmAllowed) { throw 'Installed launcher cannot load its security dependencies.' }
+    # Read-only ownership check against the actual fixture, with no maintenance key or activation.
+    $Ownership = & "$Install\openveyra.cmd" update bundle-status $JdkVersion --json | ConvertFrom-Json
+    $ExpectedOwner = if ($Format -eq 'exe') { 'RELATED_BUNDLE' } else { 'NONE_DETECTED' }
+    if ($LASTEXITCODE -ne 0 -or $Ownership.bundleRegistration -cne $ExpectedOwner -or
+        $Ownership.jdkMajor -ne [int]$JdkVersion -or $Ownership.activationPerformed -ne $false) {
+        throw 'Unexpected Windows EXE registration evidence.'
+    }
     $CliProviders = & "$Install\openveyra.cmd" manage ai providers
     if ($LASTEXITCODE -ne 0 -or ($CliProviders -join ' ') -notlike '*ollama*') { throw 'Installed launcher cannot start optional local AI commands.' }
     $Cfg = python "$Root\scripts\validate_build_registry.py" --jdk-version $JdkVersion | ConvertFrom-Json
