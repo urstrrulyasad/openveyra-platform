@@ -1,0 +1,138 @@
+package org.openveyra.cli;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.openveyra.security.FileVaultStore;
+import org.openveyra.security.PersistentAntiRollbackStore;
+import org.openveyra.security.PersistentAntiRollbackStore.Outcome;
+import org.openveyra.security.PersistentAntiRollbackStore.SignedPackage;
+import org.openveyra.security.UpdateVerifier.Manifest;
+import org.openveyra.cli.MsiUpdateCommand.Presence;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.*;
+import java.time.*;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Real Ed25519 and protected state, deterministic in-process Windows Installer substitute. Never launches MSI. */
+class MsiUpdateCommandTest {
+    @TempDir Path root;
+    private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1_800_000_000L), ZoneOffset.UTC);
+    private final KeyPair key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+    MsiUpdateCommandTest() throws GeneralSecurityException {}
+
+    private SignedPackage item(int seq, String version) throws Exception {
+        Path path = Files.writeString(root.resolve(seq + ".msi"), "test only " + seq);
+        FileVaultStore.restrictOwnerOnly(path);
+        var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+        var expires = clock.instant().plusSeconds(3600);
+        var m = new Manifest("openveyra", seq, version, "test", hash, expires, "");
+        var signer = Signature.getInstance("Ed25519");
+        signer.initSign(key.getPrivate());
+        signer.update(m.canonicalBytes());
+        return new SignedPackage(new Manifest("openveyra", seq, version, "test", hash, expires,
+                Base64.getEncoder().encodeToString(signer.sign())), path);
+    }
+
+    private static final class Fixture implements MsiUpdateCommand.Installer {
+        final List<Long> attempts = new ArrayList<>();
+        int exit;
+        long installed = 1;
+        boolean sameCode, transactionChecked;
+        @Override public String productCode(SignedPackage item, boolean requireRollback) {
+            if (requireRollback) transactionChecked = true;
+            return sameCode ? "same" : item.manifest().versionLabel();
+        }
+        @Override public Presence presence(SignedPackage item, String code) {
+            return installed == 0 ? Presence.ABSENT : installed == item.manifest().versionSequence()
+                    ? Presence.EXACT : Presence.OTHER;
+        }
+        @Override public int install(SignedPackage item) {
+            long seq = item.manifest().versionSequence();
+            attempts.add(seq);
+            if (exit == 0) installed = seq;
+            return exit;
+        }
+    }
+
+    @Test void numericMsiOrderAndExplicitOperatorArguments() {
+        assertTrue(MsiUpdateCommand.version("1.10.0") > MsiUpdateCommand.version("1.9.65535"));
+        assertEquals(0xffff_ffffL, MsiUpdateCommand.version("255.255.65535"));
+        for (var v : List.of("1.2.3.4","1.2.3-preview","01.2.3","1.256.3","256.0.0","1.2.65536","1.2"))
+            assertThrows(IllegalArgumentException.class, () -> MsiUpdateCommand.version(v));
+        var log = new ByteArrayOutputStream();
+        var out = new PrintStream(log);
+        for (var args : List.of("activate-msi 17 arbitrary", "activate-msi 13 key --confirm-offline",
+                "recover-msi 21 ../untrusted --confirm-offline", "activate-msi 8 key --confirm-offline extra"))
+            assertEquals(2, OpenVeyraCli.run(("update " + args).split(" "), out, out));
+        if (!LocalWindowsStudio.windows())
+            assertEquals(2, OpenVeyraCli.run("update activate-msi 21 key --confirm-offline".split(" "), out, out));
+        assertFalse(log.toString().contains("untrusted"));
+    }
+
+    @Test void upgradesOnlyTheCurrentProductAndNeverLowersTheFloor() throws Exception {
+        var prior = item(1, "0.1.9");
+        var next = item(2, "0.1.10");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        var command = new MsiUpdateCommand(f, next, prior);
+        assertThrows(SecurityException.class, () -> new MsiUpdateCommand(f, prior, next));
+        f.sameCode = true;
+        assertThrows(SecurityException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,command,false));
+        f.sameCode = false;
+        f.installed = 3;
+        assertThrows(SecurityException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,command,false));
+        assertTrue(f.attempts.isEmpty());
+        f.installed = 1;
+        assertEquals(Outcome.COMMITTED,db.installSignedPair(next,prior,key.getPublic(),clock,command,false));
+        assertTrue(f.transactionChecked);
+        assertEquals(List.of(2L), f.attempts);
+        assertEquals(2,db.currentSequence());
+        assertFalse(db.recoveryRequired());
+        assertThrows(SecurityException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,command,true));
+    }
+
+    @Test void nativeRollbackMustBeConfirmedAndAmbiguityRetainsJournal() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "2.0.0");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        var command = new MsiUpdateCommand(f,next,prior);
+        f.exit = 1603;
+        assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,command,false));
+        assertFalse(db.recoveryRequired());
+        assertEquals(List.of(2L), f.attempts);
+        f.exit = 3010;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,command,false));
+        assertTrue(db.recoveryRequired());
+        f.installed = 2;
+        f.exit = 0;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,command,true));
+        assertTrue(db.recoveryRequired());
+        assertEquals(List.of(2L,2L), f.attempts);
+        f.installed = 0;
+        assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,command,true));
+        assertEquals(List.of(2L,2L,1L),f.attempts);
+        assertEquals(1,db.currentSequence());
+        assertFalse(db.recoveryRequired());
+    }
+
+    @Test void alteredPackageCannotReachNativePreflight() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.1.0");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        Files.writeString(next.payload(),"different");
+        assertThrows(SecurityException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,
+                new MsiUpdateCommand(f,next,prior),false));
+        assertTrue(f.attempts.isEmpty());
+        assertFalse(f.transactionChecked);
+        assertFalse(db.recoveryRequired());
+    }
+}

@@ -4,6 +4,7 @@ Community Edition's optional management CLI can verify a detached Ed25519
 manifest against a separately trusted operator key and anti-rollback floor.
 Verification and staging never download, extract, execute or install an update.
 The separate, explicit Linux administrator transaction is described below.
+For Windows see [offline MSI maintenance](WINDOWS_MSI_MAINTENANCE.md).
 
 **Trust setup is an operator responsibility.** Supply a trusted Ed25519
 X.509 SubjectPublicKeyInfo public key (DER or PEM), its expected key ID, and

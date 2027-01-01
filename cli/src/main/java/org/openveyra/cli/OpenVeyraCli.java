@@ -89,6 +89,8 @@ public final class OpenVeyraCli {
         out.println("    --snapshot-only: explicit read-only legacy snapshot verification; cannot stage");
         out.println("  update activate-deb|recover-deb <major> <candidate-stage> <previous-stage>");
         out.println("         <public-key> <key-id> <state> --confirm-offline  Linux admin only; changes packages");
+        out.println("  update activate-msi|recover-msi <major> <key-id> --confirm-offline");
+        out.println("         Windows admin only; uses the protected local maintenance directory");
         out.println("  update state init --state <new-file> --installed-sequence <n>");
         out.println("  update state recovery --state <file> [--json]  Inspect interrupted package work without changing it");
         out.println("  update state status --state <file>");
@@ -475,6 +477,8 @@ public final class OpenVeyraCli {
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         if (args.length > 1 && ("activate-deb".equals(args[1]) || "recover-deb".equals(args[1])))
             return DebUpdateCommand.run(args, out, err);
+        if (args.length > 1 && ("activate-msi".equals(args[1]) || "recover-msi".equals(args[1])))
+            return MsiUpdateCommand.run(args, out, err);
         if (args.length > 1 && "state".equals(args[1])) return UpdateStateCommand.run(args, out, err);
         if (hasFlag(args, "--verify-signed")) return OfflineUpdateCommand.run(args, out, err, java.time.Clock.systemUTC());
         String verifyFile = optionValue(args, "--verify", null);
