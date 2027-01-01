@@ -1,0 +1,42 @@
+name: Community H2 upgrade and recovery
+on:
+  pull_request:
+    paths:
+      - 'enterprise/src/main/resources/db/migration-h2/**'
+      - 'enterprise/src/main/java/org/openveyra/collector/*H2*.java'
+      - 'enterprise/src/main/java/org/openveyra/collector/EnterpriseApplication.java'
+      - 'security-core/src/main/java/org/openveyra/security/RecoveryManager.java'
+      - 'tests/h2_cross_version.py'
+      - '.github/workflows/community-h2-upgrade.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rc2-to-current:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: baseline
+          ref: b257fe954921caa1933f9a5ada2cc46ba0b0588f
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Package pinned RC2 collector and verify current implementation
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = b257fe954921caa1933f9a5ada2cc46ba0b0588f
+          (cd baseline && mvn -B -pl enterprise -am clean package -DskipTests)
+          (cd candidate && mvn -B -pl enterprise -am clean verify)
+      - name: Run real collector upgrade, JVM interruption, and authenticated RC2 recovery
+        run: |
+          python3 candidate/tests/h2_cross_version.py \
+            baseline/enterprise/target/openveyra-enterprise-*.jar \
+            candidate/enterprise/target/openveyra-enterprise-*.jar
