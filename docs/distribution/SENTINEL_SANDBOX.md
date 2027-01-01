@@ -39,3 +39,19 @@ worker; its file, network, secret, output, timeout and link tests passed.
 Ubuntu 24.04's host denied loopback setup, and the worker did not start.
 The negative-host result is **not** successful isolation on that host.
 OpenVeyra does not weaken host security to permit execution.
+
+## Windows native boundary check
+
+The Windows CI job compiles a fixed-purpose C++17 qualification executable
+with the Windows SDK. It creates a fresh per-user AppContainer profile with
+no capabilities and attaches a one-process, memory-limited, kill-on-close
+Job Object at process creation. No inherited handles or caller environment
+are supplied. A fixed child checks its token, reads a synthetic input,
+asserts denial of write access and owner-only file access, verifies the
+environment marker is absent, and checks that a child cannot start.
+A separate wait fixture exercises termination at the deadline.
+
+This check never accepts an arbitrary program or a workspace path. It is
+not a shipping launcher. It does not grant third-party code execution or
+change the fail-closed Java backend. Network enforcement, installed worker
+identity, path validation and package integration remain separate gates.
