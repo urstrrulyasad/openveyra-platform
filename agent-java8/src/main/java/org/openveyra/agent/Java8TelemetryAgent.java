@@ -3,7 +3,6 @@ package org.openveyra.agent;
 import javax.net.ssl.HttpsURLConnection;
 import javax.management.ObjectName;
 import javax.management.openmbean.CompositeData;
-import javax.net.ssl.SSLContext;
 import java.io.OutputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.GarbageCollectorMXBean;
@@ -121,6 +120,10 @@ public final class Java8TelemetryAgent {
     static int sendOnce(URI uri, String token, String payload) {
         HttpURLConnection conn = null;
         try {
+            if (!validEndpoint(uri)) {
+                recordOutcome(0, System.currentTimeMillis());
+                return 0;
+            }
             // Cleartext telemetry is accepted only for loopback endpoints.
             // Bypass any global/system proxy for this local bearer credential.
             conn = (HttpURLConnection) ("http".equalsIgnoreCase(uri.getScheme())
@@ -133,9 +136,7 @@ public final class Java8TelemetryAgent {
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Authorization", "Bearer " + token);
             if (conn instanceof HttpsURLConnection) {
-                SSLContext tls = SSLContext.getInstance("TLSv1.2");
-                tls.init(null, null, null);
-                ((HttpsURLConnection) conn).setSSLSocketFactory(tls.getSocketFactory());
+                LegacyTlsSocketFactory.configure((HttpsURLConnection) conn);
             }
             byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
             conn.setFixedLengthStreamingMode(bytes.length);
