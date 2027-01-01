@@ -93,6 +93,9 @@ public final class OpenVeyraCli {
         out.println("  update state revoke --state <file> --key-id <id>  Permanently revoke a signing key");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
         out.println("  jdk list               List locally discovered application JDKs (metadata only)");
+        out.println("  jdk explain [--project <dir>] [--root <trusted-dir>] [--json]");
+        out.println("  jdk select-installed <version> [--root <trusted-dir>]  Require one discovered match");
+        out.println("  jdk rollback-installed [--root <trusted-dir>]  Restore only an available selection");
         out.println("  jdk home [--project <dir>] [--root <trusted-dir>]  Resolve selected installed application JDK");
         out.println("  jdk run [--project <dir>] [--root <trusted-dir>] -- <java arguments>  Run selected Java");
         out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai, flow)");
@@ -614,14 +617,26 @@ public final class OpenVeyraCli {
                 }
                 yield 0;
             }
-            case "home", "run" -> {
+            case "select-installed", "rollback-installed" -> {
+                boolean rollback = sub.equals("rollback-installed");
+                int pos = rollback ? 2 : 3;
+                if (args.length != pos && (args.length != pos+2 || !args[pos].equals("--root")
+                        || args[pos+1].isBlank() || args[pos+1].startsWith("--")))
+                    throw new IllegalArgumentException("Specify an installed version and/or --root <trusted-dir>");
+                var roots = args.length == pos ? JdkManager.defaultSearchRoots() : List.of(Path.of(args[pos+1]));
+                String version = rollback ? manager.rollbackInstalled(roots) : manager.selectInstalled(args[2], roots);
+                out.println("Selected application JDK " + version + " for this user; project pins take precedence.");
+                yield 0;
+            }
+            case "home", "run", "explain" -> {
                 Path project = Path.of(".");
                 Path root = null;
-                boolean projectSpecified = false;
+                boolean projectSpecified = false, asJson = false;
                 int i = 2;
                 for (; i < args.length && !args[i].equals("--"); i++) {
                     String flag = args[i];
-                    if (i + 1 >= args.length || args[i + 1].startsWith("--"))
+                    if (sub.equals("explain") && flag.equals("--json") && !asJson) { asJson = true; continue; }
+                    if (i + 1 >= args.length || args[i + 1].startsWith("--") || args[i+1].isBlank())
                         throw new IllegalArgumentException("Missing JDK option value");
                     if (flag.equals("--project") && !projectSpecified) {
                         project = Path.of(args[++i]);
@@ -630,6 +645,26 @@ public final class OpenVeyraCli {
                     else throw new IllegalArgumentException("Unknown or duplicate JDK option");
                 }
                 List<Path> roots = root == null ? JdkManager.defaultSearchRoots() : List.of(root);
+                if (sub.equals("explain")) {
+                    if (i != args.length) throw new IllegalArgumentException("Unexpected explain arguments");
+                    var info = manager.explain(project, roots);
+                    if (asJson) {
+                        var candidates = new java.util.StringJoiner(",", "[", "]");
+                        for (var j : info.candidates()) candidates.add("\"" + esc(j.home().toString()) + "\"");
+                        out.printf("{\"source\":\"%s\",\"version\":\"%s\",\"resolution\":\"%s\","
+                                + "\"pin\":%s,\"previousDefault\":%s,\"candidates\":%s}%n",
+                                info.source(), info.version(), info.resolution(),
+                                info.pin() == null ? "null" : "\"" + esc(info.pin().toString()) + "\"",
+                                info.previousDefault() == null ? "null" : "\"" + info.previousDefault() + "\"", candidates);
+                    } else {
+                        out.println("Preference: " + info.version() + " (" + info.source() + ")");
+                        if (info.pin() != null) out.println("Pin file: " + info.pin());
+                        out.println("Resolution: " + info.resolution());
+                        for (var j : info.candidates()) out.println("  " + j.home());
+                        if (info.previousDefault() != null) out.println("Previous default: " + info.previousDefault());
+                    }
+                    yield info.candidates().size() == 1 ? 0 : 2;
+                }
                 if (sub.equals("home")) {
                     if (i != args.length) throw new IllegalArgumentException("Unexpected java arguments");
                     out.println(manager.resolveInstallation(project, roots).home());

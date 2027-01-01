@@ -163,3 +163,25 @@ local JDKs; discovery does not authenticate publishers. The run command
 launches only the selected Java executable with literal arguments, sets
 JAVA_HOME/PATH for that child only, and propagates its exit code. It never
 changes OS defaults, starts AI, or modifies an installed runtime.
+
+### Explain or safely change a local Java selection
+
+    openveyra jdk explain --project . --json
+    openveyra jdk select-installed 21
+    openveyra jdk rollback-installed
+
+Explain reports the nearest project pin, user default or built-in fallback,
+the previous default and matching installation paths. It exits 0 for one
+match or 2 for missing/ambiguous choices. Its JSON can contain local paths;
+do not post it publicly without reviewing it.
+
+Unlike the preference-only use/rollback commands, select-installed and
+rollback-installed require a unique match in local discovery metadata.
+Selection records the exact version; rollback restores the previous preference
+as originally specified (exact version or major). A missing or ambiguous rollback destination leaves
+the current and previous preferences intact. A project pin still wins.
+All three commands accept --root followed by a trusted search directory
+for that invocation only. The root is not persisted. No Java process is
+launched by these metadata checks. The separate jdk run command probes the
+selected binary before running it. These commands never change OS PATH,
+system alternatives or JAVA_HOME.
