@@ -80,7 +80,9 @@ public final class OpenVeyraCli {
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
-        out.println("  update [--verify ...]  Verify signed update manifests or artifact digests");
+        out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
+        out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
+        out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
         out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai)");
     }
@@ -437,21 +439,26 @@ public final class OpenVeyraCli {
     }
 
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        if (hasFlag(args, "--verify-signed")) return OfflineUpdateCommand.run(args, out, err, java.time.Instant.now());
         String verifyFile = optionValue(args, "--verify", null);
         if (verifyFile != null) {
             String expected = optionValue(args, "--sha256", null);
             boolean ok = JdkManager.verifySha256(Path.of(verifyFile), expected);
             if (json) {
-                out.printf("{\"file\":\"%s\",\"verified\":%s}%n", esc(Path.of(verifyFile).getFileName().toString()), ok);
+                out.printf("{\"file\":\"%s\",\"verified\":%s,\"authenticated\":false}%n", esc(Path.of(verifyFile).getFileName().toString()), ok);
             } else {
-                out.println(ok ? "OK: SHA-256 verified" : "MISMATCH: verification failed");
+                out.println(ok ? "OK: SHA-256 integrity verified (not an authenticated signature)" : "MISMATCH: verification failed");
             }
             return ok ? 0 : 2;
         }
+        if (args.length != 1 && !(args.length == 2 && "--json".equals(args[1]))) {
+            err.println("Invalid update arguments; see --help.");
+            return 2;
+        }
         if (json) {
-            out.println("{\"mode\":\"offline-capable\",\"unsignedUpdatesRejected\":true,\"networkCallMade\":false}");
+            out.println("{\"mode\":\"offline-capable\",\"unsignedUpdatesRejected\":true,\"networkCallMade\":false,\"signedVerificationAvailable\":true,\"activationAvailable\":false}");
         } else {
-            out.println("Update mode : offline-capable (unsigned updates rejected; no network call made)");
+            out.println("Update mode : offline signature verification and staging; no activation or network call");
         }
         return 0;
     }

@@ -11,10 +11,10 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 41 |
+| `IMPLEMENTED` | 40 |
 | `IN PROGRESS` | 8 |
 | `RESEARCH REQUIRED` | 2 |
-| `VERIFIED` | 5 |
+| `VERIFIED` | 6 |
 
 ## Evidence-Based Readiness Metrics
 
@@ -22,14 +22,14 @@
 
 | Metric | Value |
 |---|---:|
-| `verifiedCompletionPct` | 8.3% |
+| `verifiedCompletionPct` | 10.0% |
 | `implementationOrHigherPct` | 76.7% |
-| `effortWeightedVerifiedPct` | 0.6% |
+| `effortWeightedVerifiedPct` | 0.8% |
 | `effortWeightedImplOrHigherPct` | 71.6% |
 | `securityVerificationPct` | 8.3% |
-| `javaRuntimeVerificationPct` | 0.0% |
-| `communityVerificationPct` | 9.1% |
-| `enterpriseVerificationPct` | 7.1% |
+| `javaRuntimeVerificationPct` | 9.1% |
+| `communityVerificationPct` | 10.9% |
+| `enterpriseVerificationPct` | 10.7% |
 | `bankingVerificationPct` | 0.0% |
 | `windowsPackagingVerificationPct` | 0.0% |
 | `linuxPackagingVerificationPct` | 0.0% |
@@ -54,7 +54,7 @@
 | Phase 12 | 28.0 |
 | Phase 13 | 70.0 |
 
-## Verified / Release Ready Tasks (5)
+## Verified / Release Ready Tasks (6)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -63,8 +63,9 @@
 | `OV-OPT-001` | 3 | OpenVeyra Optimize | Community | P0 | 0 | `VERIFIED` | — | Redacted local JFR recording, thread-state and deadlock capture, pool saturation alerts (legacy OV-008). |
 | `OV-STUDIO-001` | 8 | OpenVeyra Studio | Community | P0 | 0 | `VERIFIED` | — | Initial Angular 20 fleet inventory view with in-memory bearer token auth and axe a11y CI (legacy OV-007 baseline). |
 | `OV-GOV-001` | 9 | OpenVeyra Governance | shared | P0 | 0 | `VERIFIED` | — | Resource-server OIDC RS256 JWT validation, direct TLS, HSTS, and tenant-scoped Flyway V2 storage baseline (legacy OV-009 baseline). |
+| `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `VERIFIED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 
-## In Progress / Implemented / In Review (49)
+## In Progress / Implemented / In Review (48)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -104,7 +105,6 @@
 | `OV-ENT-001` | 10 | OpenVeyra Agents | Enterprise | P2 | 55 | `IMPLEMENTED` | OV-FLOW-001, OV-FLEET-001, OV-GOV-002, OV-LICENSE-001 | 15 Enterprise built-in agents (Master Orchestrator, Autonomous Perf, Self-Healing, Threat Intel, Incident Mgmt, Runtime Security, Code Remediation, Regression Testing, Patch Mgmt, Compliance, Capacity, Cost, Predictive Failure, Release Validation, Runtime Recovery). |
 | `OV-BANK-001` | 11 | Banking Mode | Community | P0 | 20 | `IMPLEMENTED` | OV-SHIELD-003, OV-SENTINEL-001, OV-VAULT-001, OV-UPDATE-001 | Enforced Banking Mode profile (air-gapped, zero external telemetry, external AI off, signed offline updates, attach/dump restricted, mandatory audit, policy simulation) + Banking Adoption Kit docs. |
 | `OV-QA-001` | 11 | QA & Assurance | shared | P0 | 30 | `IN PROGRESS` | OV-SHIELD-004, OV-INSTALL-002, OV-INSTALL-003, OV-BANK-001 | jtreg, AQAvit, 20-framework matrix, installer lifecycle, fuzzing, adversarial AI/MCP/sandbox escape, failure injection, and 168-hour synthetic banking stability soak. |
-| `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `IMPLEMENTED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 | `OV-JDK-007` | 1 | OpenVeyra Runtime | shared | P0 | 10 | `IN PROGRESS` | OV-JDK-006 | Actual native Linux amd64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-008` | 1 | OpenVeyra Runtime | shared | P0 | 12 | `IMPLEMENTED` | OV-JDK-006 | Actual native Windows x64 compiled OpenVeyra JDK 21 binary with branding, checksums, SBOM, provenance, and jtreg/AQAvit. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `IMPLEMENTED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
