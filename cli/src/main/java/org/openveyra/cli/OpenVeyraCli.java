@@ -48,6 +48,7 @@ public final class OpenVeyraCli {
             return switch (args[0]) {
                 case "status" -> handleStatus(manager, json, out);
                 case "studio" -> handleStudio(args, out, err);
+                case "service" -> LinuxServiceTokens.run(args, out, err);
                 case "diagnose" -> handleDiagnose(args, json, out, err);
                 case "scan" -> handleScan(args, json, out, err);
                 case "inventory" -> RuntimeInventoryCommand.run(args, out, err);
@@ -79,6 +80,7 @@ public final class OpenVeyraCli {
         out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
+        out.println("  service rotate-token read|ingest   Linux admin only; stop this installed collector first");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  diagnose --isolated-heap <used-bytes> <max-bytes> [--json]  Confined, read-only heap advisory");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
