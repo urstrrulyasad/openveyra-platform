@@ -90,8 +90,43 @@ public final class HeadlessKeyFileProtector implements KeyProtector, AutoCloseab
         }
     }
 
+    /**
+     * Change only the keyfile protection, never the data key. Existing backups
+     * remain readable. No missing-key initialization and no plaintext temp file.
+     * The caller owns and must wipe both input arrays.
+     */
+    public synchronized void changePassphrase(char[] replacement) throws GeneralSecurityException {
+        if (!isAvailable() || Arrays.equals(passphrase, replacement))
+            throw new GeneralSecurityException("A different passphrase is required");
+        try (var next = new HeadlessKeyFileProtector(keyFile, replacement)) {
+            FileVaultStore.checkPath(keyFile.getParent(), false);
+            Path marker = keyFile.resolveSibling(keyFile.getFileName() + ".creating");
+            Files.createFile(marker);
+            byte[] raw = null, check = null;
+            try {
+                FileVaultStore.restrictOwnerOnly(marker);
+                raw = load().getEncoded();
+                byte[] sealed = next.wrap(raw);
+                check = next.unwrap(sealed).getEncoded();
+                if (!java.security.MessageDigest.isEqual(raw, check))
+                    throw new GeneralSecurityException("Keyfile verification failed");
+                FileVaultStore.writePrivateAtomic(keyFile, sealed, true);
+                close();
+            } finally {
+                if (raw != null) Arrays.fill(raw, (byte)0);
+                if (check != null) Arrays.fill(check, (byte)0);
+                Files.deleteIfExists(marker);
+            }
+        } catch (IOException | SecurityException | IllegalArgumentException ex) {
+            throw new GeneralSecurityException("Keyfile update refused", ex);
+        }
+    }
+
     private SecretKey load() throws IOException, GeneralSecurityException {
-        byte[] sealed = FileVaultStore.readPrivateBounded(keyFile, FILE_BYTES);
+        return unwrap(FileVaultStore.readPrivateBounded(keyFile, FILE_BYTES));
+    }
+
+    private SecretKey unwrap(byte[] sealed) throws GeneralSecurityException {
         if (sealed.length != FILE_BYTES) throw new GeneralSecurityException("Invalid headless key file format");
         ByteBuffer bytes = ByteBuffer.wrap(sealed);
         byte[] magic = new byte[MAGIC.length];

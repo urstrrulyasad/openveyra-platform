@@ -19,7 +19,14 @@ profile passphrase (12–4096 characters) with terminal echo disabled. An extern
 provider, if explicitly enabled, also prompts for its API key. Neither secret
 is an argument, an environment variable, a Studio field, or a log entry. The
 command refuses configuration and invocation without an interactive console.
-For rotation, run the same configure command with the existing passphrase.
+To replace an API key or model, run configure with the existing passphrase.
+To change only the profile passphrase, use the local terminal command
+**openveyra manage ai change-passphrase ollama** (replace ollama with the
+exact provider ID). Enter the current passphrase, then enter a different
+12–4096 character passphrase twice. Existing provider credentials remain
+encrypted; no provider is contacted. Stop concurrent profile edits first.
+Retire old protected key copies securely: changing the wrapper neither
+invalidates those copies nor rotates the underlying provider API key.
 
 The encrypted, per-OS-user profiles live under
 `user.home/.openveyra/ai/<provider>/`. A random AES-256 key is wrapped with

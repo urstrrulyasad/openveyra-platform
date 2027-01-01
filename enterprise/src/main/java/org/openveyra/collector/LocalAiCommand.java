@@ -35,7 +35,19 @@ final class LocalAiCommand {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
+                out.println("openveyra manage ai change-passphrase <provider>");
                 return 0;
+            }
+            if (args.length == 2 && "change-passphrase".equals(args[0])) {
+                var id = ProviderCatalog.get(args[1]).id();
+                if (!"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"))
+                        || !ProviderCatalog.get(id).localOnly()
+                        && !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_BANKING_MODE", "true"))) {
+                    err.println("Profile operation blocked by local policy.");
+                    return 2;
+                }
+                return ChangePassphrase.run(profiles.resolve(id).resolve("master.key"),
+                        prompt == null ? null : prompt::read, out, err);
             }
             if (args.length == 1 && "providers".equals(args[0])) {
                 for (var spec : ProviderCatalog.all().values())

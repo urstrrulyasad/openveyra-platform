@@ -48,6 +48,17 @@ The online backup primitive is covered by live H2 integration tests; this CLI
 uses a stopped database, not a remote online backup administration service.
 No crash/power-loss or production disaster-recovery certification is claimed.
 
+## Change the local backup passphrase
+
+Stop concurrent recovery operations and use
+**openveyra manage recovery change-passphrase** in the owning OS account.
+Enter the current passphrase and confirm a different new passphrase twice
+in the hidden terminal prompts. This re-protects the same backup key with
+fresh wrapping parameters, so existing snapshots stay verifiable. It does
+not change a database password, restore data, or recover a lost key.
+Back up the new protected key separately. Copies of the previous key file
+remain valid with their original passphrases and must be protected accordingly.
+
 ## Upgrading from Community RC2 (embedded H2)
 
 The V2 migration adds a tenant/sequence index for ordered fleet reads.
