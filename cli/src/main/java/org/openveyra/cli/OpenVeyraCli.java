@@ -93,7 +93,7 @@ public final class OpenVeyraCli {
         out.println("  jdk list               List locally discovered application JDKs (metadata only)");
         out.println("  jdk home [--project <dir>] [--root <trusted-dir>]  Resolve selected installed application JDK");
         out.println("  jdk run [--project <dir>] [--root <trusted-dir>] -- <java arguments>  Run selected Java");
-        out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai)");
+        out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai, flow)");
     }
 
     private static int handleVersion(boolean json, java.io.PrintStream out) {
@@ -553,7 +553,7 @@ public final class OpenVeyraCli {
 
     private static int handleManage(JdkManager manager, String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         if (args.length < 2) {
-            err.println("Usage: openveyra manage <recovery|license|jdk|ai> [options]");
+            err.println("Usage: openveyra manage <recovery|license|jdk|ai|flow> [options]");
             return 1;
         }
         String[] shifted = java.util.Arrays.copyOfRange(args, 1, args.length);
@@ -562,6 +562,7 @@ public final class OpenVeyraCli {
             case "license" -> handleLicense(json, out);
             case "jdk" -> handleAdvancedJdk(manager, shifted, out);
             case "ai" -> handleLocalMaintenance(shifted, "--openveyra-local-ai", err);
+            case "flow" -> handleLocalMaintenance(shifted, "--openveyra-local-flow", err);
             default -> {
                 err.println("Unknown manage subcommand: " + shifted[0]);
                 yield 1;

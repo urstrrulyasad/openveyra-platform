@@ -62,6 +62,10 @@ public class EnterpriseApplication {
             System.exit(LocalH2RecoveryCommand.main(java.util.Arrays.copyOfRange(args, 1, args.length)));
             return;
         }
+        if (args.length > 0 && "--openveyra-local-flow".equals(args[0])) {
+            System.exit(LocalFlowCommand.main(java.util.Arrays.copyOfRange(args, 1, args.length)));
+            return;
+        }
         SpringApplication.run(EnterpriseApplication.class, args);
     }
 
