@@ -10,6 +10,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 
 /** Local operator-only maintenance of an existing stopped embedded H2 database. No HTTP endpoint. */
@@ -25,6 +26,7 @@ final class LocalH2RecoveryCommand {
     static int run(String[] args, Path keyFile, SecretPrompt prompt, PrintStream out, PrintStream err) {
         char[] passphrase = null, confirm = null, dbPassword = null;
         byte[] rawKey = null;
+        String phase = "arguments";
         try {
             if (args.length == 0 || args.length == 1 && "--help".equals(args[0])) {
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
@@ -48,7 +50,9 @@ final class LocalH2RecoveryCommand {
             if (!dbUser.matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException("Invalid database user");
             Path first = path(args[1]);
             Path second = positional >= 3 ? path(args[2]) : null;
+            phase = "database-path";
             if ("h2-backup".equals(action)) first = existingDatabase(first);
+            phase = "destination";
             if (second != null && Files.exists(second, LinkOption.NOFOLLOW_LINKS))
                 throw new SecurityException("Destination already exists");
             if ("h2-restore".equals(action) && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
@@ -57,6 +61,7 @@ final class LocalH2RecoveryCommand {
                 err.println("An interactive local terminal is required for recovery key and database passwords.");
                 return 2;
             }
+            phase = "recovery-key";
             passphrase = prompt.read("Recovery key passphrase (12+ characters): ");
             if (passphrase == null || passphrase.length < 12 || passphrase.length > 4096) return 2;
             if ("h2-backup".equals(action) && !Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -67,10 +72,12 @@ final class LocalH2RecoveryCommand {
                 rawKey = protector.unlockOrCreate("h2-backup".equals(action)).getEncoded();
                 var macKey = new SecretKeySpec(rawKey, "HmacSHA256");
                 if ("h2-verify".equals(action)) {
+                    phase = "snapshot-verification";
                     boolean verified = RecoveryManager.verifyAuthenticatedSnapshot(first, macKey);
                     out.println(verified ? "Authenticated snapshot integrity verified." : "Snapshot integrity verification refused.");
                     return verified ? 0 : 2;
                 }
+                phase = "database-password";
                 dbPassword = prompt.read("H2 database password (empty only if configured empty): ");
                 if (dbPassword == null || dbPassword.length > 4096) return 2;
                 String password = new String(dbPassword); // JDBC requires a String; never printed or passed to a process
@@ -79,9 +86,11 @@ final class LocalH2RecoveryCommand {
                     // exclusive file lock refuses this direct offline connection.
                     var source = new DriverManagerDataSource("jdbc:h2:file:" + first + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE",
                             dbUser, password);
+                    phase = "authenticated-backup";
                     H2BackupService.createOnlineBackup(new JdbcTemplate(source), second, macKey);
                     out.println("Authenticated embedded H2 snapshot created. Contents are not encrypted; store securely.");
                 } else {
+                    phase = "authenticated-restore";
                     H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password);
                     out.println("Verified database restored to a new offline directory. No live service was changed.");
                 }
@@ -89,7 +98,7 @@ final class LocalH2RecoveryCommand {
             }
         } catch (Exception e) {
             // Database errors can include URL parameters or filesystem information.
-            err.println("H2 recovery refused. Check stopped service, paths, permissions, credentials and snapshot integrity.");
+            err.println("H2 recovery refused (" + phase + "). Check stopped service, paths, permissions, credentials and snapshot integrity.");
             return 2;
         } finally {
             for (char[] chars : new char[][]{passphrase, confirm, dbPassword})
@@ -104,13 +113,40 @@ final class LocalH2RecoveryCommand {
         return Path.of(raw).toAbsolutePath().normalize();
     }
 
-    private static Path existingDatabase(Path base) throws Exception {
+    static Path existingDatabase(Path base) throws Exception {
+        base = base.toAbsolutePath().normalize();
         if (base.getParent() == null || base.getFileName() == null
                 || !base.getFileName().toString().matches("[a-zA-Z0-9_-]{1,80}"))
             throw new SecurityException("Invalid database base");
         Path db = base.resolveSibling(base.getFileName() + ".mv.db");
-        if (Files.isSymbolicLink(db) || !Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS)
-                || !db.toRealPath().equals(db)) throw new SecurityException("Database must be an existing regular file without links");
-        return base;
+        // Compare the canonical spelling both with and without following links.
+        // Windows temporary paths can legitimately use DOS 8.3 aliases (e.g.
+        // RUNNER~1); comparing the canonical result with the raw spelling
+        // incorrectly rejected those paths. Still refuse symbolic links and
+        // junction redirections, including intermediate path components.
+        Path current = db.getRoot();
+        for (Path component : db) {
+            current = current.resolve(component);
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS))
+                throw new SecurityException("Database path does not exist");
+            var attributes = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attributes.isSymbolicLink() || attributes.isOther())
+                throw new SecurityException("Database path contains a symbolic link or special file");
+        }
+        if (!Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS))
+            throw new SecurityException("Database must be an existing regular file");
+        Path real = db.toRealPath();
+        if (!real.equals(db.toRealPath(LinkOption.NOFOLLOW_LINKS)))
+            throw new SecurityException("Database path contains a filesystem redirection");
+        String name = real.getFileName().toString();
+        if (!name.matches("[a-zA-Z0-9_-]{1,80}\\.mv\\.db"))
+            throw new SecurityException("Invalid canonical database name");
+        Path canonical = real.resolveSibling(name.substring(0, name.length() - ".mv.db".length()));
+        // Revalidate after canonicalization: path aliases must not introduce
+        // JDBC URL settings, control characters, or non-local device paths.
+        Path checked = path(canonical.toString());
+        if (checked.toString().startsWith("\\\\"))
+            throw new SecurityException("Network or device database paths are not supported");
+        return checked;
     }
 }

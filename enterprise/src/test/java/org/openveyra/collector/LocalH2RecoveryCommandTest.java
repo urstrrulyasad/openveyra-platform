@@ -9,8 +9,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Assumptions;
 import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -67,6 +69,52 @@ class LocalH2RecoveryCommandTest {
         assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-restore",snapshot.toString(),temp.resolve("tampered").toString(),"openveyra",
                 "--db-user","maintenance"},key,inputs(pass,dbPass),out,out));
         assertFalse(Files.exists(temp.resolve("tampered")));
+    }
+
+    @Test void canonicalizesExistingDatabaseWithoutWeakeningPathChecks() throws Exception {
+        Path base = temp.resolve("regular");
+        Path file = Files.writeString(temp.resolve("regular.mv.db"), "path-only fixture");
+        Path actual = LocalH2RecoveryCommand.existingDatabase(base);
+        assertEquals(file.toRealPath(), actual.resolveSibling(actual.getFileName() + ".mv.db"));
+        assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(temp.resolve("missing")));
+        assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(temp.resolve("invalid;name")));
+        Path folder = Files.createDirectory(temp.resolve("directory.mv.db"));
+        assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(folder.resolveSibling("directory")));
+    }
+
+    @Test void refusesSymbolicLinksToFileAndParentDirectory() throws Exception {
+        Path actual = Files.createDirectory(temp.resolve("actual"));
+        Path file = Files.writeString(actual.resolve("database.mv.db"), "path-only fixture");
+        Path alias = temp.resolve("alias");
+        Path fileAlias = temp.resolve("file-alias.mv.db");
+        try {
+            Files.createSymbolicLink(alias, actual);
+            Files.createSymbolicLink(fileAlias, file);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            Assumptions.assumeTrue(false, "Symbolic links unavailable on this filesystem");
+        }
+        assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(alias.resolve("database")));
+        assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(fileAlias.resolveSibling("file-alias")));
+    }
+
+    @Test void refusesWindowsJunctionToExistingDatabase() throws Exception {
+        Assumptions.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        Path actual = Files.createDirectory(temp.resolve("actual"));
+        Files.writeString(actual.resolve("database.mv.db"), "path-only fixture");
+        Path junction = temp.resolve("junction");
+        // Junctions do not require the symbolic-link privilege on ordinary NTFS.
+        Process p = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
+                junction.toString(), actual.toString()).redirectErrorStream(true).start();
+        try {
+            assertTrue(p.waitFor(20, TimeUnit.SECONDS), "Junction fixture timed out");
+            assertEquals(0, p.exitValue(), "Junction fixture creation failed");
+            assertTrue(Files.exists(junction.resolve("database.mv.db")));
+            assertThrows(SecurityException.class, () -> LocalH2RecoveryCommand.existingDatabase(junction.resolve("database")));
+        } finally {
+            p.destroyForcibly();
+            // Delete the link itself, not its target.
+            Files.deleteIfExists(junction);
+        }
     }
 
     @Test void refusesInvalidPathsMissingDatabaseAndUnavailableConsoleWithoutKeyCreation() {
