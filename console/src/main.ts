@@ -3,7 +3,7 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
-import {encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
+import {decodeSchedule,encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
 import type {WorkflowMode} from './workflow';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
@@ -212,6 +212,9 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </div>
  <details class="schedule">
  <summary>Schedule locally</summary>
+ <label for="schedule-file">Import schedule template</label>
+ <input id="schedule-file" type="file" accept=".json,application/json" (change)="importSchedule($any($event.target))" [disabled]="diagnosticBusy()">
+ <p>Import replaces the editor contents only. It clears the selected JVM and does not schedule or execute anything.</p>
  <p>Use the current workflow as the first stage. Exporting does not save or run a job on the collector.</p>
  <label for="schedule-minutes">Interval in minutes (1–1440)</label>
  <input id="schedule-minutes" type="number" min="1" max="1440" step="1" [value]="minutes()" (input)="minutes.set($any($event.target).valueAsNumber)">
@@ -567,21 +570,43 @@ class ConsoleApp implements OnDestroy {
    }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }catch{this.workflowMessage.set('Choose a valid workflow name and at least one built-in agent.');}
  }
+ private templateRequest=0;
+ async importSchedule(input:HTMLInputElement){
+  const file=input.files?.[0],gen=this.generation;
+  input.value='';
+  if(!file||this.diagnosticBusy()||!this.connected())return;
+  const request=++this.templateRequest;
+  try{
+   if(file.size>MAX_WORKFLOW_BYTES)throw Error('Too large');
+   const schedule=decodeSchedule(await file.text());
+   if(gen!==this.generation||request!==this.templateRequest||!this.connected()||this.diagnosticBusy())return;
+   const ready=new Set(this.agents().filter(a=>a.execution==='telemetry').map(a=>a.id));
+   if(![...schedule.steps,...schedule.followUp].every(id=>ready.has(id)))throw Error('Agent unavailable');
+   this.diagnosticInstance.set('');this.workflowName.set('Imported schedule');
+   this.diagnosticPlan.set(schedule.steps);this.diagnosticMode.set(schedule.mode);
+   this.minutes.set(schedule.intervalMinutes);this.condition.set(schedule.condition);this.followUp.set(schedule.followUp);
+   this.diagnosticResult.set(null);this.diagnosticError.set('');
+   this.workflowMessage.set('Schedule loaded for editing. No job was installed or run.');
+  }catch{
+   if(gen===this.generation&&request===this.templateRequest)this.workflowMessage.set('Schedule refused. Your editor contents were not changed.');
+  }
+ }
  async importWorkflow(input:HTMLInputElement){
   const file=input.files?.[0],gen=this.generation;
   input.value='';
   if(!file||this.diagnosticBusy()||!this.connected())return;
+  const request=++this.templateRequest;
   try{
    if(file.size>MAX_WORKFLOW_BYTES)throw Error('Too large');
    const workflow=decodeWorkflow(await file.text());
-   if(gen!==this.generation||!this.connected()||this.diagnosticBusy())return;
+   if(gen!==this.generation||request!==this.templateRequest||!this.connected()||this.diagnosticBusy())return;
    if(!workflow.steps.every(id=>this.agents().some(a=>a.execution==='telemetry'&&a.id===id)))throw Error('Agent unavailable');
    this.changeCondition('NEVER');this.minutes.set(15);
    this.workflowName.set(workflow.name);this.diagnosticPlan.set(workflow.steps);
    this.diagnosticMode.set(workflow.schemaVersion===2?workflow.mode:'sequential');
    this.diagnosticResult.set(null);this.diagnosticError.set('');
    this.workflowMessage.set('Workflow imported. Select a JVM and run when ready.');
-  }catch{if(gen===this.generation)this.workflowMessage.set('Workflow refused. Use an OpenVeyra JSON template with supported built-in agents.');}
+  }catch{if(gen===this.generation&&request===this.templateRequest)this.workflowMessage.set('Workflow refused. Use an OpenVeyra JSON template with supported built-in agents.');}
  }
  async runDiagnostics(){
   const instance=this.diagnosticInstance(),plan=this.diagnosticPlan(),mode=this.diagnosticMode();
