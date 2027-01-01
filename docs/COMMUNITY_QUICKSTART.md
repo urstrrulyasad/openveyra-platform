@@ -114,7 +114,7 @@ No separate install, discover or Java-download command is required.
 | `jdk list` | Enumerate local application JDK metadata, including side-by-side OpenVeyra installations. |
 | `jdk home` / `jdk run -- ...` | Resolve the selected JDK and explicitly run its Java executable; no machine-wide PATH change. |
 | `jdk verify <file> --sha256 <digest>` | Check archive integrity only. |
-| `update --verify-signed` | Verify an offline signed update with independently trusted key and anti-rollback state; optional create-only staging ([guide](security/OFFLINE_UPDATE_STAGING.md)) |
+| `update --verify-signed` | Verify an offline signed update with independently trusted key and initialized protected anti-rollback state; optional create-only staging; explicit snapshot-only mode cannot stage ([guide](security/OFFLINE_UPDATE_STAGING.md)) |
 | `manage recovery h2-backup` | Back up a stopped local embedded database ([recovery guide](COMMUNITY_H2_RECOVERY.md)) |
 | `--help` | Show all optional commands |
 

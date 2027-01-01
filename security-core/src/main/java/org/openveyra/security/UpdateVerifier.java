@@ -22,6 +22,7 @@ import java.util.Set;
  * Fail-closed: rejects unsigned, tampered, expired, downgraded, wrong-product, or revoked bundles.
  */
 public final class UpdateVerifier {
+    public static final long MAX_FILE_BYTES = 8L * 1024 * 1024 * 1024;
     public static final String EXPECTED_PRODUCT = "openveyra";
 
     public record Manifest(
@@ -76,8 +77,13 @@ public final class UpdateVerifier {
         try (InputStream input = Files.newInputStream(payload, LinkOption.NOFOLLOW_LINKS)) {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[64 * 1024];
+            long read = 0;
             int count;
-            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+            while ((count = input.read(buffer)) != -1) {
+                read += count;
+                if (read > MAX_FILE_BYTES) return new VerificationResult(false, "payload byte limit exceeded");
+                digest.update(buffer, 0, count);
+            }
             return compareDigest(manifest, digest.digest());
         } catch (IOException | GeneralSecurityException | SecurityException e) {
             return new VerificationResult(false, "payload verification error");

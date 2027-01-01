@@ -6,7 +6,7 @@ This feature never downloads, extracts, executes, or installs an update.
 
 **Trust setup is an operator responsibility.** Supply a trusted Ed25519
 X.509 SubjectPublicKeyInfo public key (DER or PEM), its expected key ID, and
-the current protected state file from an independently authenticated source.
+the current protected state file initialized at the independently known installed sequence.
 Do not obtain the trusted key or anti-rollback floor from the candidate
 bundle. Protect those files against unauthorized changes; missing or invalid
 state is refused. An engineering-preview release with SHA-256 checksums alone
@@ -31,7 +31,7 @@ exactly one `seq=<installed sequence>` and zero or more distinct
 `revoked=<key id>` rows. The candidate sequence must exceed the protected
 floor and the manifest must be unexpired and not revoked.
 
-Verify without changing files (Linux uses the selected version-specific CLI,
+Initialize the protected state once as described below, then verify without changing files (Linux uses the selected version-specific CLI,
 e.g. `openveyra-21`):
 
 ```sh
@@ -83,14 +83,22 @@ Each read/update under the store API reloads an exact validated snapshot while
 holding the stable OS file lock. Concurrent writers cannot lower the sequence
 or forget revocations. Writes use private random temporary files, force file
 contents to disk, and require atomic rename (no non-atomic fallback).
-The verification-only CLI accepts independently provisioned strict snapshots
-without creating a lock or modifying state; it does not promise that a staged
-candidate will remain valid if the operator subsequently advances or revokes
-trust. Activation must reverify under the protected lifecycle transaction.
+By default, signed verification and staging now require the initialized, owner-only
+state and permanent lock marker. The final payload hash, expiration check and
+create-only publication (if requested) are serialized with cooperating floor and
+revocation writers. The clock is checked again after hashing. These operations
+do not advance the floor. A candidate staged before a later revocation or floor
+advance may become invalid; activation must reverify it under the protected
+lifecycle transaction.
+
+For an independently provisioned legacy read-only snapshot, add the explicit
+`--snapshot-only` flag to verification. This mode reports `protectedState:false`
+and cannot be combined with `--stage`. Do not initialize a new floor over an
+existing or lost protected state to bypass this restriction.
 
 This is cooperation-based protection for processes that use this store, not
 hardware-backed protection from a privileged or same-identity attacker.
-Existing externally provisioned state remains readable for verification.
+Existing externally provisioned state remains readable only in the explicit verification-only snapshot mode.
 The new mutable store requires deliberate provisioning; never use
 initialization to reset a previously installed floor. On incomplete provisioning
 retain the marker and recover only from an independently trusted floor.
