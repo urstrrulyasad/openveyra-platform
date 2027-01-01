@@ -81,7 +81,8 @@ public final class OpenVeyraCli {
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
         out.println("  service rotate-token read|ingest   Linux admin only; stop this installed collector first");
-        out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
+        out.println("  diagnose [--pid self]  Inspect live JVM MXBeans without attach");
+        out.println("  diagnose --pid <id> --allow-attach  Authorized local VM version only, outside Banking Mode");
         out.println("  diagnose --isolated-heap <used-bytes> <max-bytes> [--json]  Confined, read-only heap advisory");
         out.println("  diagnose --isolated-heap --instance <uuid> --port <loopback-port> [--json]");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
@@ -233,13 +234,36 @@ public final class OpenVeyraCli {
     private static int handleDiagnose(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
         if (java.util.Arrays.stream(args).anyMatch(value -> value.startsWith("--isolated-heap")))
             return HeapDiagnosticCommand.run(args, out, err);
-        String pid = optionValue(args, "--pid", hasFlag(args, "--pid") ? "" : "self");
+        String pid = "self";
+        boolean selected = false, allowAttach = false, seenJson = false;
+        for (int i = 1; i < args.length; i++) {
+            if ("--pid".equals(args[i]) && !selected && i + 1 < args.length) {
+                pid = args[++i];
+                selected = true;
+            } else if ("--allow-attach".equals(args[i]) && !allowAttach) {
+                allowAttach = true;
+            } else if ("--json".equals(args[i]) && !seenJson) {
+                seenJson = true;
+            } else {
+                err.println("Invalid or duplicate diagnostic option.");
+                return 1;
+            }
+        }
         if (!"self".equals(pid)) {
             if (!pid.matches("[1-9][0-9]{0,8}")) {
                 err.println("A positive numeric PID is required (or self).");
                 return 1;
             }
+            // Refuse before target lookup, command discovery or starting an attach tool.
+            if (!allowAttach || !"false".equalsIgnoreCase(System.getenv("OPENVEYRA_BANKING_MODE"))) {
+                err.println("External attach requires explicit consent outside Banking Mode.");
+                return 2;
+            }
             return diagnoseExternalPid(pid, json, out, err);
+        }
+        if (allowAttach) {
+            err.println("Self diagnostics do not use attach.");
+            return 1;
         }
         MemoryMXBean mem = ManagementFactory.getMemoryMXBean();
         ThreadMXBean threads = ManagementFactory.getThreadMXBean();

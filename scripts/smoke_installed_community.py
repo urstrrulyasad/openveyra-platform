@@ -229,7 +229,10 @@ class Smoke {
                     and latest["directBufferUsedBytes"] >= 0 and latest["directBufferCapacityBytes"] >= 0
                     and latest["directBufferCount"] >= 0 and latest["metaspaceUsedBytes"] >= 0,
                     "Optional real memory-pool telemetry did not reach embedded H2")
-            diagnosis = json.loads(command(cli + ["diagnose", "--pid", str(target.pid), "--json"]))
+            inspect = cli + ["diagnose", "--pid", str(target.pid), "--json", "--allow-attach"]
+            require(not command(inspect, expected=2, env=local_env).strip(), "Banking Mode must deny attach")
+            # Only the CLI inspecting this disposable child opts in; the service stays protected.
+            diagnosis = json.loads(command(inspect, env=dict(local_env, OPENVEYRA_BANKING_MODE="false")))
             require(diagnosis["source"] == "jcmd" and diagnosis["targetPid"] == target.pid
                     and diagnosis["vmVersion"] and not diagnosis["syncAi"],
                     "Installed CLI did not diagnose the real application JVM")

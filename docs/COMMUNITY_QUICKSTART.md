@@ -107,7 +107,7 @@ No separate install, discover or Java-download command is required.
 |---|---|
 | `doctor` | Check the actual installed JDK, management runtime and Studio |
 | `studio` | Open the management console |
-| `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
+| `diagnose --pid <PID> --allow-attach` | Read VM version only on an authorized non-banking host with explicit local opt-in (see [diagnostic policy](RUNTIME_DIAGNOSTICS.md)) |
 | `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
 | `optimize` | Advisory tuning for the CLI JVM by default; explicitly select an observed JVM with --instance and --port |
 | `update state init/status/revoke` | Provision, inspect and permanently revoke keys in a protected local state file (never reset or activate). |

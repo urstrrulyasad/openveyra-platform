@@ -103,7 +103,7 @@ final class LocalWindowsStudio {
             validateOrCreateTokens();
             String read=readToken(state.resolve("read-token")),ingest=readToken(state.resolve("ingest-token"));
             if(read.equals(ingest))throw new IOException("Studio credentials are not distinct");
-            ProcessBuilder builder=new ProcessBuilder(javaw.toString(),"-jar",enterpriseJar.toString());
+            ProcessBuilder builder=new ProcessBuilder(javaw.toString(),"-XX:+DisableAttachMechanism","-jar",enterpriseJar.toString());
             builder.directory(state.toFile());
             cleanEnvironment(builder.environment());
             builder.environment().put("OPENVEYRA_BIND_ADDRESS","127.0.0.1");

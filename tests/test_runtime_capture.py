@@ -1,8 +1,16 @@
 import json, os, pathlib, subprocess, sys, tempfile, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+from unittest.mock import patch
 import runtime_capture as rc
 class Tests(unittest.TestCase):
+    def test_banking_blocks_before_discovery(self):
+        for env in ({},{"OPENVEYRA_BANKING_MODE":"true"},{"OPENVEYRA_BANKING_MODE":"off"}):
+            with patch.dict(os.environ, env, clear=True), patch.object(rc,"jcmd") as discover:
+                with self.assertRaisesRegex(ValueError,"Banking Mode"):
+                    rc.capture(123,1,None)
+                discover.assert_not_called()
+
     def test_redaction(self):
         raw=b'"SECRET user account"\n   java.lang.Thread.State: BLOCKED (on object monitor)\nFound one Java-level deadlock:\nFound 1 deadlock.\n'
         result=rc.thread_summary(raw)
@@ -21,6 +29,7 @@ class Tests(unittest.TestCase):
             self.assertGreaterEqual(data["gcEvents"],1)
             self.assertGreaterEqual(data["events"],1)
     @unittest.skipIf(os.environ.get("OPENVEYRA_SKIP_ATTACH")=="1","local environment explicitly disallows Attach; CI must test")
+    @patch.dict(os.environ, {"OPENVEYRA_BANKING_MODE":"false"})
     def test_live_capture(self):
         proc=subprocess.Popen(["java","-Xmx64m",str(ROOT/"tests/DiagnosticFixture.java")],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:

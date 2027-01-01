@@ -89,7 +89,7 @@ Environment=OPENVEYRA_BIND_ADDRESS=127.0.0.1
 Environment=OPENVEYRA_BANKING_MODE=true
 Environment=OPENVEYRA_PORT=${DEFAULT_PORT}
 EnvironmentFile=/etc/openveyra/jdk-${JDK_MAJOR}.env
-ExecStart=${JAVA_LAUNCHER} -Dopenveyra.home=${INSTALL_DIR} -jar ${INSTALL_DIR}/bin/openveyra-enterprise.jar
+ExecStart=${JAVA_LAUNCHER} -XX:+DisableAttachMechanism -Dopenveyra.home=${INSTALL_DIR} -jar ${INSTALL_DIR}/bin/openveyra-enterprise.jar
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=true
