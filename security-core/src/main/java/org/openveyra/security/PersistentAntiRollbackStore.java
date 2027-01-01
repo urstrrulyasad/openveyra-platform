@@ -61,10 +61,12 @@ public final class PersistentAntiRollbackStore {
             synchronized (JVM_LOCK) {
                 // A previously initialized store always leaves its lock marker behind.
                 // Refuse new provisioning if even that marker already exists.
-                if (Files.exists(this.stateFile, NOFOLLOW)) throw new SecurityException("State already exists");
+                if (!Files.notExists(this.stateFile, NOFOLLOW) || !Files.notExists(pendingFile(), NOFOLLOW))
+                    throw new SecurityException("State or recovery marker already exists");
                 createPrivateFile(lockFile);
                 try (FileChannel channel = openLock(); FileLock ignored = channel.lock()) {
-                    if (Files.exists(this.stateFile, NOFOLLOW)) throw new SecurityException("State already exists");
+                    if (!Files.notExists(this.stateFile, NOFOLLOW) || !Files.notExists(pendingFile(), NOFOLLOW))
+                        throw new SecurityException("State or recovery marker already exists");
                     persist(new Snapshot(initialSequence, Set.of()), false);
                 }
                 // On failed provisioning retain the marker. Administrative recovery is explicit.
@@ -114,7 +116,7 @@ public final class PersistentAntiRollbackStore {
             if (recover) {
                 if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending, 4096), intent))
                     throw new SecurityException("Different interrupted update");
-            } else if (Files.exists(pending, NOFOLLOW)) {
+            } else if (!Files.notExists(pending, NOFOLLOW)) {
                 throw new SecurityException("Unresolved update, recovery required");
             }
             if (recover && current.sequence() == next.versionSequence()) {
@@ -152,7 +154,37 @@ public final class PersistentAntiRollbackStore {
     }
 
     public boolean recoveryRequired() throws IOException {
-        return locked(current -> Files.exists(pendingFile(), NOFOLLOW));
+        return locked(current -> !Files.notExists(pendingFile(), NOFOLLOW));
+    }
+
+    public enum RecoveryPhase { CLEAR, RESTORE_PREVIOUS, CHECK_COMMITTED, MANUAL_REVIEW }
+    public record RecoveryStatus(long installedSequence, RecoveryPhase phase) {}
+
+    /** Only report what the protected state implies. Never trust journal contents as authorization. */
+    public RecoveryStatus recoveryStatus() throws IOException {
+        return locked(current -> {
+            Path marker = pendingFile();
+            if (Files.notExists(marker, NOFOLLOW))
+                return new RecoveryStatus(current.sequence(), RecoveryPhase.CLEAR);
+            try {
+                String[] lines = new String(FileVaultStore.readPrivateBounded(marker, 4096),
+                        StandardCharsets.US_ASCII).split("\n", -1);
+                if (lines.length == 4 && lines[3].isEmpty() && validKey(lines[2])
+                        && !current.revokedKeys().contains(lines[2])
+                        && lines[0].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")
+                        && lines[1].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")) {
+                    long old = Long.parseLong(lines[0].substring(0, lines[0].indexOf(':')));
+                    long next = Long.parseLong(lines[1].substring(0, lines[1].indexOf(':')));
+                    if (old < next && current.sequence() == old)
+                        return new RecoveryStatus(current.sequence(), RecoveryPhase.RESTORE_PREVIOUS);
+                    if (old < next && current.sequence() == next)
+                        return new RecoveryStatus(current.sequence(), RecoveryPhase.CHECK_COMMITTED);
+                }
+            } catch (IOException | IllegalArgumentException | SecurityException unsafe) {
+                // Never claim clear or echo untrusted file contents when evidence is unreadable.
+            }
+            return new RecoveryStatus(current.sequence(), RecoveryPhase.MANUAL_REVIEW);
+        });
     }
 
     private static void requireSigned(SignedPackage item, PublicKey key, Set<String> revoked, Clock clock)
@@ -168,7 +200,7 @@ public final class PersistentAntiRollbackStore {
 
     public void advanceSequence(long newSequence) throws IOException {
         locked(current -> {
-            if (Files.exists(pendingFile(), NOFOLLOW)) throw new SecurityException("Recovery required");
+            if (!Files.notExists(pendingFile(), NOFOLLOW)) throw new SecurityException("Recovery required");
             if (newSequence <= current.sequence())
                 throw new SecurityException("Anti-rollback violation: sequence must increase");
             Snapshot next = new Snapshot(newSequence, current.revokedKeys());

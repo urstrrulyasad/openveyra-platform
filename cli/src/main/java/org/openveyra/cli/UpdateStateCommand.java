@@ -19,7 +19,7 @@ final class UpdateStateCommand {
             String action = args[2];
             Set<String> fields = switch (action) {
                 case "init" -> Set.of("--state", "--installed-sequence");
-                case "status" -> Set.of("--state");
+                case "status", "recovery" -> Set.of("--state");
                 case "revoke" -> Set.of("--state", "--key-id");
                 default -> throw new IllegalArgumentException("Unknown state command");
             };
@@ -44,6 +44,23 @@ final class UpdateStateCommand {
             } else {
                 store = new PersistentAntiRollbackStore(path);
                 if (action.equals("revoke")) store.revokeKey(values.get("--key-id"));
+            }
+            if (action.equals("recovery")) {
+                var report = store.recoveryStatus();
+                if (json) {
+                    out.printf(java.util.Locale.ROOT,
+                            "{\"installedSequence\":%d,\"phase\":\"%s\",\"activationPerformed\":false}%n",
+                            report.installedSequence(), report.phase());
+                } else {
+                    out.printf("Installed sequence: %d%nRecovery phase: %s%n", report.installedSequence(), report.phase());
+                    out.println(switch (report.phase()) {
+                        case CLEAR -> "No pending marker. This does not verify installed package health.";
+                        case RESTORE_PREVIOUS -> "Uncommitted transaction. Check package manager state before recover-deb with the original pair.";
+                        case CHECK_COMMITTED -> "New sequence committed. Use recover-deb with the original pair to verify; do not downgrade.";
+                        case MANUAL_REVIEW -> "Inconsistent, unsafe or revoked recovery information. Preserve files for operator review.";
+                    });
+                }
+                return report.phase() == PersistentAntiRollbackStore.RecoveryPhase.CLEAR ? 0 : 2;
             }
             var state = store.snapshot();
             String keys = String.join("\",\"", new TreeSet<>(state.revokedKeys()));
