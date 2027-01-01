@@ -2,7 +2,11 @@
   <Package Name="OpenVeyra JDK $(var.JdkVersion) Community (DEV preview)"
            Manufacturer="OpenVeyra Project" Version="$(var.ProductVersion)"
            UpgradeCode="$(var.UpgradeCode)" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer OpenVeyra JDK $(var.JdkVersion) package is installed." />
+    <!-- Keep removal inside the MSI transaction so Windows Installer can restore
+         the previous product if the upgraded package fails to install. -->
+    <Launch Condition="Installed OR (NOT RollbackDisabled AND NOT DISABLEROLLBACK)"
+            Message="OpenVeyra requires Windows Installer rollback protection." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer OpenVeyra JDK $(var.JdkVersion) package is installed." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="OVROOT" Name="OpenVeyra">

@@ -1,0 +1,68 @@
+# Offline Windows MSI maintenance (engineering preview)
+
+The optional Windows adapter uses the same signed-pair journal as Debian.
+It targets **direct MSI installs only**, not Burn/EXE-managed products,
+portable installations or a first installation. The current identity allowlist
+is the x64 Community DEV preview package and its per-JDK upgrade code.
+Unsigned development fixtures are not a trusted update source. This path
+requires a separately provisioned operator signing key and signed manifests;
+it is not a production signing or Windows qualification claim.
+
+## Before activation
+
+1. Back up application data, stop Studio, and stop JVMs using the target.
+   Use an already elevated maintenance session and a separate trusted
+   Java 17+ CLI installation **outside** the target. Do not run from the
+   target directory. Keep other installers and directory writers out of the
+   maintenance window. This command cannot coordinate with arbitrary installers.
+2. Use standard x64 Windows paths on local NTFS. Under
+   C:\Program Files\OpenVeyra Maintenance\jdk-21 (use the selected major),
+   provision an administrator-controlled tree with no writable access for
+   untrusted principals, links, junctions or redirected directories. Use a
+   single trusted administrator identity for private state and both payloads.
+   The command never requests elevation, changes system policy or fetches tools.
+   Windows PowerShell 5.1 and Windows Installer COM must be available.
+3. Provision `release.der` from an independent trusted source. Keep the current
+   protected state in the file named `state`, with its original .state.lock.
+   Follow [state provisioning](OFFLINE_UPDATE_STAGING.md) once at the
+   independently known installed sequence. Never reinitialize pending state.
+4. Supply candidate/manifest.txt and candidate/package.msi, and the original
+   previous/manifest.txt and previous/package.msi. Each package.msi must
+   contain the exact signed bytes (the staging payload.bin can be renamed in
+   this private directory). Use owner-only ACLs for the payloads and state.
+   Both signed manifests must identify the same independently selected key,
+   use exact three-part MSI versions, and remain valid throughout maintenance.
+   This checks operator Ed25519 signatures, not Microsoft Authenticode.
+
+## Explicit local commands
+
+    openveyra update activate-msi 21 release-key-1 --confirm-offline
+    openveyra update recover-msi 21 release-key-1 --confirm-offline
+
+The first command uses fixed offline locations and verifies both payloads
+under the state lock. It checks MSI identity, embedded cabinets, numeric
+version ordering, distinct product codes, installed registration and runtime
+files. It requires the bundled candidate to place RemoveExistingProducts
+inside the [Windows Installer rollback transaction](https://docs.firegiant.com/wix/schema/wxs/majorupgrade/)
+and reject [disabled rollback](https://learn.microsoft.com/en-us/windows/win32/msi/rollbackdisabled).
+Only then can Windows Installer run the signed package. Package code
+executes with administrator privileges; use only trusted signing keys.
+
+- **0**: committed installation confirmed, or explicit recovery confirmed
+  the previous product. Check the printed outcome. No service is started.
+- **3**: activation failed but the previous installation was confirmed;
+  the protected sequence was not advanced.
+- **2**: refused or uncertain. Inspect Windows Installer and the protected
+  journal. Do not reset state, discard a pending marker or blindly retry.
+  Timeout or a reboot request is not a clean installer failure.
+
+After an interruption, first ensure no installer is running and resolve
+pending OS restarts. Use recover-msi only with the original signed pair.
+At the prior sequence, recovery confirms native rollback or reinstalls the
+signed prior MSI only when both product registration and the installation
+directory are absent. At the newer sequence recovery checks the committed
+installation only. A different, damaged or uncommitted newer installation
+requires manual intervention: there is no forced uninstall or downgrade.
+Neither operation restores customer data. File and registration checks are
+not a service health test. Native lifecycle and power-loss qualification
+remain separate from the Java adapter tests.
