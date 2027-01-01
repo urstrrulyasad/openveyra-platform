@@ -52,12 +52,15 @@ package as separate JDKs. For full usage, including direct Java execution and op
 ## Qualification boundary
 
 This workflow creates an **unsigned engineering preview, not a public
-production release**. Installer internal versions remain the development
-platform base version; the candidate file name does not make it a production
-upgrade. Checksums establish integrity, not the producer's cryptographic
-identity. Native-source compilation and development installer validation have
-passed independently, but the unified manual matrix remains unexecuted until
-explicitly run. Production signing, security maintenance, corresponding-source
+production release**. The unified native matrix completed for
+[RC2 at b257fe9](https://github.com/urstrrulyasad/openveyra-platform/actions/runs/53131723133),
+which produced an unsigned 161-asset draft. That draft is not a current-main build.
+Future candidate builds include the native package versions produced by
+`scripts/candidate_package_version.py`: for example, `0.1.0-rc.3` becomes
+Debian `0.1.0-0rc3` and MSI/Burn `0.1.3`. The same-source versioned development
+upgrade/downgrade and coexistence tests passed; this is not cross-source or
+cross-schema lifecycle qualification. The earlier RC2 remains unchanged.
+Checksums establish integrity, not the producer's cryptographic identity. Production signing, security maintenance, corresponding-source
 and license review, full compatibility suites (including any applicable
 commercial TCK), independent security assurance and clean-machine lifecycle
 qualification remain separate gates. Do not use these packages in banking
