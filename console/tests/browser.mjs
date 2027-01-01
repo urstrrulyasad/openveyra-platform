@@ -40,6 +40,31 @@ try{
  await page.getByText(id,{exact:true}).first().waitFor();
  await page.evaluate(axe.source);const report=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(report.violations.map(x=>({id:x.id,impact:x.impact})),[],'WCAG automated checks');
+ // Status endpoints are real collector APIs, not browser fixtures.
+ await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
+ await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
+ await page.getByText('Audit chain integrity',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Shield status unavailable.',{exact:true}).count(),0);
+ await page.getByRole('tab',{name:'Licensing'}).click();
+ await page.getByText('Community',{exact:true}).waitFor();
+ await page.getByText('Standard JVM',{exact:true}).waitFor();
+ await page.getByRole('tab',{name:'Exchange'}).click();
+ await page.getByText('Signed packages only',{exact:true}).waitFor();
+ await page.getByText('Sentinel enforcement',{exact:true}).waitFor();
+ // An endpoint failure clears only that DTO, not the unrelated fleet or Sentinel data.
+ const shieldRoute='**/api/v1/platform/shield';
+ await page.route(shieldRoute,route=>route.fulfill({status:503,body:'unavailable'}));
+ await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
+ await page.getByText('Shield status unavailable.',{exact:true}).waitFor({timeout:15000});
+ await page.getByText(/Unavailable platform data:.*Shield/).waitFor();
+ await page.getByText('Audit chain integrity',{exact:true}).waitFor();
+ await page.unroute(shieldRoute);
+ await page.getByText('HTTP requests inspected',{exact:true}).waitFor({timeout:15000});
+ await page.getByRole('tab',{name:/Advisories/}).click();
+ await page.getByRole('heading',{name:'Fleet advisory alerts'}).waitFor();
+ assert.equal(await page.getByText('Heap pressure',{exact:true}).count(),1);
+ await page.getByRole('button',{name:'Inspect '+id,exact:true}).first().click();
+ await page.getByRole('heading',{name:'Instance details'}).waitFor();
  await page.getByRole('tab',{name:/Agents/}).click();
  await page.getByRole('button',{name:'Add Memory Analysis Agent',exact:true}).waitFor();
  await page.getByLabel('Diagnostic instance').selectOption(id);
