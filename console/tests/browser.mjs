@@ -117,6 +117,16 @@ try{
  await page.getByLabel('Import workflow file').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...template,steps:['exec-shell']}))});
  await page.getByText(/Workflow refused/).waitFor();
  assert.equal(await page.getByRole('button',{name:/Remove Memory Analysis Agent/}).count(),1);
+ // The access filter still rejects all query strings. The old endpoint
+ // defaults to sequential; the new mode segment is a strict allowlist.
+ const diagnosticUrl=root+'/api/v1/platform/diagnostics/'+id+'/memory-analysis';
+ const authHeaders={Authorization:'Bearer '+read};
+ assert.equal((await fetch(diagnosticUrl+'?mode=parallel',{headers:authHeaders})).status,400);
+ assert.equal((await fetch(diagnosticUrl+'/shell',{headers:authHeaders})).status,400);
+ assert.equal((await fetch(diagnosticUrl+'/parallel')).status,401);
+ const existingRoute=await fetch(diagnosticUrl,{headers:authHeaders});
+ assert.equal(existingRoute.status,200);
+ assert.equal((await existingRoute.json()).mode,'sequential');
  await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
  await page.getByRole('heading',{name:'Diagnostic report'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);

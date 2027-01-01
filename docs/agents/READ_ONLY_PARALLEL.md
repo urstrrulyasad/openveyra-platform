@@ -2,8 +2,9 @@
 
 The existing Studio Agents panel supports sequential and parallel execution
 of one to six unique built-in diagnostic agents. Sequential remains the
-default. The authenticated analysis endpoint accepts mode=parallel (or
-mode=sequential); other values are rejected. Each execution reads only the
+default. The authenticated analysis endpoint accepts a final /parallel (or /sequential) path segment;
+other values are rejected. The original route still defaults to sequential.
+Query strings remain prohibited by the existing access filter. Each execution reads only the
 selected tenant's latest two retained telemetry samples once and uses the
 same immutable snapshot for every requested diagnostic.
 

@@ -13,7 +13,6 @@ import org.openveyra.shield.ShieldJdbcDriver;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -98,9 +97,9 @@ class PlatformController {
 
     // Read-only: the principal can inspect only its own retained JVM samples.
     // The only executable plan elements are six trusted deterministic handlers.
-    @GetMapping("/diagnostics/{instanceId}/{plan}")
+    @GetMapping({"/diagnostics/{instanceId}/{plan}", "/diagnostics/{instanceId}/{plan}/{mode}"})
     ResponseEntity<?> analyze(@PathVariable("instanceId") String instanceId, @PathVariable("plan") String plan,
-                              @RequestParam(value="mode", defaultValue="sequential") String mode, HttpServletRequest request) {
+                              @PathVariable(value="mode", required=false) String mode, HttpServletRequest request) {
         String tenant = (String) request.getAttribute("openveyra.tenant");
         if (tenant == null) return ResponseEntity.status(401).build();
         if (!analysisLimiter.permit(tenant)) return ResponseEntity.status(429).build();
@@ -108,7 +107,7 @@ class PlatformController {
             UUID id = UUID.fromString(instanceId);
             if (!id.toString().equals(instanceId)) throw new IllegalArgumentException("Invalid instance");
             List<String> agents = CommunityDiagnostics.parsePlan(plan);
-            CommunityDiagnostics.Mode executionMode = CommunityDiagnostics.parseMode(mode);
+            CommunityDiagnostics.Mode executionMode = CommunityDiagnostics.parseMode(mode == null ? "sequential" : mode);
             // Do not accept a user-supplied capability token, source, path or action.
             var result = CommunityDiagnostics.run(agents, instanceId,
                     () -> fleet.diagnosticSamples(tenant, id), bankingMode, sentinel::isKillSwitchActive, executionMode);

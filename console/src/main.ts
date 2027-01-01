@@ -433,7 +433,7 @@ class ConsoleApp implements OnDestroy {
   this.diagnosticBusy.set(true);this.diagnosticError.set('');this.diagnosticResult.set(null);
   const timeout=setTimeout(()=>controller.abort(),8000);
   try{
-   const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(',')+'?mode='+mode,controller.signal);
+   const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(',')+'/'+mode,controller.signal);
    if(gen!==this.generation)return;
    if(result.instanceId!==instance||result.source!=='tenant-telemetry'||result.mode!==mode||result.advisoryOnly!==true||!Array.isArray(result.reports))throw Error('Invalid diagnostic result');
    this.diagnosticResult.set(result);
