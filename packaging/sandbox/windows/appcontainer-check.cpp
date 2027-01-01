@@ -27,9 +27,13 @@ struct Handle {
     ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
 
+// Workers inherit no output handles. Report only a bounded phase and Win32
+// error through the exit code, never paths, arguments or environment data.
+static DWORD workerPhase = 0;
 static void require(bool ok, const char* phase) {
     if (!ok) {
         const DWORD error = GetLastError();
+        if (workerPhase) ExitProcess(workerPhase * 100000 + (error % 100000));
         std::fprintf(stderr, "AppContainer check refused at %s (Windows %lu)\n", phase, error);
         throw std::runtime_error(phase);
     }
@@ -88,30 +92,39 @@ static void fixture(const fs::path& path, Descriptor& acl) {
 // A successful process exit alone is insufficient: check effective token,
 // job membership, readable input, rejected writes and an owner-only canary.
 static int worker() {
+    workerPhase = 1;
     Handle token;
     require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) != FALSE, "token");
+    workerPhase = 2;
     DWORD app = 0, size = 0;
     require(GetTokenInformation(token.value, TokenIsAppContainer, &app, sizeof(app), &size)
         && app == 1, "AppContainer token");
+    workerPhase = 3;
     TOKEN_GROUPS capabilities{};
     require(GetTokenInformation(token.value, TokenCapabilities, &capabilities, sizeof(capabilities), &size)
         && capabilities.GroupCount == 0, "empty capabilities");
+    workerPhase = 4;
     BOOL inJob = FALSE;
     require(IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) && inJob, "job membership");
+    workerPhase = 5;
     wchar_t secret[32]{};
     require(GetEnvironmentVariableW(L"OV_SANDBOX_SYNTHETIC", secret, 32) == 0
         && GetLastError() == ERROR_ENVVAR_NOT_FOUND, "empty inherited environment");
+    workerPhase = 6;
     Handle input(CreateFileW(L"input.dat", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, 0, nullptr));
     char bytes[2]{};
     DWORD count = 0;
     require(input.value != INVALID_HANDLE_VALUE && ReadFile(input.value, bytes, 2, &count, nullptr)
         && count == 2 && bytes[0] == 'O' && bytes[1] == 'V', "allowed input");
+    workerPhase = 7;
     Handle write(CreateFileW(L"input.dat", GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
     require(write.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "read-only input");
+    workerPhase = 8;
     Handle denied(CreateFileW(L"private.dat", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
     require(denied.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "private file denial");
-    // A second instance can only exit immediately. Job limit must prevent its creation.
+    // The independent child policy must reject a second instance before it starts.
+    workerPhase = 9;
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION pi{};
@@ -121,7 +134,9 @@ static int worker() {
         CloseHandle(pi.hProcess);
         return 45;
     }
-    require(GetLastError() == ERROR_ACCESS_DENIED, "one-process limit");
+    const DWORD deniedReason = GetLastError();
+    require(deniedReason == ERROR_ACCESS_DENIED || deniedReason == ERROR_CHILD_PROCESS_BLOCKED,
+        "child process restriction");
     return 0;
 }
 
@@ -130,11 +145,11 @@ struct Attributes {
     LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
     Attributes() {
         SIZE_T length = 0;
-        InitializeProcThreadAttributeList(nullptr, 2, 0, &length);
+        InitializeProcThreadAttributeList(nullptr, 3, 0, &length);
         require(length != 0, "attribute size");
         bytes.resize(length);
         list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(bytes.data());
-        require(InitializeProcThreadAttributeList(list, 2, 0, &length) != FALSE, "attributes");
+        require(InitializeProcThreadAttributeList(list, 3, 0, &length) != FALSE, "attributes");
     }
     ~Attributes() { DeleteProcThreadAttributeList(list); }
 };
@@ -155,6 +170,9 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
         &caps, sizeof(caps), nullptr, nullptr) != FALSE, "security capabilities");
     require(UpdateProcThreadAttribute(attrs.list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
         &job.value, sizeof(HANDLE), nullptr, nullptr) != FALSE, "creation-time job");
+    DWORD restrictions = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+    require(UpdateProcThreadAttribute(attrs.list, 0, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+        &restrictions, sizeof(restrictions), nullptr, nullptr) != FALSE, "child process policy");
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
     si.lpAttributeList = attrs.list;
