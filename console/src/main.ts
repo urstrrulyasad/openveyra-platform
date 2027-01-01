@@ -3,6 +3,7 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {JdkReview} from './jdk-review';
 import {CustomAgentStudio} from './custom-agent-studio';
 import {LocalAiReview} from './local-ai-review';
+import {UpdateRecoveryReview} from './update-recovery-review';
 import {TuningWorksheet} from './tuning-worksheet';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
@@ -22,7 +23,7 @@ import type {Lens} from './observe';
 
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
 import type {AuditRow} from './policy-review';
-type StudioTab = 'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
+type StudioTab = 'recovery'|'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
@@ -32,7 +33,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -59,6 +60,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
   <button type="button" role="tab" [attr.aria-selected]="tab()==='audit'" (click)="selectTab('audit')">Audit ({{auditRows().length}})</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='observe'" (click)="selectTab('observe')">Observe</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='settings'" (click)="selectTab('settings')">Settings</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='recovery'" (click)="selectTab('recovery')">Update recovery</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='policy'" (click)="selectTab('policy')">Policy review</button>
  </nav>
 
@@ -384,6 +386,10 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </section>
  }
 
+ @if(tab()==='recovery'){
+ @defer (on immediate) {<ov-update-recovery-review/>}
+ @error {<p role="alert">Recovery review could not load. Refresh Studio to try again.</p>}
+ }
  @if(tab()==='policy'){
  <section class="detail"><h2>Banking Mode baseline</h2>
  <p>Compare the collector’s reported settings with the local security baseline. This read-only view is not a compliance certification.</p>

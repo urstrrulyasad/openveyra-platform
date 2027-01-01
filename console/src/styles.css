@@ -53,3 +53,9 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .local-ai-review fieldset label{margin:5px 0}
 .local-ai-review input[type=checkbox]{width:auto;accent-color:#85d9bb;margin-right:10px}
 .local-ai-review .command-preview{padding:12px;border:1px solid #526675;background:#0e1b24;border-radius:6px;margin:12px 0;user-select:text;overflow-wrap:anywhere}
+
+.update-recovery{overflow-wrap:anywhere}
+.update-recovery .section-head{flex-wrap:wrap}
+.update-recovery dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.update-recovery input{min-width:0;max-width:100%}
+.update-recovery li{line-height:1.55;margin:8px 0}
