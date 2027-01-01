@@ -111,7 +111,7 @@ final class OfflineUpdateCommand {
         }
     }
 
-    private static byte[] readBounded(Path path, int maximum) throws Exception {
+    static byte[] readBounded(Path path, int maximum) throws java.io.IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > maximum)
             throw new SecurityException("Unsafe trust metadata");
         try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -135,7 +135,7 @@ final class OfflineUpdateCommand {
         }
     }
 
-    private static UpdateVerifier.Manifest manifest(byte[] raw) {
+    static UpdateVerifier.Manifest manifest(byte[] raw) {
         Map<String, String> fields = new HashMap<>();
         for (String line : lines(raw)) {
             int split = line.indexOf('=');
@@ -160,7 +160,7 @@ final class OfflineUpdateCommand {
         return Long.parseLong(value);
     }
 
-    private static PublicKey key(byte[] raw) throws Exception {
+    static PublicKey key(byte[] raw) throws Exception {
         String pem = new String(raw, StandardCharsets.US_ASCII);
         if (pem.startsWith("-----BEGIN PUBLIC KEY-----")) {
             String normalized = pem.replace("\r\n", "\n").stripTrailing();

@@ -82,8 +82,93 @@ public final class PersistentAntiRollbackStore {
 
     public Set<String> revokedKeys() throws IOException { return snapshot().revokedKeys(); }
 
+    /** Trusted local package adapter only; never accept callbacks from agents or network requests. */
+    public interface OfflineInstaller {
+        void preflight() throws IOException;
+        boolean applyAndCheck() throws IOException;
+        boolean restoreAndCheck() throws IOException;
+        boolean committedVersionPresent() throws IOException;
+    }
+
+    public record SignedPackage(UpdateVerifier.Manifest manifest, Path payload) {}
+    public enum Outcome { COMMITTED, RESTORED }
+
+    /**
+     * Serialize revalidation, native replacement, health check and floor publication.
+     * A durable intent marker survives abrupt termination. With an unchanged floor
+     * recovery restores only the exact prior package. After commit it can only
+     * confirm the newer installation, never install the prior package.
+     */
+    public Outcome installSignedPair(SignedPackage candidate, SignedPackage previous,
+            PublicKey key, Clock clock, OfflineInstaller installer, boolean recover) throws IOException {
+        return locked(current -> {
+            var next = candidate.manifest();
+            var prior = previous.manifest();
+            if (prior.versionSequence() < 1 || next.versionSequence() <= prior.versionSequence()
+                    || !prior.keyId().equals(next.keyId()))
+                throw new SecurityException("Invalid signed upgrade pair");
+            Path pending = pendingFile();
+            byte[] intent = (prior.versionSequence() + ":" + prior.payloadSha256() + "\n"
+                    + next.versionSequence() + ":" + next.payloadSha256() + "\n"
+                    + next.keyId() + "\n").getBytes(StandardCharsets.US_ASCII);
+            if (recover) {
+                if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending, 4096), intent))
+                    throw new SecurityException("Different interrupted update");
+            } else if (Files.exists(pending, NOFOLLOW)) {
+                throw new SecurityException("Unresolved update, recovery required");
+            }
+            if (recover && current.sequence() == next.versionSequence()) {
+                requireSigned(candidate, key, current.revokedKeys(), clock);
+                if (!installer.committedVersionPresent()) throw new IOException("Committed installation needs repair");
+                Files.delete(pending);
+                return Outcome.COMMITTED;
+            }
+            if (current.sequence() != prior.versionSequence())
+                throw new SecurityException("Previous package must match installed sequence");
+            requireSigned(previous, key, current.revokedKeys(), clock);
+            if (!recover) {
+                requireSigned(candidate, key, current.revokedKeys(), clock);
+                installer.preflight();
+                if (!clock.instant().isBefore(next.expiresAt()) || !clock.instant().isBefore(prior.expiresAt()))
+                    throw new SecurityException("Expired upgrade pair");
+                FileVaultStore.writePrivateAtomic(pending, intent, false);
+                // Do not race an indeterminate/aborted package process with a second installer.
+                // An IOException leaves the marker for explicit recovery.
+                if (installer.applyAndCheck() && clock.instant().isBefore(next.expiresAt())) {
+                    persist(new Snapshot(next.versionSequence(), current.revokedKeys()), true);
+                    Files.delete(pending);
+                    return Outcome.COMMITTED;
+                }
+                requireSigned(previous, key, current.revokedKeys(), clock);
+            }
+            if (!installer.restoreAndCheck()) throw new IOException("Previous package recovery failed");
+            Files.delete(pending);
+            return Outcome.RESTORED;
+        });
+    }
+
+    private Path pendingFile() {
+        return stateFile.resolveSibling("." + stateFile.getFileName() + ".pending");
+    }
+
+    public boolean recoveryRequired() throws IOException {
+        return locked(current -> Files.exists(pendingFile(), NOFOLLOW));
+    }
+
+    private static void requireSigned(SignedPackage item, PublicKey key, Set<String> revoked, Clock clock)
+            throws IOException {
+        FileVaultStore.checkPath(item.payload().toAbsolutePath().getParent(), false);
+        FileVaultStore.requirePrivateRegular(item.payload());
+        var manifest = item.manifest();
+        var evidence = new UpdateVerifier(key, revoked).verifyFile(manifest, item.payload(),
+                manifest.versionSequence() - 1, clock.instant());
+        if (!evidence.valid() || !clock.instant().isBefore(manifest.expiresAt()))
+            throw new SecurityException("Signed package verification refused");
+    }
+
     public void advanceSequence(long newSequence) throws IOException {
         locked(current -> {
+            if (Files.exists(pendingFile(), NOFOLLOW)) throw new SecurityException("Recovery required");
             if (newSequence <= current.sequence())
                 throw new SecurityException("Anti-rollback violation: sequence must increase");
             Snapshot next = new Snapshot(newSequence, current.revokedKeys());

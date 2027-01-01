@@ -1,0 +1,31 @@
+name: Offline signed DEB transaction
+on:
+  pull_request:
+    paths:
+      - 'cli/src/main/java/org/openveyra/cli/*Update*.java'
+      - 'security-core/src/main/java/org/openveyra/security/PersistentAntiRollbackStore.java'
+      - 'tests/OfflineDebTransaction.java'
+      - '.github/workflows/signed-deb-transaction.yml'
+permissions:
+  contents: read
+jobs:
+  transaction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B -pl cli -am clean verify
+      - name: Exercise actual package changes only inside a disposable networkless container
+        run: |
+          mkdir -p target/deb-check
+          cp cli/target/openveyra-cli-*.jar security-core/target/openveyra-security-core-*.jar tests/OfflineDebTransaction.java target/deb-check/
+          docker run --rm --network none --pids-limit 256 --memory 1g \
+            --env OV_DISPOSABLE_DEB_TEST=1 --volume "$PWD/target/deb-check:/tests:ro" \
+            eclipse-temurin:21-jdk-jammy java -cp '/tests/*' /tests/OfflineDebTransaction.java
