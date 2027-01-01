@@ -105,7 +105,7 @@ class SandboxLicenseRecoveryTest {
     @Test
     void persistentAntiRollbackStoreBlocksDowngradesAndPersistsRevocations() throws Exception {
         Path state = temp.resolve("update-state.db");
-        PersistentAntiRollbackStore store = new PersistentAntiRollbackStore(state);
+        PersistentAntiRollbackStore store = PersistentAntiRollbackStore.initialize(state, 0);
         store.advanceSequence(5);
         store.revokeKey("compromised-key-1");
 

@@ -53,6 +53,35 @@ Use `update --verify <file> --sha256 <digest>` only for **integrity** (not
 publisher authentication). The signed command never accepts an arbitrary
 manifest-supplied trust key or silently falls back to checksum-only matching.
 
+## Cooperative anti-rollback persistence
+
+The Java management-side store now supports explicit, one-time provisioning
+with `PersistentAntiRollbackStore.initialize(path, installedSequence)`.
+The parent must be an existing trusted local directory. Initialization
+creates an owner-only state and permanent sibling lock marker; it refuses
+an existing state or marker. Ordinary construction now requires both files
+to already exist and parse successfully. Missing, damaged, or incomplete
+state requires administrator-controlled recovery, never automatic recreation.
+Do not delete the lock marker or copy older state over a newer one.
+
+Each read/update under the store API reloads an exact validated snapshot while
+holding the stable OS file lock. Concurrent writers cannot lower the sequence
+or forget revocations. Writes use private random temporary files, force file
+contents to disk, and require atomic rename (no non-atomic fallback).
+The verification-only CLI accepts independently provisioned strict snapshots
+without creating a lock or modifying state; it does not promise that a staged
+candidate will remain valid if the operator subsequently advances or revokes
+trust. Activation must reverify under the protected lifecycle transaction.
+
+This is cooperation-based protection for processes that use this store, not
+hardware-backed protection from a privileged or same-identity attacker.
+Existing externally provisioned state remains readable for verification.
+The new mutable store requires deliberate provisioning; never use
+initialization to reset a previously installed floor. On incomplete provisioning
+retain the marker and recover only from an independently trusted floor.
+Full power-loss durability, same-principal tamper resistance, and external
+OS administrator/key governance are separate qualification gates.
+
 ## Remaining boundary
 
 No production signing key is provisioned by this project. The local command
@@ -61,6 +90,6 @@ OS principal; maintain the public key and monotonic state under a trusted
 administrator's control. The staging operation is deliberately separate
 from activation, so there is no active runtime rollback or committed
 sequence update. Key rotation ceremonies, interruption/power-loss durability,
-native installer activation, protected multi-process anti-rollback state,
+native installer activation, hardware-backed anti-rollback protection,
 TUF evaluation, and production signing/qualification are still separate
 release gates. Never install unsigned engineering previews into production.
