@@ -4,6 +4,7 @@ import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
 import {decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
+import type {WorkflowMode} from './workflow';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
 import {intervalTrends,signedMib,signedCount,observed,trendCsv} from './trends';
@@ -14,7 +15,7 @@ type StudioTab = 'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'li
 interface JdkRow {version:string;major:number;default:boolean}
 interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
-interface DiagnosticResult {instanceId:string;source:string;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
+interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
 interface AuditRow {occurredMs:number;role:string;action:string;instanceId:string|null}
 function array<T>(raw:unknown):T[]{if(!Array.isArray(raw))throw Error('Invalid platform response');return raw as T[]}
@@ -125,7 +126,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
  @if(tab()==='agents'){
  <section class="detail"><h2>Community diagnostic agents</h2>
- <p>Build an ordered, read-only diagnostic workflow from the built-in agents. It uses only retained telemetry from the chosen instance; no model, shell, attachment or automatic configuration change is invoked.</p>
+ <p>Build a sequential or parallel read-only diagnostic workflow from the built-in agents. It uses only retained telemetry from the chosen instance; no model, shell, attachment or automatic configuration change is invoked.</p>
  <label for="diagnostic-instance">Diagnostic instance</label>
  <select id="diagnostic-instance" [value]="diagnosticInstance()" (change)="chooseDiagnosticInstance($any($event.target).value)" [disabled]="diagnosticBusy()">
  <option value="">Select a JVM</option>
@@ -139,7 +140,10 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </button>} @else {Use the local scan command for archive inventory.}</td></tr>}
  @empty {<tr><td colspan="3">No agents loaded.</td></tr>}
  </tbody></table></div>
- <p>Workflow: {{diagnosticPlan().join(' → ') || 'No agents selected'}}</p>
+ <label for="workflow-mode">Execution mode</label>
+ <select id="workflow-mode" [value]="diagnosticMode()" (change)="setDiagnosticMode($any($event.target).value)" [disabled]="diagnosticBusy()">
+ <option value="sequential">Sequential</option><option value="parallel">Parallel (read-only)</option></select>
+ <p>Workflow: {{diagnosticPlan().join(diagnosticMode()==='parallel'?' · ':' → ') || 'No agents selected'}}</p>
  <div class="workflow-controls">
  <label for="workflow-name">Workflow name</label>
  <input id="workflow-name" type="text" maxlength="48" [value]="workflowName()" (input)="workflowName.set($any($event.target).value)" [disabled]="diagnosticBusy()" autocomplete="off">
@@ -152,7 +156,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(diagnosticBusy()){<p role="status">Analyzing retained samples…</p>}
  @if(diagnosticError()){<p role="alert" class="error">{{diagnosticError()}}</p>}
  @if(diagnosticResult();as result){
- <h3>Diagnostic report</h3><p>{{result.instanceId}} · {{result.succeeded?'Completed':'Incomplete'}} · Advisory only</p>
+ <h3>Diagnostic report</h3><p>{{result.instanceId}} · {{result.succeeded?'Completed':'Incomplete'}} · {{result.mode==='parallel'?'Parallel':'Sequential'}} · Advisory only</p>
  @for(report of result.reports;track report.agentId){
  <article class="detail"><h4>{{report.agentId}}</h4><p>{{report.status==='INSUFFICIENT_DATA'?'Insufficient data':report.status==='ATTENTION'?'Attention recommended':'Observed'}}</p>
  <dl>@for(metric of reportMetrics(report);track metric[0]){<div><dt>{{metric[0]}}</dt><dd>{{metric[1]}}</dd></div>}</dl>
@@ -288,7 +292,7 @@ class ConsoleApp implements OnDestroy {
  readonly fleet=signal<Instance[]>([]);readonly filter=signal('');readonly selection=signal('');
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
  readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
- readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);
+ readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);readonly diagnosticMode=signal<WorkflowMode>('sequential');
  readonly workflowName=signal('My diagnostics');readonly workflowMessage=signal('');
  readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
  private diagnosticController:AbortController|undefined;
@@ -391,10 +395,14 @@ class ConsoleApp implements OnDestroy {
   this.diagnosticPlan.update(plan=>plan.includes(id)?plan.filter(x=>x!==id):[...plan,id]);
   this.diagnosticResult.set(null);
  }
+ setDiagnosticMode(value:string){
+  if(this.diagnosticBusy()||(value!=='sequential'&&value!=='parallel'))return;
+  this.diagnosticMode.set(value);this.diagnosticResult.set(null);this.diagnosticError.set('');
+ }
  exportWorkflow(){
   if(this.diagnosticBusy()||!this.connected())return;
   try{
-   const data=encodeWorkflow(this.workflowName(),this.diagnosticPlan());
+   const data=encodeWorkflow(this.workflowName(),this.diagnosticPlan(),this.diagnosticMode());
    const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
    try{
     const link=document.createElement('a');link.href=url;link.download='openveyra-workflow.json';link.click();
@@ -412,21 +420,22 @@ class ConsoleApp implements OnDestroy {
    if(gen!==this.generation||!this.connected()||this.diagnosticBusy())return;
    if(!workflow.steps.every(id=>this.agents().some(a=>a.execution==='telemetry'&&a.id===id)))throw Error('Agent unavailable');
    this.workflowName.set(workflow.name);this.diagnosticPlan.set(workflow.steps);
+   this.diagnosticMode.set(workflow.schemaVersion===2?workflow.mode:'sequential');
    this.diagnosticResult.set(null);this.diagnosticError.set('');
    this.workflowMessage.set('Workflow imported. Select a JVM and run when ready.');
   }catch{if(gen===this.generation)this.workflowMessage.set('Workflow refused. Use an OpenVeyra JSON template with supported built-in agents.');}
  }
  async runDiagnostics(){
-  const instance=this.diagnosticInstance(),plan=this.diagnosticPlan();
+  const instance=this.diagnosticInstance(),plan=this.diagnosticPlan(),mode=this.diagnosticMode();
   if(this.diagnosticBusy()||!this.token||!plan.length||!this.fleet().some(x=>x.latest.instanceId===instance)
    ||!plan.every(id=>this.agents().some(a=>a.id===id&&a.execution==='telemetry')))return;
   const gen=this.generation,controller=new AbortController();this.diagnosticController=controller;
   this.diagnosticBusy.set(true);this.diagnosticError.set('');this.diagnosticResult.set(null);
   const timeout=setTimeout(()=>controller.abort(),8000);
   try{
-   const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(','),controller.signal);
+   const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(',')+'/'+mode,controller.signal);
    if(gen!==this.generation)return;
-   if(result.instanceId!==instance||result.source!=='tenant-telemetry'||result.advisoryOnly!==true||!Array.isArray(result.reports))throw Error('Invalid diagnostic result');
+   if(result.instanceId!==instance||result.source!=='tenant-telemetry'||result.mode!==mode||result.advisoryOnly!==true||!Array.isArray(result.reports))throw Error('Invalid diagnostic result');
    this.diagnosticResult.set(result);
   }catch{if(gen===this.generation)this.diagnosticError.set('Diagnostic workflow unavailable or no retained telemetry. Try again after refreshing.');}
   finally{clearTimeout(timeout);if(gen===this.generation)this.diagnosticBusy.set(false);}
@@ -455,7 +464,7 @@ class ConsoleApp implements OnDestroy {
   this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
   this.selection.set('');this.filter.set('');this.performanceSelection.set('');this.tab.set('fleet');
-  this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
+  this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticMode.set('sequential');this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
   this.workflowName.set('My diagnostics');this.workflowMessage.set('');
   this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');
  }

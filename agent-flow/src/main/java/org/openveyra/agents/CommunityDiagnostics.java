@@ -15,6 +15,13 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -37,6 +44,15 @@ public final class CommunityDiagnostics {
     }
 
     public enum Status { OBSERVED, ATTENTION, INSUFFICIENT_DATA }
+    public enum Mode { SEQUENTIAL, PARALLEL }
+    // Only immutable sample DTOs and built-in deterministic actions enter this
+    // fixed-size shared pool. Never admit user-supplied executable handlers.
+    private static final ThreadPoolExecutor PARALLEL = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(24), runnable -> {
+                Thread thread = new Thread(runnable, "openveyra-readonly-diagnostic");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
     public record Report(String agentId, Status status, Map<String, Number> metrics, List<String> recommendations) {
         public Report {
             metrics = Collections.unmodifiableMap(new LinkedHashMap<>(metrics));
@@ -44,7 +60,7 @@ public final class CommunityDiagnostics {
         }
     }
     public record Result(String instanceId, String source, boolean advisoryOnly, boolean succeeded,
-                         boolean auditIntegrityOk, List<Report> reports, List<FlowEngine.StepOutcome> steps) {
+                         boolean auditIntegrityOk, String mode, List<Report> reports, List<FlowEngine.StepOutcome> steps) {
         public Result {
             reports = List.copyOf(reports);
             steps = List.copyOf(steps);
@@ -73,6 +89,20 @@ public final class CommunityDiagnostics {
      */
     public static Result run(List<String> plan, String instanceId, Supplier<List<Sample>> source,
                              boolean bankingMode, BooleanSupplier stopped) {
+        return run(plan, instanceId, source, bankingMode, stopped, Mode.SEQUENTIAL);
+    }
+
+    public static Mode parseMode(String mode) {
+        return switch (mode == null ? "" : mode) {
+            case "sequential" -> Mode.SEQUENTIAL;
+            case "parallel" -> Mode.PARALLEL;
+            default -> throw new IllegalArgumentException("Invalid diagnostic mode");
+        };
+    }
+
+    public static Result run(List<String> plan, String instanceId, Supplier<List<Sample>> source,
+                             boolean bankingMode, BooleanSupplier stopped, Mode mode) {
+        Objects.requireNonNull(mode);
         Objects.requireNonNull(source);
         Objects.requireNonNull(stopped);
         if (plan == null || plan.isEmpty() || plan.size() > IDS.size()
@@ -99,6 +129,8 @@ public final class CommunityDiagnostics {
         if (previous != null && (latest.receivedAtEpochMs() < previous.receivedAtEpochMs()
                 || latest.value("uptimeMs") <= previous.value("uptimeMs"))) previous = null;
         final Sample prior = previous;
+        if (mode == Mode.PARALLEL)
+            return parallel(plan, instanceId, invocation, token, sentinel, ledger, latest, prior, stopped);
         List<Report> reports = new ArrayList<>();
         List<FlowEngine.FlowStep> steps = new ArrayList<>();
         int i = 0;
@@ -113,7 +145,65 @@ public final class CommunityDiagnostics {
         var result = new FlowEngine(sentinel, ledger, IDS.size()).executeSequential(
                 invocation, token, steps, Map.of(), Instant.now());
         return new Result(instanceId, "tenant-telemetry", true, result.succeeded(),
-                ledger.verifyIntegrity(), reports, result.outcomes());
+                ledger.verifyIntegrity(), "sequential", reports, result.outcomes());
+    }
+
+    private record ParallelReport(Report report, FlowEngine.StepOutcome outcome, boolean succeeded) {}
+
+    private static Result parallel(List<String> plan, String instanceId, String invocation,
+            SentinelEngine.ScopedToken token, SentinelEngine sentinel, AuditLedger ledger,
+            Sample latest, Sample previous, BooleanSupplier stopped) {
+        List<Future<ParallelReport>> pending = new ArrayList<>();
+        long start = System.nanoTime();
+        try {
+            for (int i = 0; i < plan.size(); i++) {
+                String agent = plan.get(i), stepId = "step-" + (i + 1), flowId = invocation + "-" + i;
+                pending.add(PARALLEL.submit(() -> {
+                    // Capture authorization time inside Sentinel's monitor so
+                    // concurrent workers cannot present reverse-ordered clocks.
+                    SentinelEngine.Decision auth;
+                    synchronized (sentinel) {
+                        auth = sentinel.authorizeStep(token, SentinelEngine.Capability.READ_TELEMETRY,
+                                instanceId, flowId, Instant.now());
+                    }
+                    if (!auth.allowed() || stopped.getAsBoolean())
+                        return new ParallelReport(null, new FlowEngine.StepOutcome(stepId, "DENIED", "diagnostic denied", 0), false);
+                    try {
+                        // Only the hard-coded read-only analysis can run, never
+                        // protected mutation, arbitrary handlers or compensation.
+                        Report result = analyze(agent, latest, previous);
+                        ledger.append(System.currentTimeMillis(), "community-diagnostics", "FLOW_PARALLEL_STEP", "COMPLETE", stepId);
+                        return new ParallelReport(result, new FlowEngine.StepOutcome(stepId, "SUCCEEDED", "registered read-only action completed", 1), true);
+                    } catch (RuntimeException e) {
+                        ledger.append(System.currentTimeMillis(), "community-diagnostics", "FLOW_PARALLEL_STEP", "FAILED", stepId);
+                        return new ParallelReport(null, new FlowEngine.StepOutcome(stepId, "FAILED", "registered read-only action failed", 1), false);
+                    }
+                }));
+            }
+            List<Report> reports = new ArrayList<>();
+            List<FlowEngine.StepOutcome> outcomes = new ArrayList<>();
+            boolean succeeded = true;
+            // Collect in plan order despite concurrent execution, preserving the
+            // exact report-to-step association and deterministic user presentation.
+            for (Future<ParallelReport> future : pending) {
+                long remaining = TimeUnit.SECONDS.toNanos(5) - (System.nanoTime() - start);
+                if (remaining <= 0) throw new TimeoutException("Diagnostic deadline exceeded");
+                var result = future.get(remaining, TimeUnit.NANOSECONDS);
+                if (result.report() != null) reports.add(result.report());
+                outcomes.add(result.outcome());
+                succeeded &= result.succeeded();
+            }
+            return new Result(instanceId, "tenant-telemetry", true, succeeded && !stopped.getAsBoolean(),
+                    ledger.verifyIntegrity(), "parallel", reports, outcomes);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SecurityException("Diagnostic execution interrupted");
+        } catch (RejectedExecutionException | ExecutionException | TimeoutException e) {
+            throw new SecurityException("Bounded diagnostic execution unavailable");
+        } finally {
+            for (Future<?> future : pending) if (!future.isDone()) future.cancel(true);
+            PARALLEL.purge();
+        }
     }
 
     static Report analyze(String agent, Sample sample, Sample previous) {

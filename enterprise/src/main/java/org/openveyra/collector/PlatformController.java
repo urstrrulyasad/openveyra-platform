@@ -97,8 +97,9 @@ class PlatformController {
 
     // Read-only: the principal can inspect only its own retained JVM samples.
     // The only executable plan elements are six trusted deterministic handlers.
-    @GetMapping("/diagnostics/{instanceId}/{plan}")
-    ResponseEntity<?> analyze(@PathVariable("instanceId") String instanceId, @PathVariable("plan") String plan, HttpServletRequest request) {
+    @GetMapping({"/diagnostics/{instanceId}/{plan}", "/diagnostics/{instanceId}/{plan}/{mode}"})
+    ResponseEntity<?> analyze(@PathVariable("instanceId") String instanceId, @PathVariable("plan") String plan,
+                              @PathVariable(value="mode", required=false) String mode, HttpServletRequest request) {
         String tenant = (String) request.getAttribute("openveyra.tenant");
         if (tenant == null) return ResponseEntity.status(401).build();
         if (!analysisLimiter.permit(tenant)) return ResponseEntity.status(429).build();
@@ -106,9 +107,10 @@ class PlatformController {
             UUID id = UUID.fromString(instanceId);
             if (!id.toString().equals(instanceId)) throw new IllegalArgumentException("Invalid instance");
             List<String> agents = CommunityDiagnostics.parsePlan(plan);
+            CommunityDiagnostics.Mode executionMode = CommunityDiagnostics.parseMode(mode == null ? "sequential" : mode);
             // Do not accept a user-supplied capability token, source, path or action.
             var result = CommunityDiagnostics.run(agents, instanceId,
-                    () -> fleet.diagnosticSamples(tenant, id), bankingMode, sentinel::isKillSwitchActive);
+                    () -> fleet.diagnosticSamples(tenant, id), bankingMode, sentinel::isKillSwitchActive, executionMode);
             return ResponseEntity.ok(result);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(404).body(Map.of("error", "No retained telemetry"));

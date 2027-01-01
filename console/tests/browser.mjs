@@ -117,12 +117,41 @@ try{
  await page.getByLabel('Import workflow file').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...template,steps:['exec-shell']}))});
  await page.getByText(/Workflow refused/).waitFor();
  assert.equal(await page.getByRole('button',{name:/Remove Memory Analysis Agent/}).count(),1);
+ // The access filter still rejects all query strings. The old endpoint
+ // defaults to sequential; the new mode segment is a strict allowlist.
+ const diagnosticUrl=root+'/api/v1/platform/diagnostics/'+id+'/memory-analysis';
+ const authHeaders={Authorization:'Bearer '+read};
+ assert.equal((await fetch(diagnosticUrl+'?mode=parallel',{headers:authHeaders})).status,400);
+ assert.equal((await fetch(diagnosticUrl+'/shell',{headers:authHeaders})).status,400);
+ assert.equal((await fetch(diagnosticUrl+'/parallel')).status,401);
+ const existingRoute=await fetch(diagnosticUrl,{headers:authHeaders});
+ assert.equal(existingRoute.status,200);
+ assert.equal((await existingRoute.json()).mode,'sequential');
+ // Two controller calls above consume the existing two-per-tenant window.
+ // Wait for the next window instead of weakening the analysis rate limiter.
+ await wait(1100);
+ const sequentialResponse=page.waitForResponse(r=>r.url().includes('/api/v1/platform/diagnostics/')&&r.url().endsWith('/sequential'));
  await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
+ assert.equal((await sequentialResponse).status(),200);
  await page.getByRole('heading',{name:'Diagnostic report'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
  assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
  await page.getByText('aggregateGcTimePct',{exact:true}).waitFor();
  assert.equal(await page.getByText('Attention recommended',{exact:true}).count(),2);
+ await page.getByLabel('Execution mode').selectOption('parallel');
+ const parallelDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export workflow'}).click();
+ const parallelTemplate=JSON.parse(await readFile(await (await parallelDownload).path(),'utf8'));
+ assert.deepEqual(parallelTemplate,{schemaVersion:2,name:'Memory and GC',steps:['memory-analysis','gc-analysis'],mode:'parallel'});
+ await page.getByLabel('Execution mode').selectOption('sequential');
+ await page.getByLabel('Import workflow file').setInputFiles({name:'parallel.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(parallelTemplate))});
+ await page.waitForFunction(()=>document.getElementById('workflow-mode').value==='parallel');
+ const parallelResponse=page.waitForResponse(r=>r.url().includes('/api/v1/platform/diagnostics/')&&r.url().endsWith('/parallel'));
+ await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
+ assert.equal((await parallelResponse).status(),200);
+ await page.getByText(/Completed · Parallel · Advisory only/).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
+ assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
  const agentAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(agentAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'agent workflow WCAG automated checks');
  await page.setViewportSize({width:390,height:844});
