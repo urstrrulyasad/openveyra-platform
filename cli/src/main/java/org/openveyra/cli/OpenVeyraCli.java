@@ -84,6 +84,9 @@ public final class OpenVeyraCli {
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
         out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
+        out.println("  jdk list               List locally discovered application JDKs (metadata only)");
+        out.println("  jdk home [--project <dir>] [--root <trusted-dir>]  Resolve selected installed application JDK");
+        out.println("  jdk run [--project <dir>] [--root <trusted-dir>] -- <java arguments>  Run selected Java");
         out.println("  manage <subcommand>    Advanced administration (recovery, license, jdk, ai)");
     }
 
@@ -593,11 +596,43 @@ public final class OpenVeyraCli {
     private static int handleAdvancedJdk(JdkManager manager, String[] args, java.io.PrintStream out) throws Exception {
         String sub = args.length >= 2 ? args[1] : "discover";
         return switch (sub) {
-            case "discover" -> {
+            case "list", "discover" -> {
                 for (JdkManager.JdkInstallation j : manager.discover(JdkManager.defaultSearchRoots())) {
                     out.printf("%s\tmajor=%d\tdefault=%s\t%s%n", j.version(), j.major(), j.isDefault(), j.home());
                 }
                 yield 0;
+            }
+            case "home", "run" -> {
+                Path project = Path.of(".");
+                Path root = null;
+                boolean projectSpecified = false;
+                int i = 2;
+                for (; i < args.length && !args[i].equals("--"); i++) {
+                    String flag = args[i];
+                    if (i + 1 >= args.length || args[i + 1].startsWith("--"))
+                        throw new IllegalArgumentException("Missing JDK option value");
+                    if (flag.equals("--project") && !projectSpecified) {
+                        project = Path.of(args[++i]);
+                        projectSpecified = true;
+                    } else if (flag.equals("--root") && root == null) root = Path.of(args[++i]);
+                    else throw new IllegalArgumentException("Unknown or duplicate JDK option");
+                }
+                List<Path> roots = root == null ? JdkManager.defaultSearchRoots() : List.of(root);
+                if (sub.equals("home")) {
+                    if (i != args.length) throw new IllegalArgumentException("Unexpected java arguments");
+                    out.println(manager.resolveInstallation(project, roots).home());
+                    yield 0;
+                }
+                if (i == args.length || i + 1 == args.length)
+                    throw new IllegalArgumentException("Use jdk run -- <java arguments>");
+                yield manager.runJava(project, roots, java.util.Arrays.asList(args).subList(i + 1, args.length));
+            }
+            case "verify" -> {
+                if (args.length != 5 || !args[3].equals("--sha256"))
+                    throw new IllegalArgumentException("Use jdk verify <file> --sha256 <digest>");
+                boolean verified = JdkManager.verifySha256(Path.of(args[2]), args[4]);
+                out.println(verified ? "SHA-256 integrity verified (not publisher authentication)" : "SHA-256 verification failed");
+                yield verified ? 0 : 2;
             }
             case "active" -> {
                 out.println(manager.resolveEffectiveVersion(args.length >= 3 ? Path.of(args[2]) : Path.of(".")));
