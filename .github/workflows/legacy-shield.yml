@@ -52,3 +52,19 @@ jobs:
             echo 'Expected startup refusal for invalid policy'; exit 1
           fi
           if grep -q PROBE_MAIN "$RUNNER_TEMP/invalid-mode.log"; then exit 1; fi
+      - name: Live Java 8/11 HTTPS telemetry acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+          FIXTURE="$(mktemp -d)"
+          trap 'rm -rf "$FIXTURE"' EXIT
+          "$JAVA_HOME/bin/keytool" -genkeypair -alias tls -keyalg RSA -keysize 2048 -validity 2 \
+            -dname 'CN=legacy-agent-test.invalid' -ext SAN=IP:127.0.0.1 \
+            -storetype PKCS12 -keystore "$FIXTURE/server.p12" -storepass testonly -keypass testonly -noprompt
+          "$JAVA_HOME/bin/keytool" -exportcert -alias tls -keystore "$FIXTURE/server.p12" \
+            -storepass testonly -file "$FIXTURE/cert.der"
+          "$JAVA_HOME/bin/keytool" -importcert -alias tls -file "$FIXTURE/cert.der" \
+            -storetype PKCS12 -keystore "$FIXTURE/trust.p12" -storepass testonly -noprompt
+          "$JAVA_HOME/bin/java" -cp "agent-java8/target/classes:agent-java8/target/test-classes" \
+            org.openveyra.agent.LegacyTlsSmoke "$FIXTURE/server.p12" "$FIXTURE/trust.p12"
