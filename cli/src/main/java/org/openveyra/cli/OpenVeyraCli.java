@@ -86,6 +86,7 @@ public final class OpenVeyraCli {
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
         out.println("         --key-id <id> --state <file> [--stage <new-dir>]  Verify/stage offline; never activate");
         out.println("    --snapshot-only: explicit read-only legacy snapshot verification; cannot stage");
+        out.println("  update verify-pair <candidate-stage> <previous-stage> <public-key> <key-id> <state> [--json]");
         out.println("  update activate-deb|recover-deb <major> <candidate-stage> <previous-stage>");
         out.println("         <public-key> <key-id> <state> --confirm-offline  Linux admin only; changes packages");
         out.println("  update state init --state <new-file> --installed-sequence <n>");
@@ -454,6 +455,8 @@ public final class OpenVeyraCli {
     }
 
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        if (args.length > 1 && "verify-pair".equals(args[1]))
+            return OfflineUpdateCommand.verifyPair(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && ("activate-deb".equals(args[1]) || "recover-deb".equals(args[1])))
             return DebUpdateCommand.run(args, out, err);
         if (args.length > 1 && "state".equals(args[1])) return UpdateStateCommand.run(args, out, err);

@@ -31,6 +31,39 @@ final class OfflineUpdateCommand {
     private static final Set<String> MANIFEST_FIELDS = Set.of("product", "versionSequence", "versionLabel", "keyId",
             "payloadSha256", "expiresAtEpochMs", "signatureBase64");
 
+    static int verifyPair(String[] args, PrintStream out, PrintStream err, Clock clock) {
+        boolean json = args.length == 8 && "--json".equals(args[7]);
+        try {
+            if (args.length != 7 && !json) throw new IllegalArgumentException();
+            for (int i = 2; i <= 6; i++)
+                if (args[i].isBlank() || args[i].startsWith("--")) throw new IllegalArgumentException();
+            if (!args[5].matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException();
+            var candidate = stagedPairMember(Path.of(args[2]), args[5]);
+            var previous = stagedPairMember(Path.of(args[3]), args[5]);
+            var key = key(readBounded(Path.of(args[4]), 4096));
+            var store = new PersistentAntiRollbackStore(Path.of(args[6]));
+            store.verifySignedPair(candidate, previous, key, clock);
+            if (json) out.printf(java.util.Locale.ROOT,
+                    "{\"pairVerified\":true,\"installedSequence\":%d,\"candidateSequence\":%d,"
+                    + "\"packageManagerChecked\":false,\"activated\":false,\"stateChanged\":false}%n",
+                    previous.manifest().versionSequence(), candidate.manifest().versionSequence());
+            else out.println("Both signatures and sequences verified. Native compatibility not checked. Nothing installed.");
+            return 0;
+        } catch (Exception refused) {
+            if (json) out.println("{\"pairVerified\":false,\"activated\":false,\"stateChanged\":false}");
+            else err.println("Pair refused. Check protected state, pending recovery, signed files and trusted key.");
+            return 2;
+        }
+    }
+
+    private static PersistentAntiRollbackStore.SignedPackage stagedPairMember(Path directory, String keyId)
+            throws Exception {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException();
+        var signed = manifest(readBounded(directory.resolve("manifest.txt"), 8192));
+        if (!keyId.equals(signed.keyId())) throw new SecurityException();
+        return new PersistentAntiRollbackStore.SignedPackage(signed, directory.resolve("payload.bin"));
+    }
+
     static int run(String[] args, PrintStream out, PrintStream err, Instant now) {
         return run(args, out, err, Clock.fixed(now, ZoneOffset.UTC));
     }

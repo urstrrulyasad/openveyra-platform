@@ -174,3 +174,19 @@ marker), **not** proof of a healthy installation. Exit 2 requires attention:
 The marker is evidence of an incomplete operation, not an authorization.
 Recovery still requires the signed packages and protected key material.
 Initialization refuses a surviving marker even if both other files are gone.
+
+### Check a candidate and its rollback package together
+
+    openveyra update verify-pair NEXT_DIR PRIOR_DIR release.der release-key-1 STATE --json
+
+Use private directories containing manifest.txt and owner-only payload.bin.
+Keep the original signed package at installation time for PRIOR_DIR; staging
+an upgrade does not recreate it. Supply the independently trusted public key
+and expected signing key ID. This read-only command verifies both signatures,
+expiry times, payloads, revocation and sequence ordering against locked local
+state. The previous package must match the installed sequence, and any
+pending transaction blocks the check. Exit 2 means the pair was not verified.
+
+Success is not a native installer compatibility or health check. It grants
+no activation permission, does not lower the sequence, and does not execute
+either payload. The installer must independently revalidate at activation.
