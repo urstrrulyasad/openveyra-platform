@@ -3,6 +3,10 @@ package org.openveyra.cli;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -31,6 +35,11 @@ public final class JdkManager {
 
     public record JdkInstallation(String version, int major, Path home, boolean isDefault) {}
 
+    // Selection is local operator preference, not signed-update anti-rollback state.
+    // Keep current and rollback targets in a single atomically replaced snapshot.
+    private static final Object SELECTION_LOCK = new Object();
+    private static final String SELECTION_FILE = "jdk-selection-v2";
+    private record Selection(String active, String previous) {}
     private final Path stateDir;
 
     public JdkManager(Path stateDir) {
@@ -127,30 +136,88 @@ public final class JdkManager {
 
     public void setActiveDefault(String version) throws IOException {
         validateVersionToken(version);
-        Files.createDirectories(stateDir);
-        Path active = stateDir.resolve("active-jdk");
-        Path previous = stateDir.resolve("previous-jdk");
-        if (Files.isRegularFile(active)) {
-            atomicWrite(previous, readPreference(active) + "\n");
-        }
-        atomicWrite(active, version.trim() + "\n");
+        String target = version.trim();
+        withSelectionLock(() -> {
+            Selection current = readSelection();
+            String active = current.active() == null ? DEFAULT_MAJOR : current.active();
+            // Idempotent selection never destroys the previous rollback target.
+            if (!target.equals(active)) writeSelection(new Selection(target, active));
+            else if (current.active() == null) writeSelection(new Selection(target, current.previous()));
+            return target;
+        });
     }
 
     public String rollbackDefault() throws IOException {
-        Path previous = stateDir.resolve("previous-jdk");
-        if (!Files.isRegularFile(previous)) {
-            throw new IllegalStateException("No previous JDK selection recorded for rollback");
-        }
-        String prev = readPreference(previous);
-        validateVersionToken(prev);
-        atomicWrite(stateDir.resolve("active-jdk"), prev + "\n");
-        return prev;
+        return withSelectionLock(() -> {
+            Selection current = readSelection();
+            if (current.previous() == null || current.previous().equals(current.active()))
+                throw new IllegalStateException("No previous JDK selection recorded for rollback");
+            // Consume this one-step rollback. A second rollback must not silently
+            // reactivate the version the operator just rolled back from.
+            writeSelection(new Selection(current.previous(), null));
+            return current.previous();
+        });
     }
 
     public String readActiveDefault() throws IOException {
-        Path active = stateDir.resolve("active-jdk");
-        if (!Files.exists(active, LinkOption.NOFOLLOW_LINKS)) return null;
-        return readPreference(active);
+        return readSelection().active();
+    }
+
+    private Selection readSelection() throws IOException {
+        Path state = stateDir.resolve(SELECTION_FILE);
+        if (!Files.exists(state, LinkOption.NOFOLLOW_LINKS)) {
+            // Read legacy preferences for compatibility; first successful mutation
+            // atomically migrates them without deleting or rewriting legacy files.
+            Path active = stateDir.resolve("active-jdk"), previous = stateDir.resolve("previous-jdk");
+            String a = Files.exists(active, LinkOption.NOFOLLOW_LINKS) ? readPreference(active) : null;
+            String p = Files.exists(previous, LinkOption.NOFOLLOW_LINKS) ? readPreference(previous) : null;
+            return new Selection(a, p);
+        }
+        if (!Files.isRegularFile(state, LinkOption.NOFOLLOW_LINKS) || Files.size(state) > 256)
+            throw new IOException("Invalid JDK selection state");
+        byte[] bytes;
+        try (InputStream input = Files.newInputStream(state, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = input.readNBytes(257);
+        }
+        if (bytes.length > 256) throw new IOException("JDK selection state too large");
+        String[] lines = new String(bytes, StandardCharsets.US_ASCII).split("\n", -1);
+        if (lines.length != 4 || !"schema=2".equals(lines[0]) || !lines[1].startsWith("active=")
+                || !lines[2].startsWith("previous=") || !lines[3].isEmpty())
+            throw new IOException("Malformed JDK selection state");
+        String active = lines[1].substring(7), previous = lines[2].substring(9);
+        try {
+            validateVersionToken(active);
+            if (!active.equals(active.trim())) throw new IllegalArgumentException("Whitespace");
+            if (!previous.equals("-")) {
+                validateVersionToken(previous);
+                if (!previous.equals(previous.trim())) throw new IllegalArgumentException("Whitespace");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Malformed JDK selection state", e);
+        }
+        return new Selection(active, "-".equals(previous) ? null : previous);
+    }
+
+    private void writeSelection(Selection selection) throws IOException {
+        atomicWrite(stateDir.resolve(SELECTION_FILE), "schema=2\nactive=" + selection.active()
+                + "\nprevious=" + (selection.previous() == null ? "-" : selection.previous()) + "\n");
+    }
+
+    @FunctionalInterface
+    private interface SelectionOperation { String run() throws IOException; }
+
+    private String withSelectionLock(SelectionOperation operation) throws IOException {
+        synchronized (SELECTION_LOCK) {
+            Files.createDirectories(stateDir);
+            Path lock = stateDir.resolve(".jdk-selection.lock");
+            if (Files.exists(lock, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Unsafe JDK selection lock");
+            try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                         LinkOption.NOFOLLOW_LINKS);
+                 FileLock ignored = channel.lock()) {
+                return operation.run();
+            }
+        }
     }
 
     public static boolean verifySha256(Path file, String expectedHex) throws IOException {
@@ -239,7 +306,11 @@ public final class JdkManager {
         Files.createDirectories(parent);
         Path tmp = Files.createTempFile(parent, ".openveyra-jdk-", ".tmp");
         try {
-            Files.writeString(tmp, content, StandardCharsets.UTF_8);
+            try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                ByteBuffer buffer = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+                while (buffer.hasRemaining()) channel.write(buffer);
+                channel.force(true);
+            }
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally { Files.deleteIfExists(tmp); }
     }
