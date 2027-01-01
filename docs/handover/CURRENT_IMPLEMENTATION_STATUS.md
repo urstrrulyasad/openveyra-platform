@@ -1,6 +1,6 @@
 # OpenVeyra — Community development handover
 
-**Evidence snapshot:** 2027-01-01, main through `fe6e5f04d2a6111c364787cc130f9ca8a10a5cf7`.
+**Evidence snapshot:** 2027-01-01, main through `5b01dd30a4f262c1e17a331f442f472527d2e0b8`.
 See the [live main branch](https://github.com/urstrrulyasad/openveyra-platform/commits/main/) and
 [master task tracker](../planning/master_task_tracker.json) for subsequent changes.
 
@@ -19,11 +19,14 @@ See the [live main branch](https://github.com/urstrrulyasad/openveyra-platform/c
 | Main-merged development increment | Evidence |
 | --- | --- |
 | Studio real Shield/Sentinel, entitlements, extension policy and fleet advisories | [PR 81](https://github.com/urstrrulyasad/openveyra-platform/pull/81), all five hosted workflows passed |
-| Versioned native candidate packages, same-source upgrade/downgrade operations and service coexistence | [PR 82](https://github.com/urstrrulyasad/openveyra-platform/pull/82), six development workflows passed; fresh unchanged Windows native source build separately tracked |
+| Versioned native candidate packages, same-source upgrade/downgrade operations and service coexistence | [PR 82](https://github.com/urstrrulyasad/openveyra-platform/pull/82), six development workflows passed; fresh unchanged Windows native source build run 53141220540 also passed |
 | Performance interval calculations and numeric CSV export | [PR 83](https://github.com/urstrrulyasad/openveyra-platform/pull/83), all five hosted workflows passed |
 | Offline CLI-produced SBOM/advisory report import and viewing (no upload) | [PR 84](https://github.com/urstrrulyasad/openveyra-platform/pull/84), five hosted workflows passed on the tested tree |
 | Atomic local JDK selection and one-step rollback | [PR 85](https://github.com/urstrrulyasad/openveyra-platform/pull/85), all four hosted workflows passed |
 | Protected signed update verification and locked create-only staging (no activation) | [PR 86](https://github.com/urstrrulyasad/openveyra-platform/pull/86), all six hosted workflows passed |
+| Bounded read-only parallel diagnostics and backward compatible workflow templates | [PR 87](https://github.com/urstrrulyasad/openveyra-platform/pull/87), all eight hosted workflows passed |
+| Java 8/11 opt-in memory/operation telemetry and coherent health | [PR 88](https://github.com/urstrrulyasad/openveyra-platform/pull/88), all six hosted workflows passed, including actual legacy JVMs |
+| Bounded DPAPI helper transport and process cleanup | [PR 90](https://github.com/urstrrulyasad/openveyra-platform/pull/90), all three hosted workflows passed, including real Windows DPAPI |
 
 Development packages and native candidates are distinct. Package version
 mapping is now implemented for future candidates; the already-built RC2
@@ -33,7 +36,7 @@ built from the same code, not a cross-source or schema migration qualification.
 
 ## Development-only scope
 
-Community and shared tracker entries: 55 total, 8 VERIFIED, 33 IMPLEMENTED,
+Community and shared tracker entries: 55 total, 9 VERIFIED, 32 IMPLEMENTED,
 8 IN PROGRESS, 3 EXTERNAL VALIDATION REQUIRED, 1 BLOCKED, 2 RESEARCH REQUIRED.
 41 of 55 are IMPLEMENTED or higher by the tracker's status definitions.
 This is a task count, **not a functional completeness percentage**, nor a

@@ -11,10 +11,10 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 38 |
+| `IMPLEMENTED` | 37 |
 | `IN PROGRESS` | 8 |
 | `RESEARCH REQUIRED` | 2 |
-| `VERIFIED` | 8 |
+| `VERIFIED` | 9 |
 
 ## Evidence-Based Readiness Metrics
 
@@ -22,14 +22,14 @@
 
 | Metric | Value |
 |---|---:|
-| `verifiedCompletionPct` | 13.3% |
+| `verifiedCompletionPct` | 15.0% |
 | `implementationOrHigherPct` | 76.7% |
-| `effortWeightedVerifiedPct` | 2.4% |
+| `effortWeightedVerifiedPct` | 2.9% |
 | `effortWeightedImplOrHigherPct` | 71.6% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 27.3% |
-| `communityVerificationPct` | 14.5% |
-| `enterpriseVerificationPct` | 14.3% |
+| `communityVerificationPct` | 16.4% |
+| `enterpriseVerificationPct` | 17.9% |
 | `bankingVerificationPct` | 0.0% |
 | `windowsPackagingVerificationPct` | 0.0% |
 | `linuxPackagingVerificationPct` | 0.0% |
@@ -54,7 +54,7 @@
 | Phase 12 | 28.0 |
 | Phase 13 | 70.0 |
 
-## Verified / Release Ready Tasks (8)
+## Verified / Release Ready Tasks (9)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -66,8 +66,9 @@
 | `OV-JDK-004` | 1 | OpenVeyra Runtime | Community | P0 | 10 | `VERIFIED` | — | Java-native CLI manager (openveyra jdk list\|discover\|use\|pin\|verify\|rollback) supporting global + .openveyra-java-version selection, side-by-side JDKs, SHA-256 verification, and rollback. |
 | `OV-JDK-006` | 1 | OpenVeyra Runtime | shared | P0 | 2 | `VERIFIED` | OV-ARCH-001 | Resolved and verified official upstream OpenJDK GA tags and peeled commit SHAs for JDK 8, 11, 17, 21, and 25. |
 | `OV-JDK-009` | 2 | OpenVeyra Runtime | shared | P0 | 4 | `VERIFIED` | OV-JDK-006 | Physically bundle selected application JDK in app-jdk/ and probe actual bin/java binary (never infer from name/registry); mark missing JDK as INCOMPLETE_DEV_PACKAGE. |
+| `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `VERIFIED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 
-## In Progress / Implemented / In Review (46)
+## In Progress / Implemented / In Review (45)
 
 | Task ID | Phase | Module | Edition | Priority | Days | Status | Deps | Description |
 |---|---|---|---|---|---:|---|---|---|
@@ -112,7 +113,6 @@
 | `OV-INSTALL-005` | 2 | Installer | shared | P0 | 3 | `IMPLEMENTED` | OV-ARCH-001 | Explicitly separate dev app-image launcher (-Format app-image) and portable bundle from real Windows EXE/MSI installers; forbid silent fallback. |
 | `OV-INSTALL-006` | 2 | Installer | shared | P0 | 10 | `IMPLEMENTED` | OV-JDK-008, OV-INSTALL-002, OV-INSTALL-005 | Real offline Windows EXE installer bootstrapper (WiX Burn) bundling selected app JDK, private mgmt runtime, platform modules, and Studio. |
 | `OV-INSTALL-007` | 2 | Installer | shared | P1 | 6 | `IN PROGRESS` | OV-INSTALL-002, OV-INSTALL-003 | Qualify side-by-side OpenVeyra 8, 17, and 21 installed concurrently with isolated dirs, ports, services, upgrades, and uninstalls. |
-| `OV-INSTALL-008` | 8 | OpenVeyra Studio | shared | P0 | 4 | `IMPLEMENTED` | OV-STUDIO-001 | Compile Angular 20 Studio production build and embed directly inside enterprise/src/main/resources/web/console/ (zero Node.js at runtime). |
 | `OV-CLI-001` | 2 | OpenVeyra Runtime | Community | P0 | 6 | `IMPLEMENTED` | OV-JDK-009 | Minimal optional openveyra CLI with real live MXBean/jcmd diagnostics, OSV-separated scan, live optimize, explicit runtime identity, and manage subcommands. |
 | `OV-SENTINEL-003` | 4 | OpenVeyra Sentinel | Community | P0 | 12 | `IN PROGRESS` | OV-SENTINEL-002 | Implement working Windows AppContainer/restricted-token provisioning and Linux namespace/seccomp execution tests proving permitted + prohibited isolation. |
 | `OV-VAULT-002` | 4 | OpenVeyra Vault | Community | P0 | 4 | `IMPLEMENTED` | OV-VAULT-001 | Real Windows DPAPI CurrentUser master-key wrap/unwrap storing only encrypted DPAPI blob on disk with owner-only ACLs. |
