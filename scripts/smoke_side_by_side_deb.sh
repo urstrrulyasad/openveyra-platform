@@ -14,6 +14,18 @@ upgrade="${upgrade_files[0]}"
 [[ "$(dpkg-deb -f "$upgrade" Package)" == openveyra-17 ]]
 upgrade_version="$(dpkg-deb -f "$upgrade" Version)"
 majors=(8 17 21)
+host_java="$(readlink -f /usr/bin/java)"
+if update-alternatives --query openveyra-java >/dev/null 2>&1; then
+  echo "Refusing to touch existing alternatives" >&2; exit 2
+fi
+check_selected() {
+  local tool
+  for tool in java javac; do
+    [[ "$(readlink -f "/usr/bin/openveyra-$tool")" == "/opt/openveyra/jdk-$1/app-jdk/bin/$tool" ]]
+    "/usr/bin/openveyra-$tool" -version
+  done
+  [[ "$(readlink -f /usr/bin/java)" == "$host_java" ]]
+}
 declare -A deb port read_tokens ingest_tokens credential_hashes
 for m in "${majors[@]}"; do
   # Do not touch preexisting package, account, credentials or persisted state.
@@ -94,6 +106,9 @@ for m in "${majors[@]}"; do
   authenticated_get "${read_tokens[$m]}" -fsS "http://127.0.0.1:${port[$m]}/api/v1/platform/overview" | python3 -c 'import sys,json; assert json.load(sys.stdin)["bankingMode"] is True'
   sudo test -s "/var/lib/openveyra/jdk-$m/data/openveyra.mv.db"
 done
+check_selected 21
+sudo update-alternatives --set openveyra-java /opt/openveyra/jdk-17/app-jdk/bin/java
+check_selected 17
 echo 'All three installed JDKs, actual systemd services, H2 stores, and credentials isolated.'
 # Reinstall only JDK 17. Its service is stopped by prerm; a deliberate start
 # exercises persisted H2 state and leaves 8 and 21 running throughout.
@@ -116,6 +131,7 @@ after="$(authenticated_get "${read_tokens[17]}" -fsS "$audit_url" | python3 -c '
 for fixture in "$upgrade" "${deb[17]}"; do
   version="$(dpkg-deb -f "$fixture" Version)"
   sudo dpkg -i "$fixture"
+  check_selected 17
   [[ "$(dpkg-query -W -f='${Version}' openveyra-17)" == "$version" ]]
   grep -Fx "packageVersion=$version" /opt/openveyra/jdk-17/openveyra-runtime.properties
   [[ "$(sudo sha256sum /etc/openveyra/jdk-17.env | awk '{print $1}')" == "${credential_hashes[17]}" ]]
@@ -129,6 +145,7 @@ for fixture in "$upgrade" "${deb[17]}"; do
   after="$next"
 done
 sudo dpkg --purge openveyra-17
+check_selected 21
 if sudo systemctl is-active --quiet openveyra-17; then echo "Expected JDK 17 service to be stopped" >&2; exit 1; fi
 [[ ! -e /opt/openveyra/jdk-17/app-jdk/bin/java ]]
 sudo test -s /var/lib/openveyra/jdk-17/data/openveyra.mv.db

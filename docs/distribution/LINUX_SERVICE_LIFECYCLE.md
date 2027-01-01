@@ -30,3 +30,40 @@ users, distinct ports, read-token rejection across services and H2 file access
 restrictions, reinstalls 17, then purges only 17 while 8 and 21 remain running.
 It is a disposable Ubuntu runner test, not a clean-machine production upgrade,
 rollback, or Windows qualification.
+
+## Select an application Java without replacing the host Java
+
+A fully bundled DEB registers a separate Debian alternatives group:
+`openveyra-java` and its paired `openveyra-javac`. Automatic mode selects the
+highest installed OpenVeyra major. Manual selection survives package upgrades;
+removing the selected major lets Debian choose among remaining candidates.
+The system java and javac groups, JAVA_HOME, per-major launchers, and private
+management runtimes are not changed.
+
+    update-alternatives --query openveyra-java
+    sudo update-alternatives --config openveyra-java
+    openveyra-java -version
+    openveyra-javac -version
+    sudo update-alternatives --auto openveyra-java
+
+## Offline APT snapshot for engineering previews
+
+Direct dpkg installation does not require a repository. For a local mirror,
+use a trusted build machine with dpkg-dev, GnuPG, gzip, a preconfigured
+test signing key and a new destination under a trusted parent. Supply one
+reviewed amd64 DEB per major. Never sign untrusted inputs. For example:
+
+    bash packaging/linux/build-apt-preview.sh ./preview "$TEST_KEY_FINGERPRINT" target/dist/jdk*/*.deb
+
+The script publishes nothing. It produces a flat snapshot with Packages,
+Packages.gz, Release, InRelease and Release.gpg. APT checks SHA-256 package
+hashes through the signed index; this is not an individual installer signature
+or production qualification. The snapshot expires after 14 days. Build a new
+snapshot instead of disabling expiration. Distribute the public key separately,
+verify its fingerprint out of band and scope the key to this repository only.
+Example source for a snapshot copied to /srv/ov-preview:
+
+    deb [arch=amd64 signed-by=/etc/apt/keyrings/ov-preview.gpg] file:/srv/ov-preview ./
+
+Use an explicit package selection (e.g. apt install openveyra-21); this
+repository sets NotAutomatic. Do not disable signature verification.
