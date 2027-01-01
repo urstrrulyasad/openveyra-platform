@@ -20,20 +20,35 @@ final class BoundedJson {
     private static final int MAX_DEPTH = 32;
     private static final int MAX_STRING = 256 * 1024;
     private final String source;
+    private final boolean retainIntegers;
     private int pos, nodes;
 
-    private BoundedJson(String source) { this.source = source; }
+    private BoundedJson(String source, boolean retainIntegers) { this.source = source; this.retainIntegers = retainIntegers; }
 
     static Object read(Path path) throws IOException {
-        if (!Files.isRegularFile(path) || Files.size(path) > MAX_BYTES)
-            throw new IOException("Missing or oversized offline advisory file");
+        return read(path, MAX_BYTES, false);
+    }
+
+    static Object readRuntimeInventory(Path path) throws IOException {
+        // Existing advisory readers intentionally ignore numeric values, while
+        // the small runtime inventory needs exact bounded integer counters.
+        return read(path, 64 * 1024, true);
+    }
+
+    private static Object read(Path path, int maximum, boolean retainIntegers) throws IOException {
+        if (!(retainIntegers ? Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                              : Files.isRegularFile(path)) || Files.size(path) > maximum)
+            throw new IOException("Missing or oversized offline JSON file");
         byte[] bytes;
-        try (InputStream in = Files.newInputStream(path)) { bytes = in.readNBytes(MAX_BYTES + 1); }
-        if (bytes.length > MAX_BYTES) throw new IOException("Offline advisory file exceeds size limit");
+        try (InputStream in = retainIntegers ? Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                                            : Files.newInputStream(path)) {
+            bytes = in.readNBytes(maximum + 1);
+        }
+        if (bytes.length > maximum) throw new IOException("Offline JSON file exceeds size limit");
         try {
             String source = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-            BoundedJson parser = new BoundedJson(source);
+            BoundedJson parser = new BoundedJson(source, retainIntegers);
             Object value = parser.value(0);
             parser.space();
             if (parser.pos != source.length()) throw invalid();
@@ -150,6 +165,7 @@ final class BoundedJson {
     // Preserve the distinction between JSON numbers and quoted strings, without allocating BigDecimal.
     private enum NumberToken { NUMBER }
     private Object number() throws IOException {
+        int start = pos;
         take('-');
         if (!take('0')) { if (!digit()) throw invalid(); while (digit()) pos++; }
         else if (digit()) throw invalid();
@@ -157,6 +173,10 @@ final class BoundedJson {
         if (take('e') || take('E')) {
             if (!take('+')) take('-');
             if (!digit()) throw invalid(); while (digit()) pos++;
+        }
+        if (retainIntegers && pos - start <= 19) {
+            try { return Long.parseLong(source.substring(start, pos)); }
+            catch (NumberFormatException ignored) { /* not a representable JSON integer */ }
         }
         return NumberToken.NUMBER;
     }
