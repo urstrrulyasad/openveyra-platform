@@ -16,8 +16,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: bash scripts/build-local.sh
       - run: mvn -B -pl cli -am clean verify
+      # Maven clean deletes the root target directory, including the local agent fixture.
+      - run: bash scripts/build-local.sh
       - run: python3 tests/test_advisory_workflow.py
         env:
           OPENVEYRA_VERIFY_JAVA_INVENTORY: 'true'
