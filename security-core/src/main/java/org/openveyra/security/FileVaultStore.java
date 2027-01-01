@@ -80,8 +80,18 @@ public final class FileVaultStore {
     }
 
     public LocalVault loadInto(SecretKey masterKey, AuditLedger audit) throws IOException, GeneralSecurityException {
+        return loadInto(masterKey, audit, fields -> true);
+    }
+
+    /** Check the schema against the very same snapshot that is authenticated and returned. */
+    public LocalVault loadInto(SecretKey masterKey, AuditLedger audit,
+                               java.util.function.Predicate<Set<String>> expectedFields)
+            throws IOException, GeneralSecurityException {
+        var entries = loadRaw();
+        if (!expectedFields.test(Set.copyOf(entries.keySet())))
+            throw new SecurityException("Unexpected vault fields");
         LocalVault vault = new LocalVault(masterKey, audit);
-        for (Map.Entry<String, String> entry : loadRaw().entrySet()) {
+        for (Map.Entry<String, String> entry : entries.entrySet()) {
             String[] parts = entry.getKey().split("/", 2);
             vault.importScopedSealed(parts[0], parts[1], entry.getValue());
             vault.verifyScopedSealed(parts[0], parts[1]);

@@ -322,3 +322,30 @@ test('tuning worksheet refuses unsupported JDK/change, out-of-bounds budgets or 
  draft.pairs.push(tuningDraft().pairs[0]);assert.throws(()=>encodeExperiment(draft));
  assert.equal(JSON.parse(encodeExperiment({...tuningDraft(),jdk:11,change:'UNIFIED_LOGGING'})).jdk,11);
 });
+
+import {offlineCommand,offlineSignals,localAiProviders,providerChoice,profileCommand} from '../src/local-ai.ts';
+test('offline AI instructions use all nine unique fixed signals in stable catalog order',()=>{
+ const ordered=['heap_pressure','deadlock','thread_pressure','cpu_saturation','high_gc','allocation_pressure',
+  'latency_regression','pool_pressure','vulnerability_review'];
+ assert.deepEqual(offlineSignals.map(([id])=>id),ordered);
+ assert.equal(offlineCommand(['high_gc','heap_pressure']),'openveyra manage ai offline heap_pressure,high_gc');
+ assert.equal(offlineCommand([...ordered].reverse()),'openveyra manage ai offline '+ordered.join(','));
+ for(const bad of [[],['heap_pressure','heap_pressure'],['heap_pressure;echo x'],['heap_pressure,high_gc'],
+  ['heap_pressure\n'],['deadlock','--allow-external'],['Deadlock'],[{}],[null],Array(10).fill('high_gc')]){
+  assert.equal(offlineCommand(bad),null);
+ }
+});
+test('local AI profile check instructions permit only catalog provider IDs and static host placeholder',()=>{
+ assert.equal(localAiProviders.length,14);
+ assert.equal(new Set(localAiProviders.map(p=>p.id)).size,14);
+ assert.deepEqual(localAiProviders.filter(p=>p.local).map(p=>p.id),['ollama','lm-studio','llama-cpp']);
+ assert.deepEqual(localAiProviders.filter(p=>p.host).map(p=>p.id),['azure-openai','aws-bedrock','custom-openai-compatible']);
+ for(const p of localAiProviders){
+  assert.equal(profileCommand(p.id),'openveyra manage ai check '+p.id+(p.host?' --host CONFIGURED_DNS_HOST':''));
+  assert.equal(providerChoice(p.id),p);
+ }
+ for(const bad of ['',null,'unknown','openai;echo x','ollama --allow-external','AZURE-OPENAI','azure-openai\n',{}]){
+  assert.equal(profileCommand(bad),null);
+  assert.equal(providerChoice(bad),undefined);
+ }
+});

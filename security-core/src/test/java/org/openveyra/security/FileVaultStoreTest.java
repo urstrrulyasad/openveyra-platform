@@ -133,4 +133,23 @@ class FileVaultStoreTest {
         assertFalse(p.isAvailable());
         assertThrows(GeneralSecurityException.class, p::unlock);
     }
+    @Test void schemaAndAuthenticationUseOneSnapshot(@TempDir Path dir) throws Exception {
+        var key = LocalVault.deriveKey("fixture-passphrase".toCharArray(), LocalVault.generateSalt());
+        var vault = new LocalVault(key);
+        vault.putScoped("example","model","before".toCharArray());
+        var original = Map.of("example/model",vault.exportScopedSealed("example","model"));
+        var store = new FileVaultStore(dir.resolve("profile.vault"));
+        store.save(original);
+        assertThrows(SecurityException.class, () -> store.loadInto(key,new AuditLedger(),fields -> false));
+        vault.putScoped("example","other","after".toCharArray());
+        var replacement = Map.of("example/other",vault.exportScopedSealed("example","other"));
+        var loaded = store.loadInto(key,new AuditLedger(),fields -> {
+            assertEquals(original.keySet(),fields);
+            assertThrows(UnsupportedOperationException.class,fields::clear);
+            assertDoesNotThrow(() -> store.save(replacement));
+            return true;
+        });
+        assertEquals("before",loaded.getScopedInternal("example","model"));
+        assertEquals(replacement,store.loadRaw());
+    }
 }

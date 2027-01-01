@@ -85,6 +85,8 @@ public final class AiProfileStore {
         var spec = ProviderCatalog.get(provider);
         config(provider, "validate", host);
         Path directory = root.resolve(provider);
+        Path marker = directory.resolve("configuring");
+        if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException("Profile is busy");
         try (var protector = new HeadlessKeyFileProtector(directory.resolve("master.key"), passphrase)) {
             var key = protector.unlock();
             if (!Files.exists(directory.resolve("profile.vault"), LinkOption.NOFOLLOW_LINKS))
@@ -92,25 +94,22 @@ public final class AiProfileStore {
             LocalVault vault = verifiedVault(new FileVaultStore(directory.resolve("profile.vault")), key, spec.id(), audit);
             var config = config(provider, vault.getScopedInternal(provider, MODEL), host);
             if (host != null) vault.exportScopedSealed(provider, config.vaultSecretName()); // presence only; loadInto authenticated all entries
+            if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException("Profile is busy");
             return new Profile(config, vault);
         }
     }
 
     private static LocalVault verifiedVault(FileVaultStore store, javax.crypto.SecretKey masterKey, String provider,
                                              AuditLedger audit) throws Exception {
-        var fields = store.loadRaw().keySet();
         if (ResourceEndpoint.required(provider)) {
-            if (fields.size() != 2 || !fields.contains(provider + "/" + MODEL)
-                    || fields.stream().noneMatch(k -> k.matches(provider + "/[a-f0-9]{64}")))
-                throw new SecurityException("Invalid resource profile");
-            return store.loadInto(masterKey, audit);
+            return store.loadInto(masterKey, audit, fields -> fields.size() == 2
+                    && fields.contains(provider + "/" + MODEL)
+                    && fields.stream().anyMatch(k -> k.matches(provider + "/[a-f0-9]{64}")));
         }
         var expected = ProviderCatalog.get(provider).localOnly()
                 ? java.util.Set.of(provider + "/" + MODEL)
                 : java.util.Set.of(provider + "/" + MODEL, provider + "/" + KEY);
-        if (!fields.equals(expected)) throw new SecurityException("Profile integrity refused");
-        // loadInto authenticates every scoped envelope before use.
-        return store.loadInto(masterKey, audit);
+        return store.loadInto(masterKey, audit, expected::equals);
     }
 
     private static boolean validKey(char[] key) {
