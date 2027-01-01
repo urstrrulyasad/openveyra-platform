@@ -97,3 +97,29 @@ This is same-OS-user state, not cryptographic anti-rollback, distributed
 exactly-once execution, or cross-tenant delegation. Privileged workflows,
 unattended secret provisioning, and custom executable actions remain
 unavailable.
+
+## Move a Studio plan into the local scheduler
+
+In Studio → Agents, choose the primary agents and their order. Open
+**Schedule locally**, select a 1–1440 minute interval and an optional
+follow-up condition, and select the follow-up agents. **Export schedule**
+downloads a separate openveyra.schedule.v1 template. It carries only agent
+IDs, execution mode, interval and branch condition. No instance, name,
+credentials, URL or execution permission travels with the file.
+
+Review the template and bind it to an instance from your own local collector.
+For example, replace INSTANCE_UUID with that instance's canonical UUID:
+
+    openveyra manage flow import heap-watch INSTANCE_UUID openveyra-schedule.json
+    openveyra manage flow list
+
+The imported plan starts **paused**, even when a watcher is already running.
+The import does not grant permission to execute a job. Confirm the listed
+primary and follow-up steps, then explicitly resume the plan if intended:
+
+    openveyra manage flow resume heap-watch
+
+Use the local tick or watch command described above to run due work.
+Import refuses duplicate names, additional properties, duplicate JSON keys,
+unknown agents, malformed schedules, symlink files, and files over 4 KiB.
+Existing v1/v2 workflow templates remain separate from scheduler imports.

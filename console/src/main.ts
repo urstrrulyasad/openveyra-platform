@@ -3,7 +3,7 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows} from './metrics';
 import type {Instance} from './metrics';
-import {decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
+import {encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
 import type {WorkflowMode} from './workflow';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
@@ -208,6 +208,28 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <input id="workflow-file" type="file" accept=".json,application/json" (change)="importWorkflow($any($event.target))" [disabled]="diagnosticBusy()">
  @if(workflowMessage()){<p role="status">{{workflowMessage()}}</p>}
  </div>
+ <details class="schedule">
+ <summary>Schedule locally</summary>
+ <p>Use the current workflow as the first stage. Exporting does not save or run a job on the collector.</p>
+ <label for="schedule-minutes">Interval in minutes (1–1440)</label>
+ <input id="schedule-minutes" type="number" min="1" max="1440" step="1" [value]="minutes()" (input)="minutes.set($any($event.target).valueAsNumber)">
+ <label for="schedule-when">Run follow-up when</label>
+ <select id="schedule-when" [value]="condition()" (change)="changeCondition($any($event.target).value)">
+ <option value="NEVER">No follow-up</option><option value="ATTENTION">Attention is needed</option>
+ <option value="INSUFFICIENT_DATA">Data is insufficient</option><option value="ANY_FINDING">Any finding</option>
+ <option value="ALWAYS">Primary stage completes successfully</option>
+ </select>
+ @if(condition()!=='NEVER'){
+ <fieldset><legend>Follow-up agents</legend>
+ @for(a of agents();track a.id){@if(a.execution==='telemetry'){
+ <label><input type="checkbox" [checked]="followUp().includes(a.id)" (change)="toggleFollowUp(a.id)">{{a.name}}</label>}}
+ </fieldset>
+ <p>Follow-up: {{followUp().join(' → ') || 'Choose at least one agent'}}</p>}
+ <button type="button" class="secondary" (click)="exportSchedule()" [disabled]="!scheduleText() || diagnosticBusy()">Export schedule</button>
+ <p class="muted">No token or JVM ID is included. To install a paused schedule locally, replace INSTANCE_UUID with a monitored JVM ID:</p>
+ <code>openveyra manage flow import my-watch INSTANCE_UUID openveyra-schedule.json</code>
+ <p>Check the plan with <code>openveyra manage flow list</code> before running <code>openveyra manage flow resume my-watch</code>. A local watcher or tick is required.</p>
+ </details>
  <button type="button" (click)="runDiagnostics()" [disabled]="diagnosticBusy()||!diagnosticInstance()||!diagnosticPlan().length">Run diagnostic workflow</button>
  @if(diagnosticBusy()){<p role="status">Analyzing retained samples…</p>}
  @if(diagnosticError()){<p role="alert" class="error">{{diagnosticError()}}</p>}
@@ -353,6 +375,28 @@ class ConsoleApp implements OnDestroy {
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
  readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
  readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);readonly diagnosticMode=signal<WorkflowMode>('sequential');
+ readonly condition=signal('NEVER');readonly minutes=signal(15);readonly followUp=signal<string[]>([]);
+ readonly scheduleText=computed(()=>{
+  const ready=new Set(this.agents().filter(a=>a.execution==='telemetry').map(a=>a.id));
+  if(![...this.diagnosticPlan(),...this.followUp()].every(id=>ready.has(id)))return '';
+  try{return encodeSchedule(this.minutes(),this.diagnosticMode(),this.diagnosticPlan(),this.condition(),this.followUp());}
+  catch{return '';}
+ });
+ changeCondition(value:string){
+  if(!triggers.some(trigger=>trigger===value))return;
+  this.condition.set(value);if(value==='NEVER')this.followUp.set([]);
+ }
+ toggleFollowUp(id:string){
+  if(this.condition()==='NEVER'||!this.agents().some(a=>a.execution==='telemetry'&&a.id===id))return;
+  this.followUp.update(items=>items.includes(id)?items.filter(key=>key!==id):[...items,id]);
+ }
+ exportSchedule(){
+  const content=this.scheduleText();if(!content||!this.connected()||this.diagnosticBusy())return;
+  const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));
+  try{
+   const link=document.createElement('a');link.href=url;link.download='openveyra-schedule.json';link.click();
+  }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }
  readonly workflowName=signal('My diagnostics');readonly workflowMessage=signal('');
  readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
  private diagnosticController:AbortController|undefined;
@@ -479,6 +523,7 @@ class ConsoleApp implements OnDestroy {
    const workflow=decodeWorkflow(await file.text());
    if(gen!==this.generation||!this.connected()||this.diagnosticBusy())return;
    if(!workflow.steps.every(id=>this.agents().some(a=>a.execution==='telemetry'&&a.id===id)))throw Error('Agent unavailable');
+   this.changeCondition('NEVER');this.minutes.set(15);
    this.workflowName.set(workflow.name);this.diagnosticPlan.set(workflow.steps);
    this.diagnosticMode.set(workflow.schemaVersion===2?workflow.mode:'sequential');
    this.diagnosticResult.set(null);this.diagnosticError.set('');
@@ -539,6 +584,7 @@ class ConsoleApp implements OnDestroy {
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
   this.selection.set('');this.filter.set('');this.performanceSelection.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticMode.set('sequential');this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
+  this.changeCondition('NEVER');this.minutes.set(15);
   this.workflowName.set('My diagnostics');this.workflowMessage.set('');
   this.connected.set(false);this.busy.set(false);this.error.set('');this.status.set('Disconnected');
  }
