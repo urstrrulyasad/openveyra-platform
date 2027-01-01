@@ -3,6 +3,9 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <cwchar>
+#ifdef OV_HEAP_ONLY
+#include "heap-sample.h"
+#endif
 #pragma comment(lib, "advapi32.lib")
 struct Handle {
     HANDLE value;
@@ -22,7 +25,7 @@ static void require(bool ok, const char* phase) {
 
 // A successful process exit alone is insufficient: check effective token,
 // job membership, readable input, rejected writes and an owner-only canary.
-static int worker() {
+static void checkBoundary() {
     workerPhase = 1;
     Handle token;
     require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) != FALSE, "token");
@@ -37,6 +40,11 @@ static int worker() {
     workerPhase = 4;
     BOOL inJob = FALSE;
     require(IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) && inJob, "job membership");
+}
+
+#ifndef OV_HEAP_ONLY
+static int worker() {
+    checkBoundary();
     workerPhase = 5;
     wchar_t secret[32]{};
     require(GetEnvironmentVariableW(L"OV_SANDBOX_SYNTHETIC", secret, 32) == 0
@@ -72,10 +80,19 @@ static int worker() {
 }
 
 
+#endif
+
 int wmain(int argc, wchar_t** argv) {
+#ifdef OV_HEAP_ONLY
+    HeapSample sample;
+    if (!sample.parse(argc, argv)) return 126;
+    checkBoundary();
+    return 1000 + sample.percent();
+#else
     if (argc != 2) return 126;
     if (wcscmp(argv[1], L"--exit") == 0) return 0;
     if (wcscmp(argv[1], L"--wait") == 0) { Sleep(20000); return 125; }
     if (wcscmp(argv[1], L"--worker") == 0) return worker();
     return 126;
+#endif
 }

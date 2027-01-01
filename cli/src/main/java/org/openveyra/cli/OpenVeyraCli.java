@@ -79,6 +79,7 @@ public final class OpenVeyraCli {
         out.println("  status [--json]        Display platform, runtime qualification, and JVM health");
         out.println("  studio [--port <p>]    Open Studio (starts the bundled local Windows runtime when needed)");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
+        out.println("  diagnose --isolated-heap <used-bytes> <max-bytes> [--json]  Confined, read-only heap advisory");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
@@ -202,6 +203,8 @@ public final class OpenVeyraCli {
     }
 
     private static int handleDiagnose(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) {
+        if (java.util.Arrays.stream(args).anyMatch(value -> value.startsWith("--isolated-heap")))
+            return HeapDiagnosticCommand.run(args, out, err);
         String pid = optionValue(args, "--pid", hasFlag(args, "--pid") ? "" : "self");
         if (!"self".equals(pid)) {
             if (!pid.matches("[1-9][0-9]{0,8}")) {

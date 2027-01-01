@@ -1,5 +1,8 @@
-// Native boundary qualification, not a general-purpose command launcher.
-// The sole worker is the fixed sibling test worker with fixed arguments.
+// Two distinct builds: disposable qualification, or a numeric-only heap diagnostic.
+// Neither accepts a path or arbitrary command. Both share the same confined process setup.
+#ifdef OV_HEAP_ONLY
+#include "heap-sample.h"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define _WIN32_WINNT 0x0A00
@@ -99,7 +102,12 @@ struct Attributes {
     ~Attributes() { DeleteProcThreadAttributeList(list); }
 };
 
+#ifdef OV_HEAP_ONLY
+static DWORD run(const fs::path& folder, PSID container, const HeapSample& sample) {
+    constexpr bool timeoutTest = false;
+#else
 static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
+#endif
     Handle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
@@ -122,7 +130,13 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
     si.StartupInfo.cb = sizeof(si);
     si.lpAttributeList = attrs.list;
     PROCESS_INFORMATION pi{};
+#ifdef OV_HEAP_ONLY
+    const auto executable = folder / L"boundary-worker.exe";
+    std::wstring command = sample.commandLine();
+#else
+    const auto executable = folder / L"check.exe";
     std::wstring command = timeoutTest ? L"check.exe --wait" : L"check.exe --worker";
+#endif
     wchar_t windows[MAX_PATH]{};
     UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
     require(length > 0 && length < MAX_PATH, "Windows directory");
@@ -138,7 +152,7 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
     env.push_back(0);
     env += L"SystemRoot=" + std::wstring(windows);
     env.push_back(0); // data() supplies the second NUL.
-    require(CreateProcessW((folder / L"check.exe").c_str(), command.data(), nullptr, nullptr, FALSE,
+    require(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
         env.data(), folder.c_str(), &si.StartupInfo, &pi) != FALSE, "confined process");
     Handle process(pi.hProcess), thread(pi.hThread);
@@ -156,10 +170,25 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
+#ifdef OV_HEAP_ONLY
+        HeapSample sample;
+        if (!sample.parse(argc, argv)) return 126;
+#else
         if (argc != 2) return 126;
         const std::wstring mode(argv[1]);
         if (mode != L"--self-test") return 126;
+#endif
         Profile profile;
+        wchar_t self[MAX_PATH]{};
+        DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
+        require(length && length < MAX_PATH, "module path");
+#ifdef OV_HEAP_ONLY
+        // Never copy executable code to a user-selected temporary directory.
+        DWORD code = run(fs::path(self).parent_path(), profile.sid, sample);
+        require(code == 1000u + static_cast<DWORD>(sample.percent()), "heap calculation");
+        require(profile.remove(), "profile removal");
+        return static_cast<int>(code) + 1000;
+#else
         fs::path folder = fs::temp_directory_path() / profile.name;
         const std::wstring owner = L"D:P(A;;FA;;;OW)(A;;FA;;;SY)";
         Descriptor shared(owner + L"(A;;GRGX;;;" + sidText(profile.sid) + L")");
@@ -173,9 +202,6 @@ int wmain(int argc, wchar_t** argv) {
                 RemoveDirectoryW(dir.c_str());
             }
         } cleanup{folder};
-        wchar_t self[MAX_PATH]{};
-        DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
-        require(length && length < MAX_PATH, "module path");
         const auto executable = folder / L"check.exe";
         const auto worker = fs::path(self).parent_path() / L"boundary-worker.exe";
         require(CopyFileW(worker.c_str(), executable.c_str(), TRUE) != FALSE, "worker copy");
@@ -191,6 +217,7 @@ int wmain(int argc, wchar_t** argv) {
         require(profile.remove(), "profile removal");
         std::puts("PASS: AppContainer, no capabilities, job, private file, read-only input, environment and timeout");
         return 0;
+#endif
     } catch (...) {
         return 126;
     }

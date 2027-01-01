@@ -35,7 +35,7 @@ public final class AgentSandbox {
         this.audit = Objects.requireNonNull(audit);
     }
 
-    private static Path installedHome() {
+    static Path installedHome() {
         String value = System.getProperty("openveyra.home", "");
         if (!value.matches("/opt/openveyra/jdk-(8|11|17|21|25)"))
             throw new SecurityException("Required installed sandbox path unavailable");
@@ -43,7 +43,7 @@ public final class AgentSandbox {
     }
 
     /** Trust only a root-owned physical executable and root-owned non-writable ancestors. */
-    private static boolean trustedExecutable(Path executable) {
+    static boolean trustedExecutable(Path executable) {
         try {
             if (!Files.isExecutable(executable) || !Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS))
                 return false;

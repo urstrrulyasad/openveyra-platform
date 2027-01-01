@@ -61,6 +61,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $Root "$Module\target\openveyra-$Module-$PlatformVersion.jar") -Destination "$Stage\bin\openveyra-$Module.jar"
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    & (Join-Path $Root 'packaging\sandbox\windows\stage-heap.ps1') -Stage $Stage
     $Zip = [IO.Compression.ZipFile]::OpenRead("$Stage\bin\openveyra-enterprise.jar")
     try {
         $Index = $Zip.GetEntry('BOOT-INF/classes/web/console/index.html')
