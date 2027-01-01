@@ -1070,7 +1070,7 @@
       "testRequirements": "Air-gapped VM egress test + Banking Mode negative tests.",
       "securityImpact": "Core banking differentiator; available in Community Edition.",
       "performanceImpact": "<2% observe / <5% protect.",
-      "evidence": "Installer defaults use loopback local Studio and Banking Mode. PR #54 Windows per-user credentials/ACLs verified and PR #58 Linux root credentials/systemd qualification passed. Live banking tests block external AI and report protect/attach restrictions. No independent air-gapped egress capture or certification claim.",
+      "evidence": "Installer defaults use loopback local Studio and Banking Mode. PR #54 Windows per-user credentials/ACLs verified and PR #58 Linux root credentials/systemd qualification passed. Live banking tests block external AI and report protect/attach restrictions. No independent air-gapped egress capture or certification claim. Local diagnose --pid and Python capture now refuse attach by default, including absent or invalid policy and explicit Banking Mode. An authorized non-banking session also needs per-call consent. The installed Linux unit and Windows Studio launcher disable HotSpot attach for the collector, without changing customer JVMs. Verified CLI refusal for four local policy or consent combinations; live attach needs hosted verification.",
       "blockers": "Full air-gapped egress capture, signed offline update lifecycle and adoption kit, independent assurance.",
       "contributionReadiness": "blocked_by_deps"
     },

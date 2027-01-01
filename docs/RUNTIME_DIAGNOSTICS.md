@@ -1,5 +1,24 @@
 # Local runtime profiling and benchmark evidence
 
+## Local attach policy
+
+Use **openveyra diagnose --pid self** for management JVM counters without
+attach. For another JVM, prefer the authenticated telemetry view. The
+installed Linux systemd collector and Windows Studio launcher disable the
+HotSpot attach mechanism at process startup. This does not modify customer
+JVM options or enforce operating system access controls.
+
+**Behavior change:** for authorized diagnostics outside Banking Mode only,
+the local diagnostic process must already have OPENVEYRA_BANKING_MODE=false.
+Missing or unrecognized values default to refusal. The operator must also
+explicitly consent at each invocation. For example, on an authorized
+development system, **openveyra diagnose --pid 12345 --allow-attach --json**
+requests the target VM version only. The Python capture tool below requires
+its own acknowledgement. Neither tool infers policy from a remote collector
+or enables attach on a disabled target. The environment guard assumes a
+trusted local account; it cannot stop another OS program from attaching.
+Do not relax production controls to obtain diagnostics.
+
 ## Controlled JVM capture
 Use a full JDK (17 or later), Python 3 and the same OS user/namespace as your own target HotSpot process. Attach may be forbidden by OS policy, container policy, or JVM options. Do not change security policy to bypass restrictions. Run only against an authorized JVM, at a quiet time; JFR profile settings and thread dumps can affect latency.
 

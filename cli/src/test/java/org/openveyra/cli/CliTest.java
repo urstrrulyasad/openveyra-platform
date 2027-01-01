@@ -182,6 +182,10 @@ class CliTest {
             assertEquals(1, OpenVeyraCli.run(new String[]{"diagnose", "--pid", invalid, "--json"}, out, out));
         }
         assertEquals(1, OpenVeyraCli.run(new String[]{"diagnose", "--pid"}, out, out));
+        for (String options : List.of("--allow-attach", "--pid self --allow-attach", "--pid self --pid 1",
+                "--pid 1 --allow-attach --allow-attach", "--allow-attach=true", "--pid self --json --json")) {
+            assertEquals(1, OpenVeyraCli.run(("diagnose " + options).split(" "), out, out));
+        }
         Path install = temp.resolve("installed");
         Path mgmt = temp.resolve("management");
         assertEquals(mgmt.resolve("bin/jcmd"), OpenVeyraCli.diagnosticTool(install, mgmt, false));

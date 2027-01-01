@@ -49,6 +49,8 @@ def alerts(thread,jfr,pool=None):
 
 def capture(pid,seconds,pool):
     if not 1<=pid<=2**31-1 or not 1<=seconds<=60:raise ValueError("PID or duration out of range")
+    if os.environ.get("OPENVEYRA_BANKING_MODE", "").lower() != "false":
+        raise ValueError("Local attach capture is unavailable in Banking Mode")
     prefix=jcmd()+[str(pid)]
     name="openveyra_"+uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="openveyra-capture-") as temp:

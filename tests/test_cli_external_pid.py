@@ -17,9 +17,14 @@ SERVER = ROOT / "enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar"
 
 
 class ExternalPidTest(unittest.TestCase):
-    def command(self, home, pid):
+    def command(self, home, pid, mode="false", consent=True):
+        env = os.environ.copy()
+        env.pop("OPENVEYRA_BANKING_MODE", None)
+        if mode is not None:
+            env["OPENVEYRA_BANKING_MODE"] = mode
+        flags = ["--allow-attach"] if consent else []
         return subprocess.run(["java", f"-Duser.home={home}", f"-Dopenveyra.home={home}", "-cp", os.pathsep.join(map(str, (CLI, SECURITY))),
-                               "org.openveyra.cli.OpenVeyraCli", "diagnose", "--pid", str(pid), "--json"],
+                               "org.openveyra.cli.OpenVeyraCli", "diagnose", "--pid", str(pid), "--json", *flags], env=env,
                               capture_output=True, text=True, timeout=15)
 
     def exercise(self, disable_attach):
@@ -51,6 +56,11 @@ class ExternalPidTest(unittest.TestCase):
                     self.assertIsNotNone(port, "Spring Boot readiness timeout")
                     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}/health", timeout=5) as response:
                         self.assertEqual(response.status, 200)
+                    for mode, consent in ((None, True), ("true", True), ("0", True), ("false", False)):
+                        denied = self.command(temp, process.pid, mode, consent)
+                        self.assertEqual(denied.returncode, 2)
+                        self.assertIn("Banking Mode", denied.stderr)
+                        self.assertFalse(denied.stdout.strip())
                     result = self.command(temp, process.pid)
                     if disable_attach:
                         self.assertNotEqual(result.returncode, 0, "Disabled Attach must not report success")
