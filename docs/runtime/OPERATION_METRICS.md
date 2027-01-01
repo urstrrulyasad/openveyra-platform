@@ -75,3 +75,29 @@ tracing, JDK 8/11 operation metrics, or qualified <2% overhead claim is made.
 operation histograms. An application already
 controlling its own JVM can forge its local metrics; a telemetry producer is
 not a security trust root.
+
+### Reusable Java 17+ instrumentation adapters
+
+With observation enabled before startup, wire the following adapters once at
+the application boundary. There is no class rewriting or broker dependency.
+
+- Pass `ObservedDataSource.wrap(pool)` to JDBC consumers. Both direct
+  getConnection overloads measure acquisition through return or failure.
+  Keep the original pool for lifecycle management. Builders and vendor
+  unwrap calls delegate directly; operations through them are not counted.
+- Register `ObservedHttpHandler.wrap(handler)` with the JDK HTTP server
+  (jdk.httpserver). This measures synchronous handler execution only.
+  Thrown errors, missing responses and HTTP status 400 or higher count as
+  failures. If a custom exchange cannot report status, only thrown errors
+  are counted. Do not use this to infer stream completion.
+- For a Kafka client returning CompletionStage, use
+  `ObservedMessaging.publish(() -> template.send(record))`. The adapter
+  returns the original future, does not wait or retry, and measures until
+  completion, cancellation or failure. Stages rejecting callbacks cannot
+  report a completion. For a synchronous listener, register
+  `ObservedMessaging.listener(handler)` around the Consumer. This measures
+  handler invocation, not broker lag, acknowledgments or offset commits.
+
+These classes live in org.openveyra.shield. Do not combine adapters with
+manual timers for the same operation. Off by default, they do not change
+the telemetry schema or inspect request or record content.

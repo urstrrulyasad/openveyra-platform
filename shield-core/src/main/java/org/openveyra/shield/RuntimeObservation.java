@@ -38,6 +38,7 @@ public final class RuntimeObservation {
     private static final boolean ENABLED = register();
 
     private RuntimeObservation() {}
+    public static boolean enabled() { return ENABLED; }
 
     private static boolean register() {
         try {
