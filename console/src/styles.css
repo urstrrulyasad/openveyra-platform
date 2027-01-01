@@ -7,3 +7,5 @@
 .workflow-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0}.workflow-controls input{min-width:0;max-width:100%}.workflow-controls p{flex-basis:100%;margin:0}
 nav[role=tablist] [aria-selected=true]{background:#85d9bb;color:#0d201c}nav[role=tablist] [aria-selected=false]{background:#14242d;color:#dce6ed;border-color:#526675}
 .warning button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin-top:8px}
+
+select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;border:1px solid #526675;border-radius:6px;padding:10px 12px}select:focus-visible{outline:3px solid #ffd580;outline-offset:2px}
