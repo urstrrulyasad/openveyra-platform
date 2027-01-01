@@ -63,9 +63,25 @@ test('licensing and exchange status reject incomplete data',()=>{
  const license={edition:'Community',enterpriseActive:false,standardJvmAllowed:true,essentialSecurityAllowed:true,auditReadAllowed:true,reason:'no entitlement'};
  const exchange={signedPackagesOnly:true,sentinelEnforcementMandatory:true,installedExtensions:[]};
  assert.deepEqual(licenseStatus(license),license);
- assert.deepEqual(exchangeStatus(exchange),exchange);
+ assert.deepEqual(exchangeStatus(exchange),{...exchange,inventoryStatus:"UNAVAILABLE",revokedCount:null});
  assert.throws(()=>licenseStatus({...license,standardJvmAllowed:undefined}));
  assert.throws(()=>exchangeStatus({...exchange,installedExtensions:null}));
+});
+
+test('Exchange verified inventory has bounded metadata and rejects ambiguous status',()=>{
+ const base={signedPackagesOnly:true,sentinelEnforcementMandatory:true,configured:true,executionEnabled:false,inventoryStatus:'VERIFIED',revokedCount:1};
+ const extension={id:'org.example.gc',version:'1.0.0',publisher:'Example',catalog:'community',declaredPermissions:['READ_TELEMETRY'],keyId:'k1'};
+ const verified={...base,installedExtensions:[extension]};
+ assert.deepEqual(exchangeStatus(verified).installedExtensions,[extension]);
+ assert.equal(exchangeStatus(verified).revokedCount,1);
+ assert.equal(exchangeStatus({...base,inventoryStatus:'INVALID',installedExtensions:[],revokedCount:0}).revokedCount,null);
+ assert.equal(exchangeStatus({...base,inventoryStatus:'UNCONFIGURED',configured:false,installedExtensions:[],revokedCount:0}).inventoryStatus,'UNCONFIGURED');
+ for(const invalid of [
+  {...verified,executionEnabled:true}, {...verified,configured:false}, {...verified,inventoryStatus:'INVALID'},
+  {...verified,revokedCount:100}, {...verified,installedExtensions:[extension,extension]},
+  {...verified,installedExtensions:[{...extension,declaredPermissions:['EXEC_SHELL']}]},
+  {...verified,installedExtensions:[{...extension,catalog:'enterprise-private'}]}
+ ])assert.throws(()=>exchangeStatus(invalid));
 });
 
 import {intervalTrends,trendCsv} from '../src/trends.ts';
