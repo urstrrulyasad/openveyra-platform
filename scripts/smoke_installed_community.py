@@ -61,8 +61,12 @@ def smoke_signed_update(cli, local_env):
         payload.write_bytes(b"openveyra-ci-synthetic-signed-update")
         public_key = work / "ci-public.der"
         public_key.write_bytes(base64.b64decode("MCowBQYDK2VwAyEA3QggP0/fpRAKDgm6Kb8ZIihH1wmh7DMRO9jVdHoKyIA="))
-        state = work / "state.txt"
-        state.write_text("seq=1\n", encoding="ascii")
+        state = work / "protected-stage-state"
+        state_cli = cli + ["update", "state"]
+        initial = {"installedSequence": 1, "revokedKeyIds": [], "activationPerformed": False}
+        require(json.loads(command(state_cli + ["init", "--state", state,
+                                                  "--installed-sequence", "1", "--json"], env=local_env)) == initial,
+                "Installed stage state initialization failed")
         manifest = work / "manifest.txt"
         manifest.write_text(
             "product=openveyra\nversionSequence=2\nversionLabel=0.0.0-test\nkeyId=ci-fixture\n"
@@ -75,13 +79,25 @@ def smoke_signed_update(cli, local_env):
         stage = work / "stage"
         response = json.loads(command(update + ["--stage", stage], env=local_env))
         require(response == {"verified": True, "authenticated": True, "staged": True,
-                             "activated": False, "stateChanged": False}
+                             "activated": False, "stateChanged": False, "protectedState": True}
                 and (stage / "payload.bin").read_bytes() == payload.read_bytes()
-                and state.read_text(encoding="ascii") == "seq=1\n",
+                and json.loads(command(state_cli + ["status", "--state", state, "--json"], env=local_env)) == initial,
                 "Installed signed update stage did not preserve authenticated bytes and state")
         command(update + ["--stage", stage], expected=2, env=local_env)
+        snapshot = work / "snapshot.txt"
+        snapshot.write_text("seq=1\n", encoding="ascii")
+        raw_update = update.copy()
+        raw_update[raw_update.index("--state") + 1] = snapshot
+        command(raw_update, expected=2, env=local_env)
+        require(json.loads(command(raw_update + ["--snapshot-only"], env=local_env)) ==
+                {"verified": True, "authenticated": True, "staged": False, "activated": False,
+                 "stateChanged": False, "protectedState": False}, "Explicit snapshot verification failed")
+        raw_stage = work / "raw-stage"
+        command(raw_update + ["--stage", raw_stage], expected=2, env=local_env)
+        command(raw_update + ["--snapshot-only", "--stage", raw_stage], expected=2, env=local_env)
+        require(not raw_stage.exists() and snapshot.read_text(encoding="ascii") == "seq=1\n",
+                "Read-only snapshot unexpectedly published or changed")
         protected = work / "protected-state"
-        state_cli = cli + ["update", "state"]
         initialized = json.loads(command(state_cli + ["init", "--state", protected,
                                                        "--installed-sequence", "1", "--json"], env=local_env))
         require(initialized == {"installedSequence": 1, "revokedKeyIds": [], "activationPerformed": False},
