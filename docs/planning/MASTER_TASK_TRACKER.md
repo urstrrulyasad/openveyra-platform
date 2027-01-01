@@ -11,8 +11,8 @@
 |---|---:|
 | `BLOCKED` | 1 |
 | `EXTERNAL VALIDATION REQUIRED` | 3 |
-| `IMPLEMENTED` | 35 |
-| `IN PROGRESS` | 8 |
+| `IMPLEMENTED` | 36 |
+| `IN PROGRESS` | 7 |
 | `RESEARCH REQUIRED` | 2 |
 | `VERIFIED` | 11 |
 
@@ -23,9 +23,9 @@
 | Metric | Value |
 |---|---:|
 | `verifiedCompletionPct` | 18.3% |
-| `implementationOrHigherPct` | 76.7% |
+| `implementationOrHigherPct` | 78.3% |
 | `effortWeightedVerifiedPct` | 5.2% |
-| `effortWeightedImplOrHigherPct` | 71.6% |
+| `effortWeightedImplOrHigherPct` | 73.0% |
 | `securityVerificationPct` | 8.3% |
 | `javaRuntimeVerificationPct` | 36.4% |
 | `communityVerificationPct` | 20.0% |
@@ -82,7 +82,7 @@
 | `OV-INSTALL-002` | 2 | Installer | Community | P0 | 18 | `IMPLEMENTED` | OV-JDK-003, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Windows WiX v4 MSI (GPO/SCCM/Intune enterprise silent install, repair, upgrade, rollback, uninstall) + user-friendly EXE bootstrapper + Offline companion packaging + jpackage compatibility doc. |
 | `OV-INSTALL-003` | 2 | Installer | Community | P0 | 14 | `IN PROGRESS` | OV-JDK-002, OV-JDK-004, OV-INSTALL-001, OV-JVM-001 | Standalone Debian/Ubuntu amd64 DEB packages (standard + offline) with optional hardened systemd service, update-alternatives integration, upgrade/rollback/purge, APT signing metadata. |
 | `OV-INSTALL-004` | 2 | Installer | Enterprise | P2 | 4 | `IMPLEMENTED` | OV-INSTALL-001 | Maintain existing Dockerfile and Helm chart as optional enterprise deployment targets (never mandatory) with configurable retention, rate limits, and optional PodDisruptionBudget. |
-| `OV-OBS-001` | 3 | OpenVeyra Observe | Community | P0 | 12 | `IN PROGRESS` | — | Expand Java 17+ TelemetryAgent with atomic health counters, metaspace/non-heap/direct-buffer metrics, OpenTelemetry OTLP export, and Prometheus endpoint. |
+| `OV-OBS-001` | 3 | OpenVeyra Observe | Community | P0 | 12 | `IMPLEMENTED` | — | Expand Java 17+ TelemetryAgent with atomic health counters, metaspace/non-heap/direct-buffer metrics, OpenTelemetry OTLP export, and Prometheus endpoint. |
 | `OV-OBS-003` | 3 | OpenVeyra Observe | Community | P1 | 22 | `IMPLEMENTED` | OV-OBS-001, OV-JVM-001 | HTTP/API latency, JDBC ops, connection pools, Kafka, exception counts, distributed tracing, and local JVM discovery. |
 | `OV-OPT-002` | 3 | OpenVeyra Optimize | Community | P1 | 12 | `IMPLEMENTED` | OV-JDK-002 | Multi-workload JMH synthetic banking benchmarks, regression analyzer, and dedicated-hardware baselines (legacy OV-012). |
 | `OV-OPT-003` | 3 | OpenVeyra Optimize | shared | P1 | 16 | `IMPLEMENTED` | OV-OPT-001, OV-OPT-002, OV-SENTINEL-001 | Deterministic Observe->Analyze->Recommend->Validate->Authorize->Apply->Verify->Rollback tuning engine (legacy OV-013). |

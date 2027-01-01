@@ -8,13 +8,20 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Arrays;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import java.security.GeneralSecurityException;
 import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Explicit opt-in OTLP/HTTP JSON export to a literal loopback receiver only.
- * No headers carrying platform credentials, proxies, redirects, retries or arbitrary labels.
+ * Explicit opt-in OTLP/HTTP JSON export. Literal loopback is the default
+ * permitted destination; HTTPS external egress requires a separately approved
+ * origin, Banking Mode off and a positive operator opt-in. No platform
+ * credentials, proxies, redirects, retry queues or arbitrary labels.
  */
 final class LocalOtlpExporter {
     private static final int MAX_SAMPLE = 4096;
@@ -50,10 +57,59 @@ final class LocalOtlpExporter {
     LocalOtlpExporter(URI uri) {
         if (!validEndpoint(uri)) throw new IllegalArgumentException("OTLP requires literal loopback");
         this.uri = uri;
-        this.client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(1))
-                .proxy(ProxySelector.of(null))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
+        this.client = baseClient().build();
+    }
+
+    private LocalOtlpExporter(URI uri, URI approvedOrigin) throws GeneralSecurityException {
+        if (!approvedHttps(uri, approvedOrigin)) throw new IllegalArgumentException("OTLP origin refused");
+        this.uri = uri;
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(null, null, null); // Normal JSSE trust. Never trust all certificates.
+        SSLParameters parameters = tls.getDefaultSSLParameters();
+        String[] protocols = Arrays.stream(parameters.getProtocols())
+                .filter(p -> "TLSv1.2".equals(p) || "TLSv1.3".equals(p)).toArray(String[]::new);
+        if (protocols.length == 0) throw new GeneralSecurityException("TLS 1.2+ unavailable");
+        parameters.setProtocols(protocols);
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        this.client = baseClient().sslContext(tls).sslParameters(parameters).build();
+    }
+
+    private static HttpClient.Builder baseClient() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1))
+                .proxy(ProxySelector.of(null)).followRedirects(HttpClient.Redirect.NEVER);
+    }
+
+    static LocalOtlpExporter configured(Map<String, String> env) throws GeneralSecurityException {
+        String endpoint = env.get("OPENVEYRA_OTLP_ENDPOINT");
+        if (endpoint == null || endpoint.isBlank()) return null;
+        if (endpoint.length() > 1024) throw new IllegalArgumentException("OTLP endpoint too long");
+        URI uri = URI.create(endpoint);
+        if (validEndpoint(uri)) return new LocalOtlpExporter(uri);
+        // Only explicit exact values enable external traffic. Missing, malformed,
+        // or ambiguous policy remains fail-closed; no fallback destination.
+        if (!"false".equals(env.get("OPENVEYRA_BANKING_MODE"))
+                || !"true".equals(env.get("OPENVEYRA_OTLP_REMOTE_ENABLED")))
+            throw new IllegalArgumentException("Remote OTLP disabled by local policy");
+        String origin = env.get("OPENVEYRA_OTLP_APPROVED_ORIGIN");
+        if (origin == null || origin.length() > 1024) throw new IllegalArgumentException("OTLP approval required");
+        return new LocalOtlpExporter(uri, URI.create(origin));
+    }
+
+    private static boolean validHttpsAuthority(URI uri) {
+        if (uri == null || !"https".equals(uri.getScheme()) || uri.getHost() == null
+                || uri.getPort() < 1 || uri.getPort() > 65535 || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) return false;
+        String host = uri.getHost();
+        if (host.endsWith(".") || host.contains("%")) return false;
+        // Reject alternate port spellings or authority syntax; URI#getHost is
+        // the exact TLS identity used by HttpClient.
+        return (host + ":" + uri.getPort()).equals(uri.getRawAuthority());
+    }
+
+    static boolean approvedHttps(URI uri, URI origin) {
+        return validHttpsAuthority(uri) && validHttpsAuthority(origin)
+                && "/v1/metrics".equals(uri.getRawPath()) && "".equals(origin.getRawPath())
+                && uri.getRawAuthority().equals(origin.getRawAuthority());
     }
 
     static boolean validEndpoint(URI uri) {
