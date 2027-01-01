@@ -16,8 +16,31 @@ import java.util.*;
 
 /** Optional interactive, OS-user-local CLI. It never starts the HTTP service or accepts arbitrary prompts. */
 final class LocalAiCommand {
-    private static final Set<String> SIGNALS = Set.of("heap_pressure", "deadlock", "thread_pressure",
-            "cpu_saturation", "high_gc", "allocation_pressure", "latency_regression", "pool_pressure", "vulnerability_review");
+    // One fixed local playbook. No prompt, model, profile, or provider transport is needed.
+    private record Step(String signal, String guidance) {}
+    private static final List<Step> PLAYBOOK = List.of(
+            new Step("deadlock", "Inspect blocked thread cycles and lock acquisition order first."),
+            new Step("vulnerability_review", "Match exact dependency versions against a trusted offline advisory feed."),
+            new Step("latency_regression", "Compare p99 and error rates with a matched known-good run."),
+            new Step("pool_pressure", "Compare active connections, queue time and acquisition timeouts."),
+            new Step("cpu_saturation", "Compare process CPU against its quota and the busiest thread groups."),
+            new Step("thread_pressure", "Check thread counts, executor queues and blocked versus runnable states."),
+            new Step("heap_pressure", "Compare post-collection live set with the heap limit and native memory budget."),
+            new Step("high_gc", "Compare collection time deltas and pause logs, not just lifetime totals."),
+            new Step("allocation_pressure", "Compare allocation rates by workload and object lifetime."));
+    private static final Set<String> SIGNALS = PLAYBOOK.stream().map(Step::signal)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
+    private static void offline(String input, PrintStream out) {
+        if (input.length() > 256) throw new IllegalArgumentException("Invalid signals");
+        var selected = Set.of(input.split(",", -1)); // duplicates are ambiguous
+        if (selected.isEmpty() || !SIGNALS.containsAll(selected)) throw new IllegalArgumentException("Invalid signals");
+        out.println("Mode: offline rules. Fixed review order, not a diagnosis. No provider contacted.");
+        for (Step step : PLAYBOOK) {
+            if (selected.contains(step.signal())) out.println(step.signal() + ": " + step.guidance());
+        }
+        out.println("Advisory only; no changes applied.");
+    }
 
     @FunctionalInterface interface SecretPrompt { char[] read(String label); }
 
@@ -35,6 +58,8 @@ final class LocalAiCommand {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
+                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--host <dns>]");
+                out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai change-passphrase <provider>");
                 return 0;
             }
@@ -55,6 +80,15 @@ final class LocalAiCommand {
                             ProviderCatalog.supportsFixedEndpoint(spec.id()) ? "adapter available (not live qualified)" : "requires --host (not live qualified)");
                 return 0;
             }
+            boolean disabled = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"));
+            if (args.length == 2 && "offline".equals(args[0])) {
+                if (disabled) {
+                    err.println("Offline review blocked by local policy.");
+                    return 2;
+                }
+                offline(args[1], out);
+                return 0;
+            }
             var usage = new LocalAiUsage(profiles, java.time.Clock.systemUTC());
             if (args.length == 1 && "usage".equals(args[0]) || args.length == 2 && "limit".equals(args[0])) {
                 if (args.length == 2 && !args[1].matches("0|[1-9][0-9]{0,6}")) throw new IllegalArgumentException();
@@ -67,19 +101,19 @@ final class LocalAiCommand {
                 return 0;
             }
             String host = null;
-            if (args.length >= 5 && "--host".equals(args[args.length-2])) {
+            if (args.length >= 4 && "--host".equals(args[args.length-2])) {
                 host = args[args.length-1];
                 args = Arrays.copyOf(args, args.length-2);
             }
             boolean configure = args.length == 3 && "configure".equals(args[0]);
             boolean triage = (args.length == 3 || args.length == 4 && "--allow-external".equals(args[3]))
                     && "triage".equals(args[0]);
-            if (!configure && !triage) throw new IllegalArgumentException("Invalid command");
+            boolean check = args.length == 2 && "check".equals(args[0]);
+            if (!configure && !triage && !check) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
             AiProfileStore.config(provider, "validate", host);
             boolean banking = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_BANKING_MODE", "true"));
-            boolean disabled = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"));
             if (disabled || !spec.localOnly() && (banking || triage && args.length != 4)) {
                 err.println("AI blocked by local policy. External invocation requires explicit opt-in and Banking Mode off.");
                 return 2;
@@ -87,7 +121,7 @@ final class LocalAiCommand {
             List<AiGateway.Observation> observations = new ArrayList<>();
             if (configure) {
                 AiProfileStore.config(provider, args[2], host);
-            } else {
+            } else if (triage) {
                 if (args[2].length() > 4096) throw new IllegalArgumentException("Invalid signals");
                 String[] signals = args[2].split(",", -1);
                 if (signals.length > AiGateway.MAX_OBSERVATIONS) throw new IllegalArgumentException("Too many signals");
@@ -113,6 +147,11 @@ final class LocalAiCommand {
                 return 0;
             }
             var profile = store.unlock(provider, host, passphrase, audit);
+            if (check) {
+                out.println("Encrypted profile and provider binding verified locally. No provider contacted.");
+                out.println("Connectivity, credential validity and model availability were not tested.");
+                return 0;
+            }
             var now = Instant.now();
             var capability = spec.localOnly() ? SentinelEngine.Capability.INVOKE_LOCAL_AI : SentinelEngine.Capability.INVOKE_EXTERNAL_AI;
             var token = new SentinelEngine.ScopedToken(UUID.randomUUID().toString(), "local-ai-cli",

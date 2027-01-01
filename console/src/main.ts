@@ -2,6 +2,7 @@ import {Component,computed,signal,OnDestroy,provideZonelessChangeDetection} from
 import {bootstrapApplication} from '@angular/platform-browser';
 import {JdkReview} from './jdk-review';
 import {CustomAgentStudio} from './custom-agent-studio';
+import {LocalAiReview} from './local-ai-review';
 import {TuningWorksheet} from './tuning-worksheet';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
@@ -31,7 +32,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -263,10 +264,13 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
  @if(tab()==='ai'){
  <section class="detail"><h2>AI Provider Catalog</h2>
- <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Configuration</th><th>Live qualification</th></tr></thead><tbody>
- @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Requires local CLI host selection':p.configured?'Configured':'Not configured'}}</td><td>{{p.liveQualified?'Qualified':'Not verified'}}</td></tr>}
+ <p>The collector catalog describes adapter availability and collector policy, not encrypted profiles owned by your local CLI account. Studio cannot determine local profile configuration, credentials or live model availability.</p>
+ <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Collector status</th><th>Live qualification</th></tr></thead><tbody>
+ @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Requires local CLI host selection':p.configured?'Collector configured':'Catalog adapter available'}}</td><td>{{p.liveQualified?'Qualified':'Not verified'}}</td></tr>}
  @empty {<tr><td colspan="5">No providers loaded.</td></tr>}
  </tbody></table></div></section>
+ @defer (on immediate) {<ov-local-ai-review/>}
+ @error {<p role="alert">Local AI review could not load. Refresh Studio to try again.</p>}
  }
 
  @if(tab()==='security'){

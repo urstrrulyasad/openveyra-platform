@@ -13,7 +13,8 @@ openveyra manage ai triage ollama heap_pressure,high_gc,deadlock
 ```
 
 Use the installed version-specific CLI (for example `openveyra-21` on Linux).
-A local model server must already be running at its catalog loopback endpoint.
+Only a model-backed local triage request requires a running model server at
+the catalog loopback endpoint.
 Model names are supplied by the operator. The command prompts for a separate
 profile passphrase (12–4096 characters) with terminal echo disabled. An external
 provider, if explicitly enabled, also prompts for its API key. Neither secret
@@ -70,6 +71,43 @@ certified. Same-user administrators and local model servers are outside
 the filesystem/OS trust boundary. Do not use this feature as a network firewall
 or as evidence of banking certification.
 
+
+## Offline checks and signal review
+
+For a deterministic review without a configured AI provider or network:
+
+    openveyra manage ai offline heap_pressure,high_gc,deadlock
+
+Supply one to nine distinct codes from the list shown by
+**openveyra manage ai --help**. The fixed checklist orders deadlocks first,
+then advisory review, latency, pools, CPU, threads, heap, GC and allocations.
+It prints one observation to check for each selected signal. This is not
+a measurement, severity score or model diagnosis. Only known codes are
+accepted. This command never prompts, opens profiles, contacts a provider,
+or records an attempt. It does not change the fallback order or exit
+status of existing provider-backed triage.
+
+To check a previously enrolled, encrypted profile from an interactive
+terminal, without making a request:
+
+    openveyra manage ai check ollama
+    openveyra manage ai check azure-openai --host RESOURCE.openai.azure.com
+
+For a resource-specific profile replace RESOURCE with your already enrolled
+lowercase resource name. Enter the profile passphrase at the hidden prompt.
+The CLI checks the encrypted fields, local configuration and endpoint/model
+binding where applicable. It refuses an outstanding configuring marker.
+It does not verify provider acceptance of an API key, DNS, connectivity or
+model readiness. It does not initialize, repair or rewrite a profile, or
+charge the local usage budget. Neither offline command accepts
+**--allow-external**. Exit 0 means the local operation succeeded; exit 2
+means refusal or invalid input.
+
+Banking Mode permits offline signal review and local-provider checks only.
+The AI kill switch refuses both commands. Studio → AI Providers can display
+these commands using fixed selections, never run them. The collector's
+catalog is not the CLI user's local profile inventory. Do not enter hosts,
+credentials or sensitive data into Studio.
 
 ## Resource-specific providers
 
