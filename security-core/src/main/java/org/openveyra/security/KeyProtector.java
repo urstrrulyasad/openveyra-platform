@@ -138,23 +138,27 @@ public interface KeyProtector {
         }
     }
 
-    /** Explicit Linux Secret Service adapter boundary — fails closed until libsecret/dbus binding is configured. */
+    /** Opt-in lookup of one pre-provisioned, fingerprint-pinned local desktop vault key. */
     final class LinuxSecretServiceKeyProtector implements KeyProtector {
-        private final boolean secretServiceAvailable;
+        private final LinuxDesktopKey binding;
 
-        public LinuxSecretServiceKeyProtector(boolean secretServiceAvailable) {
-            this.secretServiceAvailable = secretServiceAvailable;
+        /** A boolean flag cannot establish a trusted key identity. */
+        @Deprecated
+        public LinuxSecretServiceKeyProtector(boolean ignoredLegacyFlag) {
+            binding = null;
+        }
+
+        public LinuxSecretServiceKeyProtector(java.util.UUID vaultId, String expectedSha256) {
+            binding = new LinuxDesktopKey(vaultId, expectedSha256);
         }
 
         @Override public String name() { return "linux-secret-service"; }
         @Override public boolean isAvailable() {
-            return secretServiceAvailable && System.getProperty("os.name", "").toLowerCase().contains("linux");
+            return binding != null && binding.available();
         }
         @Override public SecretKey unlock() throws GeneralSecurityException {
-            if (!isAvailable()) {
-                throw new GeneralSecurityException("Linux Secret Service unavailable (fail-closed)");
-            }
-            throw new GeneralSecurityException("Linux Secret Service unlock requires configured D-Bus/libsecret binding");
+            if (binding == null) throw new GeneralSecurityException("Linux desktop key identity required");
+            return binding.unlock();
         }
     }
 }

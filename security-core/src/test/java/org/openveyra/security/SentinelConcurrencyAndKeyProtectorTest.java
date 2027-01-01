@@ -61,7 +61,7 @@ class SentinelConcurrencyAndKeyProtectorTest {
                 java.nio.file.Path.of("nonexistent-dpapi-dir", "missing.dpapi"));
         assertThrows(java.security.GeneralSecurityException.class, dpapi::unlock);
 
-        // Linux Secret Service remains fail-closed until libsecret/dbus binding is configured.
+        // An availability hint alone must never enable the desktop key binding.
         KeyProtector.LinuxSecretServiceKeyProtector secretService = new KeyProtector.LinuxSecretServiceKeyProtector(false);
         assertFalse(secretService.isAvailable());
         assertThrows(java.security.GeneralSecurityException.class, secretService::unlock);
