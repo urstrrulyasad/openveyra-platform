@@ -33,6 +33,7 @@ final class LocalAiCommand {
         char[] passphrase = null, confirmation = null, apiKey = null;
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
+                out.println("openveyra manage ai usage | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 return 0;
             }
@@ -40,6 +41,17 @@ final class LocalAiCommand {
                 for (var spec : ProviderCatalog.all().values())
                     out.printf("%s\t%s\t%s%n", spec.id(), spec.localOnly() ? "loopback" : "external",
                             ProviderCatalog.supportsFixedEndpoint(spec.id()) ? "adapter available (not live qualified)" : "requires --host (not live qualified)");
+                return 0;
+            }
+            var usage = new LocalAiUsage(profiles, java.time.Clock.systemUTC());
+            if (args.length == 1 && "usage".equals(args[0]) || args.length == 2 && "limit".equals(args[0])) {
+                if (args.length == 2 && !args[1].matches("0|[1-9][0-9]{0,6}")) throw new IllegalArgumentException();
+                var counts = args.length == 1 ? usage.status() : usage.setLimit(Integer.parseInt(args[1]));
+                out.printf("UTC date: %s; external attempts: %d/%d; local attempts: %d%n",
+                        counts.day(), counts.externalCalls(), counts.limit(), counts.localCalls());
+                out.println("Recent activity (UTC, provider, outcome, output ceiling or new limit; not billed usage):");
+                for (var row : counts.recent()) out.printf("%s %s %s %d%n",
+                        Instant.ofEpochMilli(row.at()), row.provider(), row.outcome(), row.amount());
                 return 0;
             }
             String host = null;
@@ -97,12 +109,19 @@ final class LocalAiCommand {
                     Set.of(profile.config().endpoint().getHost()), Set.of(), profiles, false, false, 1);
             var gateway = new AiGateway(new SentinelEngine(audit, banking), profile.vault(),
                     new ShieldEngine(policy), audit, banking);
-            var result = gateway.triage(token, profile.config(), observations, new HttpAiTransport(), now);
+            var result = usage.invoke(provider, profile.config().maxTokensPerCall(),
+                    () -> gateway.triage(token, profile.config(), observations, new HttpAiTransport(), now));
             out.println("Mode: " + result.mode());
             out.println("Order: " + result.orderedIds().stream().map(id -> observations.get(id - 1).signal()).toList());
             out.println("Reason: " + result.reason());
             out.println("Advisory only; no changes applied.");
             return result.usedFallback() ? 2 : 0;
+        } catch (LocalAiUsage.Exhausted e) {
+            err.println("External AI daily attempt limit reached. No call made. See manage ai usage.");
+            return 2;
+        } catch (org.openveyra.security.PrivateStateFile.Busy e) {
+            err.println("AI ledger is busy. No concurrent call made.");
+            return 2;
         } catch (Exception e) {
             // Provider errors and invalid configuration may contain credentials; never echo them.
             err.println("AI profile or command refused. Check provider, model, passphrase, permissions and local policy.");

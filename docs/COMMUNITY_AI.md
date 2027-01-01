@@ -92,3 +92,32 @@ addresses, host overrides for fixed providers, extra headers, query strings
 or redirects. The selected model must support non-streaming chat completions,
 the requested output budget and text-only responses. Offline codec/profile
 tests do not establish live access, billing terms or model output quality.
+
+## Local CLI usage controls
+
+    openveyra manage ai usage
+    openveyra manage ai limit 10
+    openveyra manage ai limit 0
+
+The default ceiling is 20 **external triage attempts per UTC day** across
+all providers for the current OS user. Set a whole number from 0 to 1,000,000.
+Zero blocks external triage; it does not disable local models. Changing the
+limit does not reset the day's counters, enable an external provider, override
+Banking Mode, replace the kill switch or grant per-call consent.
+
+An exclusive lock covers reservation, invocation and result recording. A
+second process gets a busy response, not a queued call. A reservation counts
+even if the API times out, returns invalid output, falls back or the client
+exits unexpectedly. An interrupted attempt retains the RESERVED outcome.
+No budget is spent on a refused or missing credential before triage.
+A corrupt usage file or a clock earlier than the latest recorded event blocks
+new attempts rather than silently resetting usage. Inspect local state before
+recovery; rollback-resistant storage is not provided.
+
+The private usage.state file in the per-user AI directory stores counters
+and at most 64 events (time, catalog provider ID, result category and output
+token ceiling or changed limit). It records no prompt, signal, model, host,
+token value, account or response body. The per-call ceiling is **not** a
+provider's actual usage or invoice. The OS account is trusted: this is a
+cooperative guard for the local CLI, not an organization-wide cost cap,
+immutable audit trail, or control over applications calling a provider directly.
