@@ -204,9 +204,12 @@ public final class AiGateway {
                     || !spec.defaultEndpoint().getRawPath().equals(uri.getRawPath())
                     || (c.vaultSecretName() != null && !c.vaultSecretName().isBlank()))
                 throw new IllegalArgumentException("Local provider requires literal loopback and catalog path");
+        } else if (ResourceEndpoint.required(c.providerId())) {
+            URI approved = ResourceEndpoint.resolve(c.providerId(), uri.getHost());
+            if (!uri.toASCIIString().equals(approved.toASCIIString())
+                    || !ResourceEndpoint.credential(approved, c.model()).equals(c.vaultSecretName()))
+                throw new IllegalArgumentException("Resource credential does not match destination");
         } else {
-            // Resource-specific endpoints need an explicit future approval and
-            // connection-pinning mechanism; placeholders are not approved destinations.
             if (!ProviderCatalog.supportsFixedEndpoint(c.providerId())
                     || !"https".equals(uri.getScheme()) || !spec.defaultEndpoint().equals(uri)
                     || c.vaultSecretName() == null || !c.vaultSecretName().matches("[A-Za-z0-9_.-]{1,128}"))

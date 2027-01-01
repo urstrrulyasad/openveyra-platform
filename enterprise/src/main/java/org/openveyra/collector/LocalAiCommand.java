@@ -4,6 +4,7 @@ import org.openveyra.ai.AiGateway;
 import org.openveyra.ai.AiProfileStore;
 import org.openveyra.ai.HttpAiTransport;
 import org.openveyra.ai.ProviderCatalog;
+import org.openveyra.ai.ResourceEndpoint;
 import org.openveyra.security.AuditLedger;
 import org.openveyra.security.SentinelEngine;
 import org.openveyra.shield.ShieldEngine;
@@ -32,14 +33,19 @@ final class LocalAiCommand {
         char[] passphrase = null, confirmation = null, apiKey = null;
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
-                out.println("openveyra manage ai providers | configure <provider> <model> | triage <provider> <signal[,signal...]> [--allow-external]");
+                out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 return 0;
             }
             if (args.length == 1 && "providers".equals(args[0])) {
                 for (var spec : ProviderCatalog.all().values())
                     out.printf("%s\t%s\t%s%n", spec.id(), spec.localOnly() ? "loopback" : "external",
-                            ProviderCatalog.supportsFixedEndpoint(spec.id()) ? "adapter available (not live qualified)" : "not supported");
+                            ProviderCatalog.supportsFixedEndpoint(spec.id()) ? "adapter available (not live qualified)" : "requires --host (not live qualified)");
                 return 0;
+            }
+            String host = null;
+            if (args.length >= 5 && "--host".equals(args[args.length-2])) {
+                host = args[args.length-1];
+                args = Arrays.copyOf(args, args.length-2);
             }
             boolean configure = args.length == 3 && "configure".equals(args[0]);
             boolean triage = (args.length == 3 || args.length == 4 && "--allow-external".equals(args[3]))
@@ -47,7 +53,7 @@ final class LocalAiCommand {
             if (!configure && !triage) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
-            if (!ProviderCatalog.supportsFixedEndpoint(provider)) throw new IllegalArgumentException("Unsupported provider");
+            AiProfileStore.config(provider, "validate", host);
             boolean banking = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_BANKING_MODE", "true"));
             boolean disabled = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"));
             if (disabled || !spec.localOnly() && (banking || triage && args.length != 4)) {
@@ -56,7 +62,7 @@ final class LocalAiCommand {
             }
             List<AiGateway.Observation> observations = new ArrayList<>();
             if (configure) {
-                AiProfileStore.config(provider, args[2]);
+                AiProfileStore.config(provider, args[2], host);
             } else {
                 if (args[2].length() > 4096) throw new IllegalArgumentException("Invalid signals");
                 String[] signals = args[2].split(",", -1);
@@ -78,17 +84,17 @@ final class LocalAiCommand {
                 confirmation = prompt.read("Confirm profile passphrase: ");
                 if (!Arrays.equals(passphrase, confirmation)) return 2;
                 if (!spec.localOnly()) apiKey = prompt.read("Provider API key: ");
-                store.configure(provider, args[2], passphrase, apiKey, audit);
+                store.configure(provider, args[2], host, passphrase, apiKey, audit);
                 out.println("Encrypted local AI profile saved. No provider call made.");
                 return 0;
             }
-            var profile = store.unlock(provider, passphrase, audit);
+            var profile = store.unlock(provider, host, passphrase, audit);
             var now = Instant.now();
             var capability = spec.localOnly() ? SentinelEngine.Capability.INVOKE_LOCAL_AI : SentinelEngine.Capability.INVOKE_EXTERNAL_AI;
             var token = new SentinelEngine.ScopedToken(UUID.randomUUID().toString(), "local-ai-cli",
                     Set.of(capability), now.plusSeconds(30), UUID.randomUUID().toString(), 1);
             var policy = new ShieldEngine.ShieldPolicy(ShieldEngine.Mode.PROTECT, Set.of(), Set.of(),
-                    Set.of(spec.defaultEndpoint().getHost()), Set.of(), profiles, false, false, 1);
+                    Set.of(profile.config().endpoint().getHost()), Set.of(), profiles, false, false, 1);
             var gateway = new AiGateway(new SentinelEngine(audit, banking), profile.vault(),
                     new ShieldEngine(policy), audit, banking);
             var result = gateway.triage(token, profile.config(), observations, new HttpAiTransport(), now);

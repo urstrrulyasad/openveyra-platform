@@ -24,15 +24,28 @@ public final class AiProfileStore {
     }
 
     public static AiGateway.ProviderConfig config(String provider, String model) {
+        return config(provider, model, null);
+    }
+
+    public static AiGateway.ProviderConfig config(String provider, String model, String host) {
         var spec = ProviderCatalog.get(provider);
-        var config = new AiGateway.ProviderConfig(provider, spec.defaultEndpoint(), model,
-                spec.localOnly(), spec.localOnly() ? null : KEY, 512);
+        if (ResourceEndpoint.required(provider) != (host != null))
+            throw new IllegalArgumentException("Check resource host");
+        var endpoint = host == null ? spec.defaultEndpoint() : ResourceEndpoint.resolve(provider, host);
+        String name = host == null ? KEY : ResourceEndpoint.credential(endpoint, model);
+        var config = new AiGateway.ProviderConfig(provider, endpoint, model,
+                spec.localOnly(), spec.localOnly() ? null : name, 512);
         AiGateway.validateConfig(config);
         return config;
     }
 
     public void configure(String provider, String model, char[] passphrase, char[] apiKey, AuditLedger audit) throws Exception {
-        var config = config(provider, model);
+        configure(provider, model, null, passphrase, apiKey, audit);
+    }
+
+    public void configure(String provider, String model, String host, char[] passphrase, char[] apiKey,
+                          AuditLedger audit) throws Exception {
+        var config = config(provider, model, host);
         if (config.localOnly() ? apiKey != null : !validKey(apiKey))
             throw new IllegalArgumentException("Invalid provider credential");
         Path directory = root.resolve(provider);
@@ -53,8 +66,9 @@ public final class AiProfileStore {
                 Map<String, String> envelopes = new LinkedHashMap<>();
                 envelopes.put(provider + "/" + MODEL, vault.exportScopedSealed(provider, MODEL));
                 if (!config.localOnly()) {
-                    vault.putScoped(provider, KEY, apiKey);
-                    envelopes.put(provider + "/" + KEY, vault.exportScopedSealed(provider, KEY));
+                    String field = config.vaultSecretName();
+                    vault.putScoped(provider, field, apiKey);
+                    envelopes.put(provider + "/" + field, vault.exportScopedSealed(provider, field));
                 }
                 store.save(envelopes);
             } finally {
@@ -64,24 +78,37 @@ public final class AiProfileStore {
     }
 
     public Profile unlock(String provider, char[] passphrase, AuditLedger audit) throws Exception {
+        return unlock(provider, null, passphrase, audit);
+    }
+
+    public Profile unlock(String provider, String host, char[] passphrase, AuditLedger audit) throws Exception {
         var spec = ProviderCatalog.get(provider);
-        if (!ProviderCatalog.supportsFixedEndpoint(provider)) throw new IllegalArgumentException("Unsupported provider");
+        config(provider, "validate", host);
         Path directory = root.resolve(provider);
         try (var protector = new HeadlessKeyFileProtector(directory.resolve("master.key"), passphrase)) {
             var key = protector.unlock();
             if (!Files.exists(directory.resolve("profile.vault"), LinkOption.NOFOLLOW_LINKS))
                 throw new SecurityException("Profile unavailable");
             LocalVault vault = verifiedVault(new FileVaultStore(directory.resolve("profile.vault")), key, spec.id(), audit);
-            return new Profile(config(provider, vault.getScopedInternal(provider, MODEL)), vault);
+            var config = config(provider, vault.getScopedInternal(provider, MODEL), host);
+            if (host != null) vault.exportScopedSealed(provider, config.vaultSecretName()); // presence only; loadInto authenticated all entries
+            return new Profile(config, vault);
         }
     }
 
     private static LocalVault verifiedVault(FileVaultStore store, javax.crypto.SecretKey masterKey, String provider,
                                              AuditLedger audit) throws Exception {
+        var fields = store.loadRaw().keySet();
+        if (ResourceEndpoint.required(provider)) {
+            if (fields.size() != 2 || !fields.contains(provider + "/" + MODEL)
+                    || fields.stream().noneMatch(k -> k.matches(provider + "/[a-f0-9]{64}")))
+                throw new SecurityException("Invalid resource profile");
+            return store.loadInto(masterKey, audit);
+        }
         var expected = ProviderCatalog.get(provider).localOnly()
                 ? java.util.Set.of(provider + "/" + MODEL)
                 : java.util.Set.of(provider + "/" + MODEL, provider + "/" + KEY);
-        if (!store.loadRaw().keySet().equals(expected)) throw new SecurityException("Profile integrity refused");
+        if (!fields.equals(expected)) throw new SecurityException("Profile integrity refused");
         // loadInto authenticates every scoped envelope before use.
         return store.loadInto(masterKey, audit);
     }
