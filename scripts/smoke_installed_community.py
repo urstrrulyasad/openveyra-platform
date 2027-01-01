@@ -6,6 +6,7 @@ hosted runner's loopback collector and a subprocess created by this test are use
 Python is not a dependency of the installed product.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,38 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ov-recovery-refusal-") as no_profile:
         command(cli + ["manage", "recovery", "h2-verify", str(Path(no_profile) / "missing")],
                 expected=2, env=local_env)
+
+    # Detached synthetic signature from a throwaway Ed25519 key. Only the public
+    # key and signature are retained; no production trust or private key exists.
+    with tempfile.TemporaryDirectory(prefix="ov-signed-update-") as temp:
+        work = Path(temp)
+        payload = work / "candidate.bin"
+        payload.write_bytes(b"openveyra-ci-synthetic-signed-update")
+        public_key = work / "ci-public.der"
+        public_key.write_bytes(base64.b64decode("MCowBQYDK2VwAyEA3QggP0/fpRAKDgm6Kb8ZIihH1wmh7DMRO9jVdHoKyIA="))
+        state = work / "state.txt"
+        state.write_text("seq=1\n", encoding="ascii")
+        manifest = work / "manifest.txt"
+        manifest.write_text(
+            "product=openveyra\nversionSequence=2\nversionLabel=0.0.0-test\nkeyId=ci-fixture\n"
+            "payloadSha256=2bbc04eff841f4d58293a6e3455d84f8c3dd1b888d9368ca82a5d222c392f058\n"
+            "expiresAtEpochMs=4102444800000\n"
+            "signatureBase64=xz0vi7rENSNSMbfygrjvXFuLG1+yHGSgHSjaNUMIMQ3jUnsiTNkHbFNMwXlQ8MtxHL3QRSV4wt7iwm6dCO+wAw==\n",
+            encoding="ascii")
+        update = cli + ["update", "--verify-signed", "--manifest", manifest, "--payload", payload,
+                        "--public-key", public_key, "--key-id", "ci-fixture", "--state", state, "--json"]
+        stage = work / "stage"
+        response = json.loads(command(update + ["--stage", stage], env=local_env))
+        require(response == {"verified": True, "authenticated": True, "staged": True,
+                             "activated": False, "stateChanged": False}
+                and (stage / "payload.bin").read_bytes() == payload.read_bytes()
+                and state.read_text(encoding="ascii") == "seq=1\n",
+                "Installed signed update stage did not preserve authenticated bytes and state")
+        command(update + ["--stage", stage], expected=2, env=local_env)
+        payload.write_bytes(b"tampered")
+        refused = work / "refused"
+        command(update + ["--stage", refused], expected=2, env=local_env)
+        require(not refused.exists(), "Tampered update unexpectedly staged")
 
     def get(path):
         return json.loads(request(opener, args.port, path, read))
@@ -174,7 +207,7 @@ class Smoke {
                 and matched["vulnerabilityScan"]["findingsCount"] == 1,
                 "Offline advisory fixture not detected")
     print(f"Installed JDK {args.major}: authenticated real telemetry, PID diagnosis, "
-          "offline SBOM/advisory scan, and Banking Mode checks passed.")
+          "offline SBOM/advisory scan, signed update staging, and Banking Mode checks passed.")
 
 
 if __name__ == "__main__":
