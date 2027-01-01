@@ -127,7 +127,12 @@ try{
  const existingRoute=await fetch(diagnosticUrl,{headers:authHeaders});
  assert.equal(existingRoute.status,200);
  assert.equal((await existingRoute.json()).mode,'sequential');
+ // Two controller calls above consume the existing two-per-tenant window.
+ // Wait for the next window instead of weakening the analysis rate limiter.
+ await wait(1100);
+ const sequentialResponse=page.waitForResponse(r=>r.url().includes('/api/v1/platform/diagnostics/')&&r.url().endsWith('/sequential'));
  await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
+ assert.equal((await sequentialResponse).status(),200);
  await page.getByRole('heading',{name:'Diagnostic report'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
  assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
@@ -141,7 +146,9 @@ try{
  await page.getByLabel('Execution mode').selectOption('sequential');
  await page.getByLabel('Import workflow file').setInputFiles({name:'parallel.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(parallelTemplate))});
  await page.waitForFunction(()=>document.getElementById('workflow-mode').value==='parallel');
+ const parallelResponse=page.waitForResponse(r=>r.url().includes('/api/v1/platform/diagnostics/')&&r.url().endsWith('/parallel'));
  await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
+ assert.equal((await parallelResponse).status(),200);
  await page.getByText(/Completed · Parallel · Advisory only/).waitFor();
  assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
  assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
