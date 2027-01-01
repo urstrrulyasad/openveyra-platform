@@ -83,6 +83,23 @@ try{
  assert.equal(await page.getByText('Heap pressure',{exact:true}).count(),1);
  await page.getByRole('button',{name:'Inspect '+id,exact:true}).first().click();
  await page.getByRole('heading',{name:'Instance details'}).waitFor();
+ // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
+ await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
+ const requests=[];const observeRequest=req=>requests.push(req.method());
+ page.on('request',observeRequest);
+ const archiveInput=page.getByLabel('Scan report JSON (up to 8 MiB)');
+ await archiveInput.setInputFiles(resolve('tests/fixtures/archive-scan.json'));
+ await page.getByText('Local report imported.',{exact:true}).waitFor();
+ await page.getByText('Inventory only. No advisory dataset was evaluated; vulnerability status is unknown.',{exact:true}).waitFor();
+ await page.getByRole('cell',{name:'demo',exact:true}).waitFor();
+ await page.getByText('base-class-headers-within-target. Class headers do not establish API, linkage or execution compatibility.',{exact:true}).waitFor();
+ assert(requests.every(method=>method==='GET'),'report import must not upload data');
+ page.off('request',observeRequest);
+ const archiveAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(archiveAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'archive report WCAG automated checks');
+ await archiveInput.setInputFiles({name:'bad-report.json',mimeType:'application/json',buffer:Buffer.from('{}')});
+ await page.getByText(/Report refused/).waitFor();
+ assert.equal(await page.getByRole('cell',{name:'demo',exact:true}).count(),0);
  await page.getByRole('tab',{name:/Agents/}).click();
  await page.getByRole('button',{name:'Add Memory Analysis Agent',exact:true}).waitFor();
  await page.getByLabel('Diagnostic instance').selectOption(id);

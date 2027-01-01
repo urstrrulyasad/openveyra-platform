@@ -9,3 +9,4 @@ nav[role=tablist] [aria-selected=true]{background:#85d9bb;color:#0d201c}nav[role
 .warning button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin-top:8px}
 
 select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;border:1px solid #526675;border-radius:6px;padding:10px 12px}select:focus-visible{outline:3px solid #ffd580;outline-offset:2px}
+.warning,.detail code{overflow-wrap:anywhere}
