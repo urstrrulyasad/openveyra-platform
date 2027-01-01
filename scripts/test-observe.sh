@@ -17,5 +17,7 @@ with ZipFile(jars[0]) as archive:
     Path(sys.argv[1]).write_bytes(archive.read(entries[0]))
 PYTHON
 cp="agent/target/classes:collector/target/classes:shield-core/target/classes:security-core/target/classes:$testdir/h2.jar"
-javac --release 17 -cp "$cp" -d "$testdir" tests/ObserveIntegration.java
+javac --release 17 -cp "$cp" -d "$testdir" tests/ObserveIntegration.java tests/ObserveAdapters.java
 java -Dopenveyra.observe.enabled=true -cp "$testdir:$cp" ObserveIntegration --jdbc
+java -Dopenveyra.observe.enabled=false -cp "$testdir:$cp" ObserveAdapters
+java -Dopenveyra.observe.enabled=true -cp "$testdir:$cp" ObserveAdapters
