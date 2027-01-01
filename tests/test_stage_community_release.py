@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from collect_native_package import collect
 from stage_community_release import PLATFORMS, stage
 from verify_source_bundle import MAJORS, sha256, source_pin
+from verify_staged_community_release import verify
 
 CANDIDATE = "0.1.0-rc.1"
 COMMIT = "a" * 40
@@ -85,6 +86,52 @@ class ReleaseMatrixTest(unittest.TestCase):
         for line in recorded:
             digest, name = line.split("  ", 1)
             self.assertEqual(sha256(self.output / name), digest)
+
+    def rewrite_checksums(self):
+        (self.output / "SHA256SUMS").write_text("".join(
+            f"{sha256(p)}  {p.name}\n" for p in sorted(self.output.iterdir()) if p.name != "SHA256SUMS"))
+
+    def test_downloaded_stage_verifies_complete_matrix(self):
+        self.run_stage()
+        verify(self.output, CANDIDATE, COMMIT)
+
+    def test_downloaded_stage_refuses_unlisted_and_unreferenced_assets(self):
+        self.run_stage()
+        (self.output / "extra.txt").write_text("unexpected")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            verify(self.output, CANDIDATE, COMMIT)
+        self.rewrite_checksums()
+        with self.assertRaisesRegex(ValueError, "unreferenced"):
+            verify(self.output, CANDIDATE, COMMIT)
+
+    def test_downloaded_stage_refuses_tampering_and_duplicate_checksum(self):
+        self.run_stage()
+        checksum = self.output / "SHA256SUMS"
+        original = checksum.read_text()
+        checksum.write_text(original + original.splitlines()[0] + "\n")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            verify(self.output, CANDIDATE, COMMIT)
+        checksum.write_text(original)
+        next(self.output.glob("*.msi")).write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify(self.output, CANDIDATE, COMMIT)
+
+    def test_downloaded_stage_refuses_wrong_revision_even_with_recalculated_hashes(self):
+        self.run_stage()
+        manifest = self.output / "manifest-jdk8-windows-x64.json"
+        data = json.loads(manifest.read_text())
+        data["platformCommit"] = "b" * 40
+        manifest.write_text(json.dumps(data))
+        self.rewrite_checksums()
+        with self.assertRaisesRegex(ValueError, "identity"):
+            verify(self.output, CANDIDATE, COMMIT)
+
+    def test_downloaded_stage_refuses_missing_manifest_even_with_recalculated_hashes(self):
+        self.run_stage()
+        (self.output / "manifest-jdk25-linux-amd64.json").unlink()
+        self.rewrite_checksums()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            verify(self.output, CANDIDATE, COMMIT)
 
     def test_missing_windows_bundle_refuses_entire_release(self):
         shutil.rmtree(self.inputs / PLATFORMS["windows-x64"][0].format(major=25))

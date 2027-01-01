@@ -14,7 +14,7 @@ select the main branch, and enter a candidate such as 0.1.0-rc.1. The version
 must match the platform POM base version. A native build can be lengthy and
 consume CI build minutes/storage. Set **Create a draft** only if you want an
 unsigned draft prerelease after the complete matrix succeeds. Leaving it off
-creates verified workflow artifacts only; nothing is published automatically.
+creates verified workflow artifacts only (the default); nothing is published automatically.
 
 Linux and Windows native builds run from the same checked-out platform
 revision and pinned OpenJDK sources. The workflow verifies each source bundle,
@@ -24,7 +24,7 @@ disposable CI runners. The installed-product checks exercise real application-JD
 manifests, the five DEBs, five MSIs, five EXEs, exact source pins, and matching
 per-file SHA-256 hashes. Identical corresponding source archives are deduplicated
 by full SHA-256, with distinct provenance and manifest references preserved.
-A draft is never created for a partial matrix or by overwriting an existing
+After artifact download, a separate final integrity gate revalidates all ten manifests against the checked-out platform revision, source pins, candidate identity, exact file inventory and checksums before draft creation. Unlisted, unreferenced, missing or tampered assets are refused. A draft is never created for a partial matrix or by overwriting an existing
 release. PR-triggered validation uses synthetic fixtures, not native candidate
 compilation or release publication.
 
