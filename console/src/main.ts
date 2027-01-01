@@ -168,7 +168,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(tab()==='ai'){
  <section class="detail"><h2>AI Provider Catalog</h2>
  <div class="scroll"><table><thead><tr><th>Provider</th><th>Scope</th><th>Auth Scheme</th><th>Configuration</th><th>Live qualification</th></tr></thead><tbody>
- @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Adapter pending':p.configured?'Configured':'Not configured'}}</td><td>{{p.liveQualified?'Qualified':'Not verified'}}</td></tr>}
+ @for(p of providers();track p.id){<tr><td>{{p.id}}</td><td>{{p.localOnly?'Local / Offline':'External'}}</td><td>{{p.authScheme}}</td><td>{{p.blockedByBankingMode?'Blocked by Banking Mode':!p.supportsFixedEndpoint?'Requires local CLI host selection':p.configured?'Configured':'Not configured'}}</td><td>{{p.liveQualified?'Qualified':'Not verified'}}</td></tr>}
  @empty {<tr><td colspan="5">No providers loaded.</td></tr>}
  </tbody></table></div></section>
  }

@@ -26,7 +26,7 @@ public final class ProviderCatalog {
         add(m, "groq", "https://api.groq.com/openai/v1/chat/completions", false, AuthScheme.BEARER, "openai");
         add(m, "openrouter", "https://openrouter.ai/api/v1/chat/completions", false, AuthScheme.BEARER, "openai");
         add(m, "azure-openai", "https://your-resource.openai.azure.com/openai/deployments/model/chat/completions", false, AuthScheme.API_KEY_HEADER, "openai");
-        add(m, "aws-bedrock", "https://bedrock-runtime.us-east-1.amazonaws.com", false, AuthScheme.SIGV4_EXTERNAL, "bedrock");
+        add(m, "aws-bedrock", "https://bedrock-runtime.us-east-1.amazonaws.com", false, AuthScheme.BEARER, "openai");
         add(m, "ollama", "http://127.0.0.1:11434/api/chat", true, AuthScheme.NONE, "ollama");
         add(m, "lm-studio", "http://127.0.0.1:1234/v1/chat/completions", true, AuthScheme.NONE, "openai");
         add(m, "llama-cpp", "http://127.0.0.1:8081/v1/chat/completions", true, AuthScheme.NONE, "openai");
@@ -47,7 +47,7 @@ public final class ProviderCatalog {
     /** Fixed endpoint codecs only. This is not a live-provider qualification or user configuration. */
     public static boolean supportsFixedEndpoint(String id) {
         return PROVIDERS.containsKey(id)
-                && !java.util.Set.of("azure-openai", "aws-bedrock", "custom-openai-compatible").contains(id);
+                && !ResourceEndpoint.required(id);
     }
 
     public static ProviderSpec get(String id) {

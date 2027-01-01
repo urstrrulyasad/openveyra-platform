@@ -52,14 +52,43 @@ oversized, timed-out or refused responses use deterministic order and return
 exit 2. No runtime actions are executed by a model. This is operator-supplied
 signal ordering, not automatic fleet diagnosis.
 
-External AI transport fixes the origin and path to the provider catalog,
+External AI transport restricts requests to the catalog or an explicitly enrolled resource host,
 resolves DNS once, refuses nonpublic/mixed DNS answers, connects to the checked
 address, and performs TLS certificate/hostname verification before sending
 credentials. It does not accept redirects, proxies, arbitrary origins,
 compressed responses or ambiguous framing. The full response is bounded to
 64 KiB in ten seconds. Strict framing intentionally fails closed on unsupported
 HTTP features. Provider/model compatibility and live response quality are not
-certified; resource-specific Azure OpenAI, Bedrock and custom origins are
-not implemented. Same-user administrators and local model servers are outside
+certified. Same-user administrators and local model servers are outside
 the filesystem/OS trust boundary. Do not use this feature as a network firewall
 or as evidence of banking certification.
+
+
+## Resource-specific providers
+
+These three adapters require a lowercase DNS host on both enrollment and
+use. The host is not a URL or secret. Choose a trusted, authorized endpoint
+and a key dedicated to it. Do not use one provider’s API key with another.
+The stored credential is bound to provider, HTTPS endpoint and model. To
+change any of these values, enroll again with the key for that endpoint.
+Configuration is local and makes no network request.
+
+    openveyra manage ai configure azure-openai DEPLOYMENT --host RESOURCE.openai.azure.com
+    openveyra manage ai triage azure-openai high_gc,heap_pressure --allow-external --host RESOURCE.openai.azure.com
+
+Replace RESOURCE with the actual lowercase resource name and DEPLOYMENT with
+the deployment name. Banking Mode must already be off for both commands;
+external invocation is always separately opt-in. Do not enable external AI
+on an air-gapped system. No credentials are accepted on the command line.
+
+| Provider ID | Host | HTTPS interface |
+|---|---|---|
+| azure-openai | resource.openai.azure.com | [Azure OpenAI](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat) /openai/v1/chat/completions, api-key |
+| aws-bedrock | bedrock-mantle.us-east-1.api.aws (choose supported region) | [Bedrock Mantle](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) /v1/chat/completions, Bedrock API key as bearer, not AWS access keys or SigV4 |
+| custom-openai-compatible | operator-selected public DNS name | /v1/chat/completions, bearer |
+
+Only HTTPS on port 443 with the fixed paths above is accepted. No local
+addresses, host overrides for fixed providers, extra headers, query strings
+or redirects. The selected model must support non-streaming chat completions,
+the requested output budget and text-only responses. Offline codec/profile
+tests do not establish live access, billing terms or model output quality.

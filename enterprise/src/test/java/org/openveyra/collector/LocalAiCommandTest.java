@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalAiCommandTest {
@@ -43,5 +44,25 @@ class LocalAiCommandTest {
         assertEquals(2, LocalAiCommand.run(new String[]{"configure","openai","model"}, temp, noPrompt, Map.of(), stream, stream));
         assertEquals(2, LocalAiCommand.run(new String[]{"triage","ollama","deadlock"}, temp, noPrompt,
                 Map.of("OPENVEYRA_AI_KILL_SWITCH","true"), stream, stream));
+    }
+
+    @Test void operatorMustExplicitlySelectAndApproveResourceHost() throws Exception {
+        var out = new ByteArrayOutputStream();
+        var stream = new PrintStream(out);
+        var enabled = Map.of("OPENVEYRA_BANKING_MODE", "false");
+        LocalAiCommand.SecretPrompt noPrompt = label -> { fail("Unexpected prompt"); return null; };
+        String host = "team.openai.azure.com";
+        String[] configure = {"configure","azure-openai","deployment","--host",host};
+        assertEquals(2, LocalAiCommand.run(configure, temp, noPrompt, Map.of(), stream, stream));
+        assertEquals(2, LocalAiCommand.run(new String[]{"triage","azure-openai","high_gc","--host",host},
+                temp, noPrompt, enabled, stream, stream));
+        assertEquals(2, LocalAiCommand.run(new String[]{"configure","azure-openai","deployment"},
+                temp, noPrompt, enabled, stream, stream));
+        var answers = new ArrayDeque<>(List.of("profile-password", "profile-password","dummy-test-key"));
+        assertEquals(0, LocalAiCommand.run(configure,temp,label -> answers.remove().toCharArray(),
+                enabled,stream,stream));
+        assertFalse(out.toString().contains("dummy-test-key"));
+        assertEquals(host,new AiProfileStore(temp).unlock("azure-openai",host,
+                "profile-password".toCharArray(),new AuditLedger()).config().endpoint().getHost());
     }
 }
