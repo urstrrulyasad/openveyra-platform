@@ -43,3 +43,14 @@ and other response properties. Treat the resulting timestamps and actions as
 private operational data. This is not a complete or signed audit archive.
 Malformed or unavailable responses disable export instead of appearing empty.
 Filters and the review snapshot are cleared on disconnect.
+
+### Reopen a schedule template
+
+Under Agents → Schedule locally, use **Import schedule template** to edit
+a Studio or local CLI schedule JSON file. Both stages must use built-in
+telemetry agents currently available on the connected collector. The editor
+checks size, format, interval, agent order and branch rules before changing
+the form. Failed imports leave the form untouched. Successful imports
+clear the target JVM. Nothing is scheduled or executed by importing a file.
+To save the changes, export a new schedule and review it locally before
+installing it through the management CLI.

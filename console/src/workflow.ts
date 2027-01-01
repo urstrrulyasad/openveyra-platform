@@ -38,3 +38,21 @@ export function encodeSchedule(intervalMinutes:number,mode:WorkflowMode,steps:st
  return JSON.stringify({format:'openveyra.schedule.v1',intervalMinutes,mode,steps:check(steps),
     condition,followUp:followUp.length?check(followUp):[]},null,2)+'\n';
 }
+
+interface ScheduleTemplate {
+ format:'openveyra.schedule.v1';intervalMinutes:number;mode:WorkflowMode;
+ steps:string[];condition:typeof triggers[number];followUp:string[];
+}
+
+/** Accept the same six fields from the local CLI or Studio, never a runnable job. */
+export function decodeSchedule(text:string):ScheduleTemplate{
+ if(new TextEncoder().encode(text).length>MAX_WORKFLOW_BYTES)throw Error('Schedule too large');
+ const value=JSON.parse(text);
+ // This flat format has six keys and no other colons, even in allowed string values.
+ // Reject duplicate keys instead of relying on JSON.parse's last-key-wins behaviour.
+ if(!value||typeof value!=='object'||Array.isArray(value)||text.split(':').length!==7||
+    Object.keys(value).sort().join(',')!=='condition,followUp,format,intervalMinutes,mode,steps'||
+    value.format!=='openveyra.schedule.v1')throw Error('Invalid schedule');
+ // Project through the export validator so both directions enforce the same limits.
+ return JSON.parse(encodeSchedule(value.intervalMinutes,value.mode,value.steps,value.condition,value.followUp));
+}

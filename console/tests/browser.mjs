@@ -160,6 +160,19 @@ try{
  const plan=JSON.parse(await readFile(await (await planDownload).path(),'utf8'));
  assert.deepEqual(plan,{format:'openveyra.schedule.v1',intervalMinutes:15,mode:'sequential',
   steps:['memory-analysis','gc-analysis'],condition:'ATTENTION',followUp:['thread-analysis']});
+ const scheduleFile=page.getByLabel('Import schedule template');
+ const loadPlan=async data=>scheduleFile.setInputFiles({name:'schedule.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+ await loadPlan({...plan,intervalMinutes:45,condition:'ALWAYS'});
+ await page.getByText(/Schedule loaded for editing/).waitFor();
+ assert.equal(await page.getByLabel('Diagnostic instance').inputValue(),'');
+ assert.equal(await page.getByLabel('Run follow-up when').inputValue(),'ALWAYS');
+ assert.equal(await page.getByLabel('Interval in minutes').inputValue(),'45');
+ assert.equal(await page.getByRole('checkbox',{name:'Thread Analysis Agent'}).isChecked(),true);
+ assert.equal(await page.getByRole('button',{name:'Run diagnostic workflow'}).isDisabled(),true);
+ await loadPlan({...plan,instanceId:id});
+ await page.getByText(/Schedule refused/).waitFor();
+ assert.equal(await page.getByLabel('Interval in minutes').inputValue(),'45');
+ await page.getByLabel('Diagnostic instance').selectOption(id);
  await page.getByText('Schedule locally',{exact:true}).click();
  await page.getByLabel('Workflow name').fill('Memory and GC');
  const downloaded=page.waitForEvent('download');

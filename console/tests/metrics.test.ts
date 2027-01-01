@@ -177,3 +177,17 @@ test('missing policy data is unknown rather than a match',()=>{
  assert.equal(result[0].result,'Review');
  assert.equal(result[1].result,'Unknown');
 });
+
+import {decodeSchedule} from '../src/workflow.ts';
+test('schedule templates round-trip without authority or unknown fields',()=>{
+ const valid=encodeSchedule(1440,'parallel',['gc-analysis'],'ATTENTION',['thread-analysis']);
+ const plan=JSON.parse(valid);
+ assert.deepEqual(decodeSchedule(valid),plan);
+ assert.deepEqual(decodeSchedule(JSON.stringify(plan)),plan);
+ for(const patch of [{mode:'other'},{condition:'NEVER'},{steps:[]},{intervalMinutes:'15'},
+     {format:'wrong'},{followUp:['unknown']},{instanceId:'jvm'},{active:true},{condition:'ALWAYS',followUp:[]}]){
+  assert.throws(()=>decodeSchedule(JSON.stringify({...plan,...patch})));
+ }
+ assert.throws(()=>decodeSchedule(valid.replace('{','{"mode":"parallel",')));
+ assert.throws(()=>decodeSchedule(' '.repeat(4096)+valid));
+});
