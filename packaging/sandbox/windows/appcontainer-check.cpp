@@ -5,6 +5,7 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <userenv.h>
+#include <shlobj.h>
 #include <sddl.h>
 #include <objbase.h>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "userenv.lib")
+#pragma comment(lib, "shell32.lib")
 namespace fs = std::filesystem;
 
 struct Handle {
@@ -161,7 +163,17 @@ static DWORD run(const fs::path& folder, PSID container, bool timeoutTest) {
     wchar_t windows[MAX_PATH]{};
     UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
     require(length > 0 && length < MAX_PATH, "Windows directory");
-    std::wstring env = L"SystemRoot=" + std::wstring(windows);
+    // AppContainer setup on Server 2022 needs LOCALAPPDATA to locate its
+    // per-user profile. Resolve the known folder, never copy the host env.
+    PWSTR local = nullptr;
+    require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))
+        && local, "local app data");
+    std::wstring env = L"LOCALAPPDATA=" + std::wstring(local);
+    CoTaskMemFree(local);
+    env.push_back(0);
+    env += L"PATH=" + std::wstring(windows) + L"\\System32";
+    env.push_back(0);
+    env += L"SystemRoot=" + std::wstring(windows);
     env.push_back(0); // data() supplies the second NUL.
     require(CreateProcessW((folder / L"check.exe").c_str(), command.data(), nullptr, nullptr, FALSE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
