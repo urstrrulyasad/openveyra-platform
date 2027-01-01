@@ -3,6 +3,7 @@ package org.openveyra.cli;
 import org.openveyra.security.RecoveryManager;
 import org.openveyra.security.FileVaultStore;
 import org.openveyra.security.UpdateVerifier;
+import org.openveyra.security.PersistentAntiRollbackStore;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -18,7 +19,6 @@ import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -52,11 +52,11 @@ final class OfflineUpdateCommand {
 
             // Trust material is supplied separately by an authorized operator, not from the bundle.
             PublicKey key = key(readBounded(Path.of(options.get("--public-key")), 4096));
-            State state = state(readBounded(Path.of(options.get("--state")), 65536));
+            var state = PersistentAntiRollbackStore.readSnapshot(Path.of(options.get("--state")));
             Path payload = Path.of(options.get("--payload")).toAbsolutePath().normalize();
             if (!Files.isRegularFile(payload, LinkOption.NOFOLLOW_LINKS)
                     || Files.size(payload) > MAX_PAYLOAD_BYTES) throw new SecurityException("Unsafe payload");
-            var verifier = new UpdateVerifier(key, state.revoked());
+            var verifier = new UpdateVerifier(key, state.revokedKeys());
             UpdateVerifier.VerificationResult result;
             boolean staged = options.containsKey("--stage");
             if (staged) {
@@ -132,20 +132,6 @@ final class OfflineUpdateCommand {
         return new UpdateVerifier.Manifest(fields.get("product"), number(fields.get("versionSequence")),
                 fields.get("versionLabel"), fields.get("keyId"), fields.get("payloadSha256"),
                 Instant.ofEpochMilli(number(fields.get("expiresAtEpochMs"))), fields.get("signatureBase64"));
-    }
-
-    private record State(long sequence, Set<String> revoked) {}
-    private static State state(byte[] raw) {
-        Long sequence = null;
-        Set<String> revoked = new HashSet<>();
-        for (String line : lines(raw)) {
-            if (line.startsWith("seq=") && sequence == null) sequence = number(line.substring(4));
-            else if (line.startsWith("revoked=") && line.substring(8).matches("[A-Za-z0-9_.-]{1,64}")
-                    && revoked.add(line.substring(8))) { /* exact recognized revocation */ }
-            else throw new IllegalArgumentException("Invalid anti-rollback state");
-        }
-        if (sequence == null) throw new IllegalArgumentException("No anti-rollback floor");
-        return new State(sequence, Set.copyOf(revoked));
     }
 
     private static String[] lines(byte[] raw) {
