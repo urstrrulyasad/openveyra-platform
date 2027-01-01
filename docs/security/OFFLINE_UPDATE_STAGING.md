@@ -130,6 +130,22 @@ from the candidate. Unsigned development installers alone do not qualify.
 
     openveyra update activate-deb 21 /root/ov/next /root/ov/prior /root/ov/release.der release-key-1 /root/ov/state --confirm-offline
 
+The offline confirmation flag alone is not proof the service has stopped.
+On a booted systemd host the CLI requires the selected openveyra-MAJOR.service
+to be loaded, inactive and dead with main PID zero. It checks at preflight,
+immediately before installing either package and again before accepting the
+result, including interrupted recovery. Active, masked, absent, ambiguous
+or unqueryable units are refused. The CLI never stops the service for you.
+Keep starts and other maintenance excluded for the entire operation: these
+checks are snapshots, not a lock on systemd or on manually started processes.
+
+Without a running systemd manager, package-only images are supported only
+when the selected major has no packaged or administrator unit in the checked
+system paths, no service configuration and no service data directory. Do not
+remove state to make a check pass. If the service or manager state becomes
+uncertain during a transaction, automatic repair is withheld. Preserve the
+pending marker, resolve service state and use the recovery procedure below.
+
 The protected lock covers both payload checks, package identity and current
 installation checks, replacement, verification and floor commit. Checks cover
 dpkg status/architecture/version and file verification, package properties,
