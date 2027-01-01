@@ -38,3 +38,19 @@ provisioning, shared machine multi-user Studio, graceful shutdown qualification,
 signed binaries, and clean-machine/versioned upgrade qualification remain
 separate work. Privileged OS administrators and same-user processes are
 outside the local ACL trust boundary.
+
+### Rotate one local credential
+
+Use the same installed JDK launcher, Windows account and port configuration
+that started Studio. Stop the managed instance before changing either file.
+
+    openveyra.cmd studio --stop --no-browser
+    openveyra.cmd studio --rotate-token read
+
+Use **ingest** instead of **read** for the telemetry credential. The command
+validates both private files and the stopped state under the launcher lock,
+then replaces only the requested role via a private, same-directory atomic
+move. It does not open a browser, start a service, change H2 or print the
+secret. Update affected clients from the corresponding private file and
+restart Studio. Previously configured clients for that role need the new
+value. This cannot revoke credentials on independently launched processes.

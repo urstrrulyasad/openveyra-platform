@@ -141,6 +141,34 @@ final class LocalWindowsStudio {
         }
     }
 
+    /** Replace one role only. Never write a secret into an existing file or expose it to the browser. */
+    void rotateToken(String role) throws IOException {
+        if (!"read".equals(role) && !"ingest".equals(role)) throw new IOException("Invalid token role");
+        Path lockPath = state.resolve("studio.lock");
+        privateFileIfAbsent(lockPath);
+        try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.WRITE, NOFOLLOW);
+             FileLock lock = channel.tryLock()) {
+            // Require explicit clean stop. Stale, malformed and unreadable markers also block rotation.
+            if (lock == null || !Files.notExists(marker, NOFOLLOW) || !canBind(port))
+                throw new IOException("Stop the managed Studio instance before rotation");
+            validateTokens();
+            Path target = state.resolve(role + "-token");
+            Path other = state.resolve("read".equals(role) ? "ingest-token" : "read-token");
+            Path staged = Files.createTempFile(state, "credential-", ".tmp", acl(false));
+            try {
+                privateNew(staged, false);
+                writeToken(staged);
+                String replacement = readToken(staged);
+                if (replacement.equals(readToken(target)) || replacement.equals(readToken(other)))
+                    throw new IOException("Credential generation failed");
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                validateTokens();
+            } finally {
+                Files.deleteIfExists(staged);
+            }
+        }
+    }
+
     boolean stop() throws IOException,InterruptedException {
         Path lockPath=state.resolve("studio.lock");
         privateFileIfAbsent(lockPath);
@@ -264,10 +292,19 @@ final class LocalWindowsStudio {
         return value;
     }
     private void createToken(Path file)throws IOException {
-        byte[] bytes=new byte[32];RANDOM.nextBytes(bytes);
         Files.createFile(file,acl(false));privateNew(file,false);
-        Files.writeString(file,Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)+"\n",
-            StandardCharsets.US_ASCII,StandardOpenOption.WRITE,StandardOpenOption.TRUNCATE_EXISTING);
+        writeToken(file);
+    }
+    private void writeToken(Path file)throws IOException {
+        byte[] bytes=new byte[32];
+        try {
+            RANDOM.nextBytes(bytes);
+            Files.writeString(file,Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)+"\n",
+                    StandardCharsets.US_ASCII,StandardOpenOption.WRITE,StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.SYNC,NOFOLLOW);
+        } finally {
+            java.util.Arrays.fill(bytes,(byte)0);
+        }
     }
     private Path installedFile(Path file)throws IOException {
         Path real=file.toRealPath();

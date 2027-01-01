@@ -237,6 +237,21 @@ class CliTest {
     }
 
     @Test
+    void tokenRotationRejectsAmbiguousOptionsWithoutLaunchingStudio() {
+        var log = new ByteArrayOutputStream();
+        var out = new PrintStream(log, true, StandardCharsets.UTF_8);
+        for (String options : List.of("--rotate-token", "--rotate-token=read", "--rotate-token both",
+                "--rotate-token read --start", "--stop --rotate-token ingest", "--rotate-token read --rotate-token ingest",
+                "--rotate-token synthetic-sensitive-value")) {
+            assertEquals(2, OpenVeyraCli.run(("studio " + options).split(" "), out, out));
+        }
+        if (!LocalWindowsStudio.windows())
+            assertEquals(2, OpenVeyraCli.run(new String[]{"studio","--rotate-token","read"},out,out));
+        assertFalse(log.toString(StandardCharsets.UTF_8).contains("synthetic-sensitive-value"));
+        assertFalse(log.toString(StandardCharsets.UTF_8).contains("Studio URL"));
+    }
+
+    @Test
     void windowsStudioChecksExactLoopbackListenerAndOwner() {
         assertTrue(LocalWindowsStudio.listenerMatches(List.of(
                 "TCP 127.0.0.1:18021 0.0.0.0:0 LISTENING 1234",
