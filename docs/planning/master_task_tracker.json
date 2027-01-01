@@ -286,8 +286,8 @@
       "testRequirements": "JUnit tests against real local JDK 8 (legacy compat) & JDK 17.",
       "securityImpact": "SHA-256 verification prior to activation; no privilege escalation.",
       "performanceImpact": "Zero runtime overhead after JVM launch.",
-      "evidence": "cli/ module: CliTest 5/5 PASS (added recovery & license CLI tests); live OpenVeyra-jdk21.exe verified all approved commands plus recovery/license/jdk discover (4 local JVMs). Cross-platform Linux/PATH switching & archive install pending.",
-      "blockers": "None",
+      "evidence": "cli/ module: CliTest 5/5 PASS (added recovery & license CLI tests); live OpenVeyra-jdk21.exe verified all approved commands plus recovery/license/jdk discover (4 local JVMs). Cross-platform Linux/PATH switching & archive install pending. Corrected actual jdk-N/app-jdk discovery for installed Windows/Linux packages; canonical deduplication, private-management-runtime exclusion, strict bounded project/default preferences, list/verify/home/run CLI commands, deterministic refusal on ambiguity/missing selection, live Java version probe and literal child execution with child-only JAVA_HOME/PATH and propagated exit code. Local actual OpenJDK 21 success and failure execution plus fixture layout tests passed; five-variant packaged CI smoke added.",
+      "blockers": "Hosted Windows/Linux package matrix qualification for selected JDK execution; authenticated archive installation and multi-process preference transaction qualification remain separate.",
       "contributionReadiness": "ready"
     },
     {

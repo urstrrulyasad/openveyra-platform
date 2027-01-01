@@ -110,6 +110,9 @@ No separate install, discover or Java-download command is required.
 | `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
 | `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
 | `optimize` | Advisory tuning based on live CLI JVM measurements; never changes application settings automatically |
+| `jdk list` | Enumerate local application JDK metadata, including side-by-side OpenVeyra installations. |
+| `jdk home` / `jdk run -- ...` | Resolve the selected JDK and explicitly run its Java executable; no machine-wide PATH change. |
+| `jdk verify <file> --sha256 <digest>` | Check archive integrity only. |
 | `update --verify-signed` | Verify an offline signed update with independently trusted key and anti-rollback state; optional create-only staging ([guide](security/OFFLINE_UPDATE_STAGING.md)) |
 | `manage recovery h2-backup` | Back up a stopped local embedded database ([recovery guide](COMMUNITY_H2_RECOVERY.md)) |
 | `--help` | Show all optional commands |
@@ -132,3 +135,30 @@ engineering preview for a banking production deployment.
 
 For installation details, see [Windows Studio](distribution/WINDOWS_LOCAL_STUDIO.md)
 and [Linux service lifecycle](distribution/LINUX_SERVICE_LIFECYCLE.md).
+
+
+### Side-by-side Java selection
+
+The optional management CLI discovers the installed `jdk-N/app-jdk` layout
+on Windows and Linux without treating the private management runtime as
+an application JDK. Inventory is metadata-only; the explicit run command
+also probes the selected executable before invoking it.
+
+```sh
+openveyra jdk list
+openveyra jdk use 21
+openveyra jdk pin 17 .
+openveyra jdk home --project .
+openveyra jdk run --project . -- -version
+openveyra jdk rollback
+```
+
+On Linux, use the installed version-specific CLI name (e.g. `openveyra-21`).
+The nearest valid project pin overrides the global preference. If no
+installation matches or multiple installations match, resolution refuses
+rather than silently choosing a runtime. Pin the exact version or specify
+`--root <trusted-install-directory>` to narrow the search. Use only trusted
+local JDKs; discovery does not authenticate publishers. The run command
+launches only the selected Java executable with literal arguments, sets
+JAVA_HOME/PATH for that child only, and propagates its exit code. It never
+changes OS defaults, starts AI, or modifies an installed runtime.
