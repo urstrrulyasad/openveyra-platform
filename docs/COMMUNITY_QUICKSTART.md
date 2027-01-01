@@ -110,6 +110,8 @@ No separate install, discover or Java-download command is required.
 | `diagnose --pid <PID>` | Read the VM version of an authorized local JVM through the selected JDK's jcmd (attach must be permitted) |
 | `scan --file application.jar` | Produce a CycloneDX inventory; supply `--osv-db <file>` for offline advisory matching |
 | `optimize` | Advisory tuning based on live CLI JVM measurements; never changes application settings automatically |
+| `update --verify-signed` | Verify an offline signed update with independently trusted key and anti-rollback state; optional create-only staging ([guide](security/OFFLINE_UPDATE_STAGING.md)) |
+| `manage recovery h2-backup` | Back up a stopped local embedded database ([recovery guide](COMMUNITY_H2_RECOVERY.md)) |
 | `--help` | Show all optional commands |
 
 An empty advisory result is not proof of safety. The packaged local service
