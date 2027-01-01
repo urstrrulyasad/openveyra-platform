@@ -35,6 +35,11 @@ final class BoundedJson {
         return read(path, 64 * 1024, true);
     }
 
+    static Object readFeedBytes(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_BYTES) throw invalid();
+        return parseBytes(bytes, false);
+    }
+
     private static Object read(Path path, int maximum, boolean retainIntegers) throws IOException {
         if (!(retainIntegers ? Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
                               : Files.isRegularFile(path)) || Files.size(path) > maximum)
@@ -45,6 +50,15 @@ final class BoundedJson {
             bytes = in.readNBytes(maximum + 1);
         }
         if (bytes.length > maximum) throw new IOException("Offline JSON file exceeds size limit");
+        return parseBytes(bytes, retainIntegers);
+    }
+
+    static Object readCollectorSnapshot(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_BYTES) throw invalid();
+        return parseBytes(bytes, true);
+    }
+
+    private static Object parseBytes(byte[] bytes, boolean retainIntegers) throws IOException {
         try {
             String source = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();

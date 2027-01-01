@@ -81,6 +81,7 @@ public final class OpenVeyraCli {
         out.println("  studio --rotate-token read|ingest    Rotate one private token while Windows Studio is stopped");
         out.println("  diagnose [--pid <id>]  Inspect live JVM MXBeans (self) or authorized PID via jcmd");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
+        out.println("       --osv-signature <raw-signature> --osv-key <trusted-public.der>  Verify signed feed");
         out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--json]      Recommend tuning from actual live JVM measurements");
@@ -369,6 +370,23 @@ public final class OpenVeyraCli {
             err.println("Supply an offline advisory JSON file after --osv-db.");
             return 2;
         }
+        String signature = optionValue(args, "--osv-signature", null);
+        String trustedKey = optionValue(args, "--osv-key", null);
+        boolean signed = false;
+        var feedOptions = new java.util.HashSet<String>();
+        for (String arg : args) {
+            if (!arg.startsWith("--osv")) continue;
+            if (!java.util.Set.of("--osv-db","--osv-signature","--osv-key").contains(arg) || !feedOptions.add(arg)) {
+                err.println("Unknown or repeated offline advisory option.");
+                return 2;
+            }
+            if (!arg.equals("--osv-db")) signed = true;
+        }
+        if (signed && (osvDbPath == null || signature == null || signature.isBlank() || signature.startsWith("--")
+                || trustedKey == null || trustedKey.isBlank() || trustedKey.startsWith("--"))) {
+            err.println("Signed feeds require --osv-db, --osv-signature and --osv-key.");
+            return 2;
+        }
         String reviewFile = optionValue(args, "--reviews", null);
         long reviewFlags = java.util.Arrays.stream(args).filter("--reviews"::equals).count();
         if (reviewFlags > 1 || reviewFlags == 1 && (osvDbPath == null || reviewFile == null
@@ -381,7 +399,9 @@ public final class OpenVeyraCli {
         boolean reviewInputInvalid = false;
         if (osvDbPath != null) {
             try {
-                result = OfflineOsvScanner.scan(bom, Path.of(osvDbPath));
+                result = signed
+                        ? OfflineOsvScanner.signed(bom, Path.of(osvDbPath), Path.of(signature), Path.of(trustedKey))
+                        : OfflineOsvScanner.scan(bom, Path.of(osvDbPath));
             } catch (java.io.IOException | IllegalArgumentException e) {
                 err.println("Offline vulnerability scan refused: " + e.getMessage());
                 return 2;
@@ -391,17 +411,19 @@ public final class OpenVeyraCli {
         if (evaluated) {
             var reviewDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
             try {
-                advisoryReview = AdvisoryReview.report(result, reviewFile == null ? null : Path.of(reviewFile), reviewDate);
+                advisoryReview = AdvisoryReview.report(result, reviewFile == null ? null : Path.of(reviewFile), reviewDate, signed);
             } catch (java.io.IOException | IllegalArgumentException e) {
                 err.println("Offline review annotations refused: " + e.getMessage());
                 reviewInputInvalid = true;
-                advisoryReview = AdvisoryReview.report(result, null, reviewDate);
+                advisoryReview = AdvisoryReview.report(result, null, reviewDate, signed);
             }
         }
         List<String> findings = evaluated ? result.findings() : List.of();
         List<String> reviews = evaluated ? result.requiresReview() : List.of();
         boolean complete = evaluated && result.coverageComplete() && bom.warnings().isEmpty();
-        String note = evaluated
+        String note = signed
+                ? "Offline feed signature and validity interval verified against supplied key. Not proof of latest data, reachability or safety."
+                : evaluated
                 ? "Offline supplied dataset only; authenticity and currency not verified. Unmatched does not imply safe. Inventory is not runtime reachability."
                 : "SBOM inventory only; no offline advisory dataset supplied. Zero findings does not mean zero vulnerabilities.";
         if (json) {

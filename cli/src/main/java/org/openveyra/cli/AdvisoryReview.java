@@ -21,6 +21,10 @@ final class AdvisoryReview {
     private AdvisoryReview() {}
 
     static String report(OfflineOsvScanner.Result scan, Path file, LocalDate today) throws IOException {
+        return report(scan, file, today, false);
+    }
+
+    static String report(OfflineOsvScanner.Result scan, Path file, LocalDate today, boolean authenticated) throws IOException {
         Map<String, Review> provided = file == null ? Map.of() : load(file);
         Map<String, String> items = new TreeMap<>();
         for (String finding : scan.findings()) items.put(finding, "matched");
@@ -56,7 +60,7 @@ final class AdvisoryReview {
         }
         return "{\"reviewFileLoaded\":" + (file != null) + ",\"asOfDateUtc\":" + q(today.toString())
                 + ",\"expiringWithinDays\":" + EXPIRING_DAYS
-                + ",\"advisoryAuthenticityVerified\":false,\"reviewAuthenticityVerified\":false"
+                + ",\"advisoryAuthenticityVerified\":" + authenticated + ",\"reviewAuthenticityVerified\":false"
                 + ",\"activeCount\":" + active + ",\"expiringCount\":" + expiring + ",\"expiredCount\":" + expired
                 + ",\"unmatchedReviewCount\":" + unmatched
                 + ",\"statusItems\":[" + String.join(",", rows) + "],\"unmatchedReviews\":[" + String.join(",", unmatchedRows) + "]"
