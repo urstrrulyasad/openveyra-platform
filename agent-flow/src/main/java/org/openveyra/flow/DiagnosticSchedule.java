@@ -85,6 +85,23 @@ public final class DiagnosticSchedule {
             return null;
         });
     }
+    /** Replace only configuration. Check the JVM binding and pause state under the watcher lock. */
+    public void replacePaused(String name, UUID expectedInstance, List<String> primary,
+                              CommunityDiagnostics.Mode mode, Trigger trigger, List<String> followUp,
+                              int interval) throws IOException {
+        state.exclusive(session -> {
+            var plans = read(session);
+            Plan old = required(plans, name);
+            if (!old.paused() || !old.instanceId().equals(expectedInstance))
+                throw new IllegalArgumentException("Expected paused schedule for this instance");
+            Plan next = new Plan(name, old.instanceId(), primary, mode, trigger, followUp, interval,
+                    true, now(), 0, Outcome.NEVER_RUN);
+            plans.put(name, next);
+            write(session, plans);
+            return null;
+        });
+    }
+
     public void setPaused(String name, boolean paused) throws IOException {
         state.exclusive(session -> {
             var plans = read(session);

@@ -13,6 +13,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 
 /** Templates carry no endpoint, identity, execution authority, credentials or raw commands. */
@@ -22,6 +24,20 @@ record ScheduleTemplate(int minutes, CommunityDiagnostics.Mode mode, List<String
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    /** Intentionally exclude plan identity, JVM binding, timestamps, outcomes and activation state. */
+    static void export(DiagnosticSchedule.Plan plan, Path file) throws IOException {
+        var template = JSON.createObjectNode();
+        template.put("format", "openveyra.schedule.v1");
+        template.put("intervalMinutes", plan.intervalMinutes());
+        template.put("mode", plan.mode().name().toLowerCase(Locale.ROOT));
+        template.putPOJO("steps", plan.primary());
+        template.put("condition", plan.trigger().name());
+        template.putPOJO("followUp", plan.followUp());
+        byte[] bytes = JSON.writeValueAsBytes(template);
+        if (bytes.length > MAX) throw new IOException("Oversized schedule");
+        Files.write(file, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+    }
 
     static ScheduleTemplate read(Path file) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX)

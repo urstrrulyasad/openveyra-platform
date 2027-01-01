@@ -123,3 +123,21 @@ Use the local tick or watch command described above to run due work.
 Import refuses duplicate names, additional properties, duplicate JSON keys,
 unknown agents, malformed schedules, symlink files, and files over 4 KiB.
 Existing v1/v2 workflow templates remain separate from scheduler imports.
+
+### Edit a local schedule without removing it
+
+Use a new file for each export. Only the interval, mode, diagnostic steps
+and branch are portable. The schedule name, credentials, instance ID,
+run history and activation state are never exported.
+
+    openveyra manage flow export my-watch original.json
+    openveyra manage flow pause my-watch
+    openveyra manage flow replace my-watch INSTANCE_UUID edited.json
+    openveyra manage flow list
+    openveyra manage flow resume my-watch
+
+Replace INSTANCE_UUID with the existing JVM ID. Save an edited copy of
+original.json as edited.json. Replacement checks the binding and paused
+state under lock, resets the new configuration to NEVER_RUN and keeps it
+paused. A rejected edit leaves the stored plan intact. To restore the
+original configuration, replace again using original.json before resuming.
