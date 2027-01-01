@@ -1513,7 +1513,7 @@
       "testRequirements": "DpapiKeyProtectorTest (EnabledOnOs WINDOWS) PASS.",
       "securityImpact": "Binds Vault master key to OS user profile on Windows.",
       "performanceImpact": "One-time unlock per process.",
-      "evidence": "Existing live Windows DPAPI JUnit checks on prior Windows packaging matrices passed. Follow-on bounded private blob read/write, system PowerShell path, exclusive creation marker, no non-atomic replacement and competing creation rejection implemented. Native Windows CI pending.",
+      "evidence": "Existing live Windows DPAPI JUnit checks on prior Windows packaging matrices passed. Follow-on bounded private blob read/write, system PowerShell path, exclusive creation marker, no non-atomic replacement and competing creation rejection implemented. Native Windows CI pending. Recurring real Windows helper timeout on hosted runners: bounded 30-second DPAPI subprocess deadline, concurrent stdin/stdout, forced cleanup, strict Base64 response, and zeroing of mutable key buffers; no retry or plaintext fallback. Synthetic duplex, oversize, nonzero and timeout subprocess probe passed on local Java 21; real hosted Windows DPAPI test pending.",
       "blockers": "Native Windows CI for hardened blob lifecycle; Linux Secret Service / headless keyfile binding separate.",
       "contributionReadiness": "in_progress"
     },

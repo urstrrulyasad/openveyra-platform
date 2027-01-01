@@ -64,11 +64,11 @@ public interface KeyProtector {
                 if (java.nio.file.Files.exists(keyBlobPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     String protectedB64 = new String(FileVaultStore.readPrivateBounded(keyBlobPath, 16_384),
                             java.nio.charset.StandardCharsets.US_ASCII).trim();
-                    byte[] raw = runDpapi("unprotect", protectedB64);
-                    if (raw.length != 32) {
-                        throw new GeneralSecurityException("Unwrapped DPAPI master key must be 32 bytes");
-                    }
+                    byte[] raw = runDpapi("unprotect", protectedB64.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                     try {
+                        if (raw.length != 32) {
+                            throw new GeneralSecurityException("Unwrapped DPAPI master key must be 32 bytes");
+                        }
                         return new javax.crypto.spec.SecretKeySpec(raw, "AES");
                     } finally {
                         java.util.Arrays.fill(raw, (byte) 0);
@@ -87,7 +87,7 @@ public interface KeyProtector {
                     if (java.nio.file.Files.exists(keyBlobPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
                         return unlockOrCreate(false);
                     new java.security.SecureRandom().nextBytes(fresh);
-                    String b64Plain = java.util.Base64.getEncoder().encodeToString(fresh);
+                    byte[] b64Plain = java.util.Base64.getEncoder().encode(fresh);
                     byte[] protectedB64 = runDpapi("protect", b64Plain);
                     FileVaultStore.writePrivateAtomic(keyBlobPath, protectedB64, false);
                     return new javax.crypto.spec.SecretKeySpec(fresh, "AES");
@@ -101,43 +101,40 @@ public interface KeyProtector {
             }
         }
 
-        private static byte[] runDpapi(String op, String inputB64) throws GeneralSecurityException, java.io.IOException, InterruptedException {
-            if (!"protect".equals(op) && !"unprotect".equals(op)) {
-                throw new IllegalArgumentException("Invalid DPAPI operation");
+        private static byte[] runDpapi(String op, byte[] inputB64) throws GeneralSecurityException, java.io.IOException, InterruptedException {
+            byte[] output = null;
+            try {
+                if (!"protect".equals(op) && !"unprotect".equals(op)) {
+                    throw new IllegalArgumentException("Invalid DPAPI operation");
+                }
+                String script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; "
+                        + "$in=[Console]::In.ReadToEnd().Trim(); "
+                        + "$bytes=[Convert]::FromBase64String($in); "
+                        + "$entropy=[Text.Encoding]::UTF8.GetBytes('openveyra-vault-v1'); "
+                        + ("protect".equals(op)
+                            ? "$out=[System.Security.Cryptography.ProtectedData]::Protect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"
+                            : "$out=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))");
+                String systemRoot = System.getenv("SystemRoot");
+                if (systemRoot == null || systemRoot.isBlank()) throw new GeneralSecurityException("Windows system root unavailable");
+                java.nio.file.Path powershell = java.nio.file.Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+                if (!powershell.isAbsolute() || !java.nio.file.Files.isRegularFile(powershell))
+                    throw new GeneralSecurityException("Windows PowerShell unavailable");
+                // A cold PowerShell startup may exceed ten seconds on a busy Windows host.
+                // One finite deadline covers I/O and process exit; no retry or fallback to plaintext.
+                output = DpapiHelperProcess.exchange(java.util.List.of(powershell.toString(), "-NoLogo",
+                                "-NoProfile", "-NonInteractive", "-Command", script), inputB64,
+                        java.time.Duration.ofSeconds(30), 16_384);
+                // Base64 syntax is validated before returning any DPAPI response.
+                byte[] decoded = java.util.Base64.getDecoder().decode(output);
+                if ("protect".equals(op)) {
+                    java.util.Arrays.fill(decoded, (byte)0);
+                    return output.clone();
+                }
+                return decoded;
+            } finally {
+                java.util.Arrays.fill(inputB64, (byte)0);
+                if (output != null) java.util.Arrays.fill(output, (byte)0);
             }
-            String script = "Add-Type -AssemblyName System.Security; "
-                    + "$in=[Console]::In.ReadToEnd().Trim(); "
-                    + "$bytes=[Convert]::FromBase64String($in); "
-                    + "$entropy=[Text.Encoding]::UTF8.GetBytes('openveyra-vault-v1'); "
-                    + ("protect".equals(op)
-                        ? "$out=[System.Security.Cryptography.ProtectedData]::Protect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"
-                        : "$out=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$entropy,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))");
-            String systemRoot = System.getenv("SystemRoot");
-            if (systemRoot == null || systemRoot.isBlank()) throw new GeneralSecurityException("Windows system root unavailable");
-            java.nio.file.Path powershell = java.nio.file.Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-            if (!powershell.isAbsolute() || !java.nio.file.Files.isRegularFile(powershell))
-                throw new GeneralSecurityException("Windows PowerShell unavailable");
-            Process proc = new ProcessBuilder(powershell.toString(), "-NoProfile", "-NonInteractive", "-Command", script)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
-            try (java.io.OutputStream stdin = proc.getOutputStream()) {
-                stdin.write(inputB64.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            boolean finished = proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
-            if (!finished) {
-                proc.destroyForcibly();
-                throw new GeneralSecurityException("Windows DPAPI helper timed out");
-            }
-            byte[] output = proc.getInputStream().readNBytes(16_385);
-            if (output.length > 16_384) throw new GeneralSecurityException("DPAPI response exceeded bound");
-            String stdout = new String(output, java.nio.charset.StandardCharsets.US_ASCII).trim();
-            java.util.Arrays.fill(output, (byte)0);
-            if (proc.exitValue() != 0 || stdout.isEmpty()) {
-                throw new GeneralSecurityException("Windows DPAPI " + op + " failed (exit=" + proc.exitValue() + ")");
-            }
-            return "protect".equals(op)
-                    ? stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                    : java.util.Base64.getDecoder().decode(stdout);
         }
     }
 
