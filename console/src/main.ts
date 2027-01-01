@@ -360,9 +360,16 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <dl>
   <div><dt>Signed packages only</dt><dd>{{ex.signedPackagesOnly?'Required':'Not required'}}</dd></div>
   <div><dt>Sentinel enforcement</dt><dd>{{ex.sentinelEnforcementMandatory?'Mandatory':'Not mandatory'}}</dd></div>
-  <div><dt>Extensions reported by collector</dt><dd>{{ex.installedExtensions.length}}</dd></div>
+  <div><dt>Offline inventory</dt><dd>{{ex.inventoryStatus==='VERIFIED'?'Verified at collector startup':ex.inventoryStatus==='UNCONFIGURED'?'Not configured':ex.inventoryStatus==='INVALID'?'Verification failed':'Unavailable on this collector'}}</dd></div>
+  <div><dt>Verified extension records</dt><dd>{{ex.inventoryStatus==='VERIFIED'?ex.installedExtensions.length:'Unavailable'}}</dd></div>
  </dl>
- <p class="muted">Read-only collector policy status. Installing extensions requires a separate authorized local operation.</p>
+ @if(ex.inventoryStatus==='VERIFIED'){
+ <p>Revoked records excluded: {{ex.revokedCount}}.</p>
+ @for(ext of ex.installedExtensions;track ext.id){
+ <div><strong>{{ext.id}} {{ext.version}}</strong> · {{ext.publisher}}<p>Declared permissions: {{ext.declaredPermissions.join(', ')||'None'}}</p></div>
+ }
+ }
+ <p class="muted">Read-only signed metadata. Extensions cannot execute through Studio. Inventory or revocation changes require a collector restart.</p>
  } @else {<p class="muted">Exchange status unavailable.</p>}
  </section>
  }

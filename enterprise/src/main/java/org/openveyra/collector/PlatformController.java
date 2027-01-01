@@ -41,6 +41,7 @@ class PlatformController {
     private final ShieldEngine shield;
     private final ShieldHttpFilter shieldHttpFilter;
     private final boolean bankingMode;
+    private final Map<String, Object> exchangeInventory;
     private final TenantRateLimiter analysisLimiter = new TenantRateLimiter(2, 20, 64);
 
     PlatformController(FleetStore fleet, Environment env, ShieldEngine shield, ShieldHttpFilter shieldHttpFilter) {
@@ -48,6 +49,7 @@ class PlatformController {
         this.bankingMode = env.getProperty("OPENVEYRA_BANKING_MODE", Boolean.class, false);
         this.jdkManager = new JdkManager(Path.of(System.getProperty("user.home"), ".openveyra"));
         this.agentCatalog = new AgentCatalog();
+        this.exchangeInventory = ExchangeInventory.load(env);
         // No verified Enterprise entitlement is installed by this controller.
         // Keep the public runtime catalog in Community mode until secure entitlement wiring exists.
         this.auditLedger = new AuditLedger();
@@ -178,10 +180,6 @@ class PlatformController {
 
     @GetMapping("/exchange")
     Map<String, Object> exchangeStatus() {
-        return Map.of(
-                "signedPackagesOnly", true,
-                "sentinelEnforcementMandatory", true,
-                "installedExtensions", List.of()
-        );
+        return exchangeInventory;
     }
 }
