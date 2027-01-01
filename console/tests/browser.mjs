@@ -131,6 +131,17 @@ try{
  await page.getByText('1. gc-analysis',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Move gc-analysis later'}).click();
  await page.getByText('1. memory-analysis',{exact:true}).waitFor();
+ await page.getByText('Schedule locally',{exact:true}).click();
+ await page.getByLabel('Run follow-up when').selectOption('ATTENTION');
+ const exportPlan=page.getByRole('button',{name:'Export schedule',exact:true});
+ await page.waitForFunction(()=>document.querySelector('.schedule button').disabled);
+ await page.getByRole('checkbox',{name:'Thread Analysis Agent'}).check();
+ const planDownload=page.waitForEvent('download');
+ await exportPlan.click();
+ const plan=JSON.parse(await readFile(await (await planDownload).path(),'utf8'));
+ assert.deepEqual(plan,{format:'openveyra.schedule.v1',intervalMinutes:15,mode:'sequential',
+  steps:['memory-analysis','gc-analysis'],condition:'ATTENTION',followUp:['thread-analysis']});
+ await page.getByText('Schedule locally',{exact:true}).click();
  await page.getByLabel('Workflow name').fill('Memory and GC');
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'Export workflow'}).click();

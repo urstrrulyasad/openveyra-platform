@@ -15,3 +15,10 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .flow-order{padding:0;list-style:none}.flow-order li{border-bottom:1px solid #344651;padding:8px 0}
 .flow-order span{flex:1 1 200px;overflow-wrap:anywhere}
 .scroll:focus-visible{outline:3px solid #ffd580;outline-offset:2px}
+
+.schedule{margin:16px 0;padding:14px;border:1px solid #526675;border-radius:8px}
+.schedule summary{cursor:pointer;font-weight:650;color:#b5e8d6}
+.schedule summary:focus-visible{outline:3px solid #ffd580;outline-offset:3px}
+.schedule fieldset{min-width:0;margin:12px 0;border:1px solid #526675;overflow-wrap:anywhere}
+.schedule input[type=checkbox]{width:auto;margin-right:10px;accent-color:#85d9bb}
+.schedule input[type=number]{max-width:160px}.schedule button{display:block;margin:15px 0}

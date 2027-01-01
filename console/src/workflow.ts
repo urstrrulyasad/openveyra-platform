@@ -27,3 +27,14 @@ export function decodeWorkflow(text:string):WorkflowTemplate{
  if(new TextEncoder().encode(text).length>MAX_WORKFLOW_BYTES)throw Error('Workflow too large');
  return validateWorkflow(JSON.parse(text));
 }
+
+export const triggers=['NEVER','ATTENTION','INSUFFICIENT_DATA','ANY_FINDING','ALWAYS'] as const;
+/** Separate from v1/v2 workflow exports. Nothing identifying the operator or JVM is serialized. */
+export function encodeSchedule(intervalMinutes:number,mode:WorkflowMode,steps:string[],condition:string,followUp:string[]):string {
+ if(!Number.isSafeInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>1440||
+    !triggers.some(value=>value===condition)||!Array.isArray(followUp)||
+    (condition==='NEVER')!==(followUp.length===0))throw Error('Invalid schedule');
+ const check=(plan:string[])=>validateWorkflow({schemaVersion:2,name:'Schedule',mode,steps:plan}).steps;
+ return JSON.stringify({format:'openveyra.schedule.v1',intervalMinutes,mode,steps:check(steps),
+    condition,followUp:followUp.length?check(followUp):[]},null,2)+'\n';
+}

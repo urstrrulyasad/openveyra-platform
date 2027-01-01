@@ -142,3 +142,16 @@ test('Observe windows isolate resets and never average unavailable counters',()=
  assert.equal(compareFleet([vm,next],'memory',' BB ').length,1);
  assert.equal(compareFleet([vm,next],'threads','zz').length,0);
 });
+
+import {encodeSchedule} from '../src/workflow.ts';
+test('schedule export contains only bounded declarative fields and built-in agent IDs',()=>{
+ const content=encodeSchedule(15,'parallel',['gc-analysis'],'ATTENTION',['memory-analysis']);
+ assert.deepEqual(JSON.parse(content),{format:'openveyra.schedule.v1',intervalMinutes:15,
+  mode:'parallel',steps:['gc-analysis'],condition:'ATTENTION',followUp:['memory-analysis']});
+ for(const interval of [0,-1,1441,1.5,NaN,Infinity])
+  assert.throws(()=>encodeSchedule(interval,'sequential',['gc-analysis'],'NEVER',[]));
+ assert.throws(()=>encodeSchedule(15,'parallel',['memory-analysis'],'ALWAYS',[]));
+ assert.throws(()=>encodeSchedule(15,'parallel',['gc-analysis'],'NEVER',['memory-analysis']));
+ assert.throws(()=>encodeSchedule(15,'parallel',['gc-analysis'],'ALWAYS',['shell']));
+ assert.throws(()=>encodeSchedule(15,'parallel',['gc-analysis'],'UNSUPPORTED',['gc-analysis']));
+});

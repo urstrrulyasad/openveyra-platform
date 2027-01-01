@@ -65,11 +65,22 @@ public final class DiagnosticSchedule {
     }
     public void create(String name, UUID instance, List<String> primary, CommunityDiagnostics.Mode mode,
                        Trigger trigger, List<String> followUp, int interval) throws IOException {
+        create(name, instance, primary, mode, trigger, followUp, interval, false);
+    }
+
+    /** Never expose an imported plan to the watcher before its operator reviews it. */
+    public void importPaused(String name, UUID instance, List<String> primary, CommunityDiagnostics.Mode mode,
+                             Trigger trigger, List<String> followUp, int interval) throws IOException {
+        create(name, instance, primary, mode, trigger, followUp, interval, true);
+    }
+
+    private void create(String name, UUID instance, List<String> primary, CommunityDiagnostics.Mode mode,
+                        Trigger trigger, List<String> followUp, int interval, boolean paused) throws IOException {
         state.exclusive(session -> {
             var plans = read(session);
             if (plans.size() >= MAX_PLANS || plans.containsKey(name)) throw new IllegalArgumentException("Duplicate or excessive plans");
             plans.put(name, new Plan(name, instance, primary, mode, trigger, followUp, interval,
-                    false, now(), 0, Outcome.NEVER_RUN));
+                    paused, now(), 0, Outcome.NEVER_RUN));
             write(session, plans);
             return null;
         });

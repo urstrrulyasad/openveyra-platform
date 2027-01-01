@@ -34,6 +34,7 @@ final class LocalFlowCommand {
         try {
             if (args.length == 0 || args.length == 1 && args[0].equals("--help")) {
                 out.println("openveyra manage flow list | create <name> <instance-uuid> <interval-min> <sequential|parallel> <agents> [<ATTENTION|INSUFFICIENT_DATA|ANY_FINDING|ALWAYS> <follow-up-agents>]");
+                out.println("openveyra manage flow import <name> <instance-uuid> <schedule.json>  (initially paused)");
                 out.println("openveyra manage flow pause|resume|remove <name>");
                 out.println("openveyra manage flow tick|watch <loopback-port> (prompts for local collector read token)");
                 return 0;
@@ -43,6 +44,13 @@ final class LocalFlowCommand {
                 case "list" -> {
                     if (args.length != 1) throw new IllegalArgumentException();
                     for (var plan : schedule.list()) describe(out, plan);
+                }
+                case "import" -> {
+                    if (args.length != 4) throw new IllegalArgumentException();
+                    UUID id = UUID.fromString(args[2]);
+                    if (!id.toString().equals(args[2])) throw new IllegalArgumentException();
+                    ScheduleTemplate.read(Path.of(args[3])).savePaused(schedule, args[1], id);
+                    out.println("Imported paused. Review with manage flow list before explicit resume.");
                 }
                 case "create" -> {
                     if (args.length != 6 && args.length != 8) throw new IllegalArgumentException();
