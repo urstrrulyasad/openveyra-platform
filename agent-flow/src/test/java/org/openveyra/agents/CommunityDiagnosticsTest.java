@@ -45,6 +45,27 @@ class CommunityDiagnosticsTest {
     }
 
     @Test
+    void parallelReadOnlyAgentsShareOneSnapshotAndRetainPlanOrder() {
+        var plan = CommunityDiagnostics.parsePlan("thread-analysis,gc-analysis,jvm-diagnostic,memory-analysis,spring-boot-diagnostic,database-diagnostic");
+        AtomicInteger reads = new AtomicInteger();
+        var result = CommunityDiagnostics.run(plan, ID, () -> {
+            reads.incrementAndGet();
+            return List.of(sample(2000, 300, 55, true), sample(1000, 100, 20, true));
+        }, true, () -> false, CommunityDiagnostics.Mode.PARALLEL);
+        assertEquals(1, reads.get());
+        assertTrue(result.succeeded());
+        assertTrue(result.auditIntegrityOk());
+        assertEquals("parallel", result.mode());
+        assertEquals(plan, result.reports().stream().map(CommunityDiagnostics.Report::agentId).toList());
+        assertEquals(6, result.steps().size());
+        assertEquals(20.0, result.reports().get(1).metrics().get("aggregateGcTimePct"));
+        assertThrows(IllegalArgumentException.class, () -> CommunityDiagnostics.parseMode("shell"));
+        assertThrows(SecurityException.class, () -> CommunityDiagnostics.run(plan, ID,
+                () -> { throw new AssertionError("stopped plan accessed tenant data"); }, true, () -> true,
+                CommunityDiagnostics.Mode.PARALLEL));
+    }
+
+    @Test
     void unavailableAndResetCountersAreNotReportedAsZeroOrHealthy() {
         var result = CommunityDiagnostics.run(CommunityDiagnostics.parsePlan("all"), ID,
                 () -> List.of(sample(1000, 100, 5, false), sample(2000, 300, 10, false)), true, () -> false);

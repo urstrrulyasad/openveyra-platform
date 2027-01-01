@@ -123,6 +123,18 @@ try{
  assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
  await page.getByText('aggregateGcTimePct',{exact:true}).waitFor();
  assert.equal(await page.getByText('Attention recommended',{exact:true}).count(),2);
+ await page.getByLabel('Execution mode').selectOption('parallel');
+ const parallelDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export workflow'}).click();
+ const parallelTemplate=JSON.parse(await readFile(await (await parallelDownload).path(),'utf8'));
+ assert.deepEqual(parallelTemplate,{schemaVersion:2,name:'Memory and GC',steps:['memory-analysis','gc-analysis'],mode:'parallel'});
+ await page.getByLabel('Execution mode').selectOption('sequential');
+ await page.getByLabel('Import workflow file').setInputFiles({name:'parallel.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(parallelTemplate))});
+ await page.waitForFunction(()=>document.getElementById('workflow-mode').value==='parallel');
+ await page.getByRole('button',{name:'Run diagnostic workflow'}).click();
+ await page.getByText(/Completed · Parallel · Advisory only/).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'memory-analysis',exact:true}).count(),1);
+ assert.equal(await page.getByRole('heading',{name:'gc-analysis',exact:true}).count(),1);
  const agentAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(agentAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'agent workflow WCAG automated checks');
  await page.setViewportSize({width:390,height:844});

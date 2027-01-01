@@ -112,3 +112,11 @@ test('archive viewer rejects inconsistent counts and claims of certified migrati
   {...inventoryReport,migrationAnalysis:{evaluated:true,agent:'java-migration',compatibilityCertified:true}},
  ])assert.throws(()=>decodeArchiveReport(JSON.stringify(v)));
 });
+
+
+test('parallel workflow templates are versioned and reject arbitrary execution modes',()=>{
+ const steps=['memory-analysis','gc-analysis'];
+ assert.deepEqual(decodeWorkflow(encodeWorkflow('Parallel review',steps,'parallel')),{schemaVersion:2,name:'Parallel review',steps,mode:'parallel'});
+ for(const mode of ['exec-shell','branch',null])
+  assert.throws(()=>decodeWorkflow(JSON.stringify({schemaVersion:2,name:'Invalid',steps,mode})));
+});
