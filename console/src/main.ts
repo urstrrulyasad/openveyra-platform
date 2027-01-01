@@ -369,10 +369,10 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  @if(ex.inventoryStatus==='VERIFIED'){
  <p>Revoked records excluded: {{ex.revokedCount}}.</p>
  @for(ext of ex.installedExtensions;track ext.id){
- <div><strong>{{ext.id}} {{ext.version}}</strong> · {{ext.publisher}}<p>Declared permissions: {{ext.declaredPermissions.join(', ')||'None'}}</p></div>
+ <div><strong>{{ext.id}} {{ext.version}}</strong> · {{ext.publisher}}<p>{{ext.artifactVerified===true?'File matched signed digest at startup':'Metadata only; no file verified'}}</p><p>Declared permissions: {{ext.declaredPermissions.join(', ')||'None'}}</p></div>
  }
  }
- <p class="muted">Read-only signed metadata. Extensions cannot execute through Studio. Inventory or revocation changes require a collector restart.</p>
+ <p class="muted">Read-only inventory. A matching file does not establish safety. Extensions cannot execute through Studio. Inventory or revocation changes require a collector restart.</p>
  } @else {<p class="muted">Exchange status unavailable.</p>}
  </section>
  }

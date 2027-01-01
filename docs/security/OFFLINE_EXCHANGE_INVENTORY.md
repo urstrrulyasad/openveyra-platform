@@ -1,6 +1,6 @@
 # Community offline Exchange inventory
 
-Community Studio exposes a read-only snapshot at `GET /api/v1/platform/exchange` (the existing read-access authentication applies). The collector loads local **signed metadata**, not executable packages, at startup. Nothing here imports binary payloads, grants capabilities, runs a skill, loads a plugin, invokes AI, accesses networks, or registers Enterprise/private catalogs. A signature authenticates the metadata from its configured publisher; it does not establish that an extension is safe. Wasm/OS plugin execution is not implemented by this inventory.
+Community Studio exposes a read-only snapshot at `GET /api/v1/platform/exchange` (the existing read-access authentication applies). The collector verifies local **signed metadata** and optional digest-bound files at startup, without loading executable packages. Nothing here imports binary payloads, grants capabilities, runs a skill, loads a plugin, invokes AI, accesses networks, or registers Enterprise/private catalogs. A signature authenticates the metadata from its configured publisher; it does not establish that an extension is safe. Wasm/OS plugin execution is not implemented by this inventory.
 
 ## Operator setup (local, offline)
 
@@ -23,7 +23,7 @@ The path must be absolute and canonical, with no symbolic links/aliases, with a 
 
 ## Signed JSON schema
 
-The file is a JSON array of up to 100 records, maximum 128 KiB, with exactly these fields:
+The file is a JSON array of up to 100 records, maximum 128 KiB, with the following required fields and only the optional digest described below:
 
 ```json
 [
@@ -64,6 +64,33 @@ System.out.println(Base64.getEncoder().encodeToString(signer.sign()));
 
 These statements run in JShell with the locally compiled `openveyra-agent-flow` and `openveyra-security-core` JARs on its classpath; the included `ExchangeInventoryTest` uses real ephemeral signatures without manual fixture generation.
 
+## Optional offline file verification
+
+For each record with a file, the publisher adds an eighth field, **artifactSha256**,
+the 64 lowercase hex characters of the SHA-256 of the exact opaque file.
+Use the eight-argument ExtensionPackage constructor with this digest after
+signatureBase64 when generating the unsigned record. Sign canonicalBytes()
+as above: it appends the two length-prefixed strings "artifact-sha256-v1" and
+the digest to the original canonical metadata. Changing or removing the
+digest invalidates that signature. For existing metadata-only signatures,
+omit the field entirely, not JSON null. Use a serializer that omits nulls.
+Older collectors reject the extra field; update the collector first.
+
+The operator places the file alongside inventory.json under the exact filename
+<digest>.bin with the same private ownership and permissions as the inventory.
+No URL, relative path or archive entry is accepted from a publisher. Each
+file must contain 1 byte to 4 MiB, with at most 16 MiB across active records
+(including repeated references). All metadata signatures are checked first.
+Revoked records remain excluded and their files need not be present. Missing,
+linked, oversized, empty, permission-invalid or mismatching active files
+invalidate the whole snapshot. Files are never unpacked, loaded or executed.
+
+The read-only response marks each active record with artifactVerified: true
+only for a matching file at startup. False or absent means metadata only.
+This is not malware screening, admission to execute, or a live file monitor.
+A publisher can still issue a metadata-only record; do not use inventory
+presence alone as proof of file integrity. Restart to refresh.
+
 ## Studio and API interpretation
 
 - `UNCONFIGURED`: no settings provided; count unavailable rather than zero.
@@ -71,4 +98,4 @@ These statements run in JShell with the locally compiled `openveyra-agent-flow` 
 - `VERIFIED`: startup snapshot verified. Its count may genuinely be zero. Each returned record contains only bounded ID, version, publisher, catalog, declared permissions and key ID. `revokedCount` counts excluded records, not global revocations.
 - Older collectors lack verification state; Studio renders inventory unavailable instead of assuming an empty verified list.
 
-`executionEnabled` is always false. No installation, enable, mutation, or quarantine operation is exposed. This local inventory is not an extension marketplace, binary-signing verification, VAPT, or native Windows qualification. Standard Java execution and essential security controls are unaffected if Exchange is unconfigured or invalid.
+`executionEnabled` is always false. No installation, enable, mutation, or quarantine operation is exposed. This local inventory is not an extension marketplace, OS code-signing verification, VAPT, or native Windows qualification. Standard Java execution and essential security controls are unaffected if Exchange is unconfigured or invalid.

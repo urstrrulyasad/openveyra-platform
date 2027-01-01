@@ -58,4 +58,19 @@ class ExchangeAndEnterpriseAgentsTest {
         return new ExchangeRegistry.ExtensionPackage(id, ver, "OpenVeyra", cat, perms, "k1",
                 Base64.getEncoder().encodeToString(sig.sign()));
     }
+    @Test void verifiedPermissionsStayImmutableAndCommunityUsesAnAllowlist() throws Exception {
+        var kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        var registry = new ExchangeRegistry(kp.getPublic());
+        var permissions = new java.util.HashSet<>(Set.of("READ_SBOM"));
+        registry.installSigned(sign(kp, "example.good", "1", "community", permissions));
+        permissions.add("OTHER");
+        var visible = registry.listInstalled().get(0).declaredPermissions();
+        assertEquals(Set.of("READ_SBOM"), visible);
+        assertThrows(UnsupportedOperationException.class, () -> visible.add("OTHER"));
+        for (String bad : Set.of("OTHER", "READ_SBOM,READ_TELEMETRY", " READ_SBOM")) {
+            var pkg = sign(kp, "example.bad", "1", "community", Set.of(bad));
+            assertThrows(SecurityException.class, () -> registry.installSigned(pkg));
+        }
+        assertEquals(1, registry.listInstalled().size());
+    }
 }

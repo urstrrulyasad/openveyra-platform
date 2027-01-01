@@ -30,13 +30,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Read-only startup snapshot. No package bytes, tool grants or runtime extension loading. */
+/** Read-only startup snapshot. No package loading, tool grants or runtime extension loading. */
 final class ExchangeInventory {
     private static final String FILE = "OPENVEYRA_EXCHANGE_INVENTORY_FILE";
     private static final String KEY_ID = "OPENVEYRA_EXCHANGE_TRUSTED_KEY_ID";
     private static final String KEY = "OPENVEYRA_EXCHANGE_TRUSTED_KEY_DER_BASE64";
     private static final String REVOKED = "OPENVEYRA_EXCHANGE_REVOKED_IDS";
     private static final int MAX_BYTES = 128 * 1024;
+    private static final int MAX_ARTIFACT = 4 * 1024 * 1024;
+    private static final int MAX_TOTAL = 16 * 1024 * 1024;
     private static final int MAX_EXTENSIONS = 100;
     private static final String ID_PATTERN = "[a-z0-9.-]{2,64}";
     // Inventory is advisory only; do not accept arbitrary strings or operational capabilities.
@@ -67,7 +69,8 @@ final class ExchangeInventory {
                     new X509EncodedKeySpec(Base64.getDecoder().decode(encodedKey)));
             Set<String> revoked = parseRevocations(revocations);
             ExchangeRegistry registry = new ExchangeRegistry(key);
-            JsonNode root = JSON.readTree(readPrivateFile(Path.of(file)));
+            Path inventory = Path.of(file);
+            JsonNode root = JSON.readTree(readPrivateFile(inventory, MAX_BYTES));
             if (root == null || !root.isArray() || root.size() > MAX_EXTENSIONS)
                 throw new SecurityException("Invalid Exchange inventory");
             Set<String> ids = new HashSet<>();
@@ -81,11 +84,24 @@ final class ExchangeInventory {
                 if (revoked.contains(pkg.id())) revokedCount++;
             }
             revoked.forEach(registry::revoke);
+            // Only after verifying all signatures and removing revoked IDs may
+            // the collector read opaque content-addressed siblings. Never load them.
+            int remaining = MAX_TOTAL;
+            for (var pkg : registry.listInstalled()) {
+                if (pkg.artifactSha256() == null) continue;
+                Path artifact = inventory.resolveSibling(pkg.artifactSha256() + ".bin");
+                byte[] bytes = readPrivateFile(artifact, Math.min(remaining, MAX_ARTIFACT));
+                if (bytes.length == 0 || !java.security.MessageDigest.isEqual(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
+                        java.util.HexFormat.of().parseHex(pkg.artifactSha256())))
+                    throw new SecurityException("Artifact verification failed");
+                remaining -= bytes.length;
+            }
             List<Map<String, Object>> entries = registry.listInstalled().stream()
                     .map(pkg -> Map.<String, Object>of("id", pkg.id(), "version", pkg.version(),
                             "publisher", pkg.publisher(), "catalog", pkg.catalog(),
                             "declaredPermissions", pkg.declaredPermissions().stream().sorted().toList(),
-                            "keyId", pkg.keyId())).toList();
+                            "keyId", pkg.keyId(), "artifactVerified", pkg.artifactSha256() != null)).toList();
             return status("VERIFIED", true, entries, revokedCount);
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             // No local paths, signatures, raw keys or malformed input in response/log.
@@ -112,7 +128,8 @@ final class ExchangeInventory {
     }
 
     private static ExchangeRegistry.ExtensionPackage parsePackage(JsonNode entry, String trustedKeyId) {
-        if (!entry.isObject() || entry.size() != FIELDS.size())
+        boolean bound = entry.has("artifactSha256");
+        if (!entry.isObject() || entry.size() != FIELDS.size() + (bound ? 1 : 0))
             throw new SecurityException("Invalid package fields");
         for (String field : FIELDS) {
             if (!entry.has(field)) throw new SecurityException("Missing package field");
@@ -136,7 +153,8 @@ final class ExchangeInventory {
                 throw new SecurityException("Invalid declared permission");
         }
         return new ExchangeRegistry.ExtensionPackage(id, version, publisher, catalog,
-                Set.copyOf(permissions), trustedKeyId, signature);
+                Set.copyOf(permissions), trustedKeyId, signature,
+                bound ? field(entry, "artifactSha256", "[a-f0-9]{64}") : null);
     }
 
     private static String field(JsonNode entry, String field, String regex) {
@@ -146,7 +164,7 @@ final class ExchangeInventory {
         return value.textValue();
     }
 
-    private static byte[] readPrivateFile(Path file) throws IOException {
+    private static byte[] readPrivateFile(Path file, int limit) throws IOException {
         if (!file.isAbsolute() || !file.equals(file.normalize())
                 || !file.equals(file.toRealPath()) || file.getParent() == null)
             throw new SecurityException("Invalid inventory path");
@@ -174,8 +192,8 @@ final class ExchangeInventory {
         }
         // Bounded read even if an operator accidentally replaces the file with a large one.
         try (var input = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] data = input.readNBytes(MAX_BYTES + 1);
-            if (data.length > MAX_BYTES) throw new SecurityException("Inventory too large");
+            byte[] data = input.readNBytes(limit + 1);
+            if (data.length > limit) throw new SecurityException("Inventory too large");
             return data;
         }
     }
@@ -209,6 +227,8 @@ final class ExchangeInventory {
                     || attributes.permissions().stream().anyMatch(p -> p.name().startsWith("GROUP_")
                             || p.name().startsWith("OTHERS_")))
                 throw new SecurityException("Inventory must be service-owner-only");
+            if (!directory && attributes.permissions().contains(PosixFilePermission.OWNER_EXECUTE))
+                throw new SecurityException("Executable file refused");
             if (!directory && ((Number) Files.getAttribute(path, "unix:nlink",
                     LinkOption.NOFOLLOW_LINKS)).longValue() != 1)
                 throw new SecurityException("Inventory must not be hard linked");
