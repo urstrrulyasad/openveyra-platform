@@ -74,6 +74,11 @@ test('Exchange verified inventory has bounded metadata and rejects ambiguous sta
  const verified={...base,installedExtensions:[extension]};
  assert.deepEqual(exchangeStatus(verified).installedExtensions,[extension]);
  assert.equal(exchangeStatus(verified).revokedCount,1);
+ for(const artifactVerified of [true,false]){
+  const item={...extension,artifactVerified};
+  assert.deepEqual(exchangeStatus({...base,installedExtensions:[item]}).installedExtensions,[item]);
+ }
+ assert.throws(()=>exchangeStatus({...base,installedExtensions:[{...extension,artifactVerified:'true'}]}));
  assert.equal(exchangeStatus({...base,inventoryStatus:'INVALID',installedExtensions:[],revokedCount:0}).revokedCount,null);
  assert.equal(exchangeStatus({...base,inventoryStatus:'UNCONFIGURED',configured:false,installedExtensions:[],revokedCount:0}).inventoryStatus,'UNCONFIGURED');
  for(const invalid of [

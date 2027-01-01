@@ -23,7 +23,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExchangeInventoryTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
     private static final String ID = "org.example.gc";
     private static final String FILE = "OPENVEYRA_EXCHANGE_INVENTORY_FILE";
     private static final String KEY_ID = "OPENVEYRA_EXCHANGE_TRUSTED_KEY_ID";
@@ -180,5 +181,65 @@ class ExchangeInventoryTest {
         var symlink = Files.createSymbolicLink(directory.resolve("alias.json"), file);
         invalid(config().withProperty(FILE, symlink.toString()));
         assertEquals("VERIFIED", controller(config()).exchangeStatus().get("inventoryStatus"));
+    }
+    private ExchangeRegistry.ExtensionPackage bound(String digest) throws Exception {
+        var pkg = new ExchangeRegistry.ExtensionPackage(ID, "1.2.3", "Example", "community",
+                Set.of("READ_SBOM"), "k1", "", digest);
+        var signer = Signature.getInstance("Ed25519");
+        signer.initSign(pair.getPrivate());
+        signer.update(pkg.canonicalBytes());
+        return new ExchangeRegistry.ExtensionPackage(pkg.id(), pkg.version(), pkg.publisher(), pkg.catalog(),
+                pkg.declaredPermissions(), pkg.keyId(), Base64.getEncoder().encodeToString(signer.sign()), digest);
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void requiresMatchingPrivateBytesAndDoesNotReadRevokedArtifacts() throws Exception {
+        provision();
+        byte[] opaque = {3,1,4,1,5};
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(opaque));
+        var record = bound(hash);
+        write(record);
+        invalid(config());
+        var revoked = controller(config().withProperty(REVOKED, ID)).exchangeStatus();
+        assertEquals("VERIFIED", revoked.get("inventoryStatus"));
+        assertEquals(1, revoked.get("revokedCount"));
+        Path artifact = directory.resolve(hash + ".bin");
+        Files.createFile(artifact, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.write(artifact, opaque);
+        var verified = controller(config()).exchangeStatus();
+        assertEquals("VERIFIED", verified.get("inventoryStatus"));
+        var first = (java.util.Map<?,?>)((List<?>)verified.get("installedExtensions")).get(0);
+        assertEquals(true, first.get("artifactVerified"));
+        assertFalse(JSON.writeValueAsString(verified).contains(hash));
+        Files.write(artifact, new byte[]{5,4,3,2,1});
+        invalid(config());
+        Files.write(artifact, opaque);
+        Files.setPosixFilePermissions(artifact, PosixFilePermissions.fromString("rwx------"));
+        invalid(config());
+        Files.setPosixFilePermissions(artifact, PosixFilePermissions.fromString("rw-------"));
+        Files.createLink(directory.resolve("other"), artifact);
+        invalid(config());
+        Files.delete(artifact);
+        Files.createSymbolicLink(artifact, directory.resolve("other"));
+        invalid(config());
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void refusesStrippedDigestOrOversizedMatchingFile() throws Exception {
+        provision();
+        byte[] oversized = new byte[4 * 1024 * 1024 + 1];
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(oversized));
+        var pkg = bound(hash);
+        write(new ExchangeRegistry.ExtensionPackage(pkg.id(), pkg.version(), pkg.publisher(), pkg.catalog(),
+                pkg.declaredPermissions(), pkg.keyId(), pkg.signatureBase64()));
+        invalid(config());
+        write(pkg);
+        Path artifact = directory.resolve(hash + ".bin");
+        Files.createFile(artifact, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.write(artifact, oversized);
+        invalid(config());
+        write(good());
+        var record = (java.util.Map<?,?>)((List<?>)controller(config()).exchangeStatus().get("installedExtensions")).get(0);
+        assertEquals(false, record.get("artifactVerified"));
     }
 }

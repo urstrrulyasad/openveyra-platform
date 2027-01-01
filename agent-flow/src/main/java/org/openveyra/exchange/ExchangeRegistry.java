@@ -27,12 +27,25 @@ public final class ExchangeRegistry {
             String catalog, // "community" or "enterprise-private"
             Set<String> declaredPermissions,
             String keyId,
-            String signatureBase64
+            String signatureBase64,
+            String artifactSha256
     ) {
+        public ExtensionPackage {
+            declaredPermissions = Set.copyOf(declaredPermissions);
+            if (artifactSha256 != null && !artifactSha256.matches("[a-f0-9]{64}"))
+                throw new IllegalArgumentException("Expected lowercase SHA-256");
+        }
+
+        public ExtensionPackage(String id, String version, String publisher, String catalog,
+                                Set<String> permissions, String keyId, String signatureBase64) {
+            this(id, version, publisher, catalog, permissions, keyId, signatureBase64, null);
+        }
+
         public byte[] canonicalBytes() {
             String perms = declaredPermissions.stream().sorted().reduce((a, b) -> a + "," + b).orElse("");
-            return (lp(id) + lp(version) + lp(publisher) + lp(catalog) + lp(perms) + lp(keyId))
-                    .getBytes(StandardCharsets.UTF_8);
+            String metadata = lp(id) + lp(version) + lp(publisher) + lp(catalog) + lp(perms) + lp(keyId);
+            if (artifactSha256 != null) metadata += lp("artifact-sha256-v1") + lp(artifactSha256);
+            return metadata.getBytes(StandardCharsets.UTF_8);
         }
 
         private static String lp(String s) {
@@ -62,7 +75,9 @@ public final class ExchangeRegistry {
             throw new SecurityException("Extension is revoked: " + pkg.id());
         }
         for (String perm : pkg.declaredPermissions()) {
-            if (SentinelEngine.FORBIDDEN_ACTIONS.contains(perm.trim().toUpperCase())) {
+            if (!perm.matches("[A-Z][A-Z0-9_]{0,63}") || SentinelEngine.FORBIDDEN_ACTIONS.contains(perm)
+                    || ("community".equals(pkg.catalog())
+                        && !Set.of("READ_TELEMETRY", "READ_SBOM", "PROPOSE_TUNING").contains(perm))) {
                 throw new SecurityException("Extension requests forbidden capability: " + perm);
             }
         }

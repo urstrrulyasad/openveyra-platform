@@ -10,7 +10,7 @@ export interface LicenseStatus {
  edition:string;enterpriseActive:boolean;standardJvmAllowed:boolean;essentialSecurityAllowed:boolean;auditReadAllowed:boolean;reason:string;
 }
 interface ExtensionMetadata {
- id:string;version:string;publisher:string;catalog:'community';declaredPermissions:string[];keyId:string;
+ id:string;version:string;publisher:string;catalog:'community';declaredPermissions:string[];keyId:string;artifactVerified?:boolean;
 }
 export interface ExchangeStatus {
  signedPackagesOnly:boolean;sentinelEnforcementMandatory:boolean;installedExtensions:ExtensionMetadata[];
@@ -74,7 +74,8 @@ export function exchangeStatus(raw:unknown):ExchangeStatus{
     ||declaredPermissions.some(p=>typeof p!=='string'||!['READ_TELEMETRY','READ_SBOM','PROPOSE_TUNING'].includes(p))
     ||new Set(declaredPermissions).size!==declaredPermissions.length)throw Error('Invalid extension metadata');
   ids.add(id);
-  return {id,version,publisher,catalog:'community',declaredPermissions,keyId};
+  const artifact='artifactVerified' in entry ? {artifactVerified:bool(entry,'artifactVerified')} : {};
+  return {id,version,publisher,catalog:'community',declaredPermissions,keyId,...artifact};
  });
  return {signedPackagesOnly,sentinelEnforcementMandatory,installedExtensions,inventoryStatus,revokedCount};
 }
