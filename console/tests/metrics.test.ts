@@ -349,3 +349,33 @@ test('local AI profile check instructions permit only catalog provider IDs and s
   assert.equal(providerChoice(bad),undefined);
  }
 });
+
+import {decodeUpdateRecovery,MAX_RECOVERY_REPORT_BYTES,recoveryGuidance,recoveryPhases} from '../src/update-recovery.ts';
+test('update recovery inspection preserves exact Java long sequences and all CLI recovery phases',()=>{
+ for(const phase of recoveryPhases){
+  const text='{"installedSequence":9223372036854775807,"phase":"'+phase+'","activationPerformed":false}\n';
+  assert.deepEqual(decodeUpdateRecovery(text),{installedSequence:'9223372036854775807',phase,activationPerformed:false});
+ }
+ assert.equal(decodeUpdateRecovery('{"phase":"CLEAR","activationPerformed":false,"installedSequence":0}').installedSequence,'0');
+ assert.equal(decodeUpdateRecovery('{"installedSequence":9007199254740993,"phase":"MANUAL_REVIEW","activationPerformed":false}').installedSequence,'9007199254740993');
+ assert.match(recoveryGuidance.CLEAR.description,/does not verify/);
+ assert.match(recoveryGuidance.CHECK_COMMITTED.steps.join(' '),/Do not downgrade/);
+ assert.match(recoveryGuidance.MANUAL_REVIEW.steps.join(' '),/Do not reset/);
+});
+test('update recovery refuses malformed, duplicate, oversized, unbounded or non-CLI reports',()=>{
+ const valid='{"installedSequence":7,"phase":"CLEAR","activationPerformed":false}';
+ for(const patch of [{activationPerformed:true},{activationPerformed:'false'},{phase:'UNKNOWN'},{phase:'CLEAR\n'},
+   {phase:[]},{installedSequence:'7'},{installedSequence:null},{installedSequence:-1},{installedSequence:1.5},
+   {phase:'RESTORE_PREVIOUS',installedSequence:0},{phase:'CHECK_COMMITTED',installedSequence:0},
+   {state:'/private/state'},{rawError:'secret'},{revokedKeyIds:[]}]){
+  assert.throws(()=>decodeUpdateRecovery(JSON.stringify({...JSON.parse(valid),...patch})));
+ }
+ for(const invalid of [valid.replace('{','{"phase":"CLEAR",'),valid.replace('"installedSequence":7','"installedSequence":7e0'),
+  valid.replace('"installedSequence":7','"installedSequence":7.0'),valid.replace('"installedSequence":7','"installedSequence":-0'),
+  valid.replace('"installedSequence":7','"installedSequence":9223372036854775808'),valid.replace('"installedSequence":7','"installedSequence":999999999999999999999'),
+  valid.replace('"phase"','"ph\\u0061se"'),valid.replace('"CLEAR"','"CLE\\u0041R"'),
+  valid.replace(',"activationPerformed":false',''),valid+'\nraw error',' '.repeat(MAX_RECOVERY_REPORT_BYTES)+valid,
+  '\uFEFF'+valid,'[]','null','{}']){
+  assert.throws(()=>decodeUpdateRecovery(invalid));
+ }
+});
