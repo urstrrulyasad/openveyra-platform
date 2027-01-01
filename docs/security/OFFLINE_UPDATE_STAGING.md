@@ -2,7 +2,8 @@
 
 Community Edition's optional management CLI can verify a detached Ed25519
 manifest against a separately trusted operator key and anti-rollback floor.
-This feature never downloads, extracts, executes, or installs an update.
+Verification and staging never download, extract, execute or install an update.
+The separate, explicit Linux administrator transaction is described below.
 
 **Trust setup is an operator responsibility.** Supply a trusted Ed25519
 X.509 SubjectPublicKeyInfo public key (DER or PEM), its expected key ID, and
@@ -70,7 +71,7 @@ Supply the actual independently known installed sequence, not a value from
 an untrusted candidate. Revocation is intentionally permanent; verify the
 key identifier before committing it. These are local OS-administrator
 operations, not remote network endpoints. There is no reset, un-revoke,
-automatic state advancement, or installer activation command.
+or automatic activation from the state commands.
 
 The parent must be an existing trusted local directory. Initialization
 creates an owner-only state and permanent sibling lock marker; it refuses
@@ -105,14 +106,49 @@ retain the marker and recover only from an independently trusted floor.
 Full power-loss durability, same-principal tamper resistance, and external
 OS administrator/key governance are separate qualification gates.
 
-## Remaining boundary
+## Explicit Debian upgrade and recovery (engineering preview)
 
-No production signing key is provisioned by this project. The local command
-does not enforce OS trust-file ACLs or resistant storage against the same
-OS principal; maintain the public key and monotonic state under a trusted
-administrator's control. The staging operation is deliberately separate
-from activation, so there is no active runtime rollback or committed
-sequence update. Key rotation ceremonies, interruption/power-loss durability,
-native installer activation, hardware-backed anti-rollback protection,
-TUF evaluation, and production signing/qualification are still separate
-release gates. Never install unsigned engineering previews into production.
+The Linux administrator command upgrades an existing amd64 OpenVeyra DEB of
+the same JDK major, **not** a first installation. This runs dpkg, including
+package maintainer scripts, as root. It is not a remote operation. Keep an
+independent management runtime and CLI outside the target installation.
+Back up and stop the service first, quiesce clients, and prevent other
+package managers, maintenance jobs and trust changes from running concurrently.
+Ensure independent recovery of user data; the transaction restores packages,
+not an application database.
+
+Use two administrator-controlled directories, each containing a signed
+manifest.txt and its exact owner-only payload.bin. The previous signed
+package must match the installed version and current positive sequence.
+Keep this original package from installation; staging normally refuses a
+sequence at or below the floor. Both signatures must still be valid under the
+same trusted key. Each versionLabel must equal the full dpkg Version and the
+new package version must increase. Use absolute canonical paths rooted in
+root-owned, non-group/world-writable directories. Never source trust material
+from the candidate. Unsigned development installers alone do not qualify.
+
+    openveyra update activate-deb 21 /root/ov/next /root/ov/prior /root/ov/release.der release-key-1 /root/ov/state --confirm-offline
+
+The protected lock covers both payload checks, package identity and current
+installation checks, replacement, verification and floor commit. Checks cover
+dpkg status/architecture/version and file verification, package properties,
+both Java executables and the management archive. This does **not** start a
+service or prove application readiness. After a successful commit, review
+the package and perform the normal service health and data checks.
+
+Exit 0 means committed; exit 3 means a failed candidate was replaced by
+the verified previous package. Exit 2 means refusal or an uncertain result:
+inspect package manager state and the protected sibling .state.pending
+marker (for a state filename of state). On interruption, first ensure no
+package operations or post-install scripts are still running. Resolve any
+dpkg lock or database issues through normal system administration. Keep the
+marker intact and invoke the same command with **recover-deb** instead of
+activate-deb. Use exactly the original package pair and trust material.
+Recovery either reinstalls the prior package at the unchanged sequence or
+checks the already committed version; it cannot lower the protected sequence.
+An expired or revoked recovery key needs independent operator intervention.
+Never use this to reset the floor. Recovery is not protection from disk
+failure or a hostile root user.
+
+The separate Windows installer transaction, hardware-backed state, production
+signing and power-loss qualification remain out of scope for this adapter.
