@@ -57,6 +57,21 @@ manifest-supplied trust key or silently falls back to checksum-only matching.
 
 The Java management-side store now supports explicit, one-time provisioning
 with `PersistentAntiRollbackStore.initialize(path, installedSequence)`.
+The installed management CLI exposes the same operations (use the
+version-specific command name on Linux):
+
+```sh
+openveyra update state init --state /trusted/local/update-state --installed-sequence 1
+openveyra update state status --state /trusted/local/update-state --json
+openveyra update state revoke --state /trusted/local/update-state --key-id retired-release-key
+```
+
+Supply the actual independently known installed sequence, not a value from
+an untrusted candidate. Revocation is intentionally permanent; verify the
+key identifier before committing it. These are local OS-administrator
+operations, not remote network endpoints. There is no reset, un-revoke,
+automatic state advancement, or installer activation command.
+
 The parent must be an existing trusted local directory. Initialization
 creates an owner-only state and permanent sibling lock marker; it refuses
 an existing state or marker. Ordinary construction now requires both files
