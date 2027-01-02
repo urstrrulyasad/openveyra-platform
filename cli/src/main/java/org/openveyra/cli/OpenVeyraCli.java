@@ -116,6 +116,7 @@ public final class OpenVeyraCli {
         out.println("  jdk list               List locally discovered application JDKs (metadata only)");
         out.println("  jdk verify-selection --sha256 <digest> [--project <dir>] [--root <trusted-dir>] [--json]");
         out.println("  jdk explain [--project <dir>] [--root <trusted-dir>] [--json]");
+        out.println("  jdk pin-installed <version> [--project <dir>] [--root <trusted-dir>]  Create a new project pin for one installed release");
         out.println("  jdk select-installed <version> [--root <trusted-dir>]  Require one discovered match");
         out.println("  jdk rollback-installed [--root <trusted-dir>]  Restore only an available selection");
         out.println("  jdk home [--project <dir>] [--root <trusted-dir>]  Resolve selected installed application JDK");
@@ -731,11 +732,14 @@ public final class OpenVeyraCli {
                 yield 0;
             }
             case "verify-selection" -> verifyJdkSelection(manager,args,out,err);
-            case "home", "run", "explain" -> {
+            case "home", "run", "explain", "pin-installed" -> {
+                boolean pinInstalled = sub.equals("pin-installed");
+                if (pinInstalled && args.length < 3)
+                    throw new IllegalArgumentException("Specify an installed JDK version");
                 Path project = Path.of(".");
                 Path root = null;
                 boolean projectSpecified = false, asJson = false;
-                int i = 2;
+                int i = pinInstalled ? 3 : 2;
                 for (; i < args.length && !args[i].equals("--"); i++) {
                     String flag = args[i];
                     if (sub.equals("explain") && flag.equals("--json") && !asJson) { asJson = true; continue; }
@@ -748,6 +752,12 @@ public final class OpenVeyraCli {
                     else throw new IllegalArgumentException("Unknown or duplicate JDK option");
                 }
                 List<Path> roots = root == null ? JdkManager.defaultSearchRoots() : List.of(root);
+                if (pinInstalled) {
+                    if (i != args.length) throw new IllegalArgumentException("Unexpected pin-installed arguments");
+                    String version = manager.pinInstalled(project, args[2], roots);
+                    out.println("Pinned project to application JDK " + version);
+                    yield 0;
+                }
                 if (sub.equals("explain")) {
                     if (i != args.length) throw new IllegalArgumentException("Unexpected explain arguments");
                     var info = manager.explain(project, roots);
