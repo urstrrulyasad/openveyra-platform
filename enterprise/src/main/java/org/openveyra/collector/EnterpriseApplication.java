@@ -423,7 +423,13 @@ final class JdbcFleetStore implements FleetStore {
                                     metric(payload, "gcCollections"), metric(payload, "gcCollectionTimeMs"),
                                     metric(payload, "processCpuTimeNs"));
                             long schemaVersion = metric(payload, "schemaVersion");
-                            if (schemaVersion == 3 || schemaVersion == 4) {
+                            long base = Collector.baseSchema(schemaVersion);
+                            if (schemaVersion > 4) {
+                                Map<String, Long> gauges = new HashMap<>();
+                                for (String field : Collector.HIKARI_FIELDS) gauges.put(field, metric(payload, field));
+                                aggregate.addHikari(gauges);
+                            }
+                            if (base == 3 || base == 4) {
                                 Map<String, Long> memory = new HashMap<>();
                                 for (String field : Collector.MEMORY_FIELDS) memory.put(field, metric(payload, field));
                                 aggregate.addMemory(memory);

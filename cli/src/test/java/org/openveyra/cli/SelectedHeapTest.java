@@ -65,6 +65,17 @@ class SelectedHeapTest {
             assertEquals(new HeapDiagnosticCommand.Sample(80,100,now), sample);
             assertArrayEquals(new char[credential.length],credential);
             assertEquals(1,calls.get());
+            String extended = target.replace("\"schemaVersion\":1",
+                    "\"schemaVersion\":5,\"hikariPools\":1,\"hikariActive\":1,\"hikariIdle\":0,\"hikariWaiting\":2");
+            body.set("{\"instances\":[" + extended + "]}");
+            assertEquals(sample,HeapDiagnosticCommand.sample(args,()->TOKEN.toCharArray()));
+            for (String invalid : List.of(extended.replace("Pools\":1","Pools\":0"),
+                    extended.replace("schemaVersion\":5","schemaVersion\":9"),
+                    extended.replace("schemaVersion\":5","schemaVersion\":1"))) {
+                body.set("{\"instances\":[" + invalid + "]}");
+                assertThrows(IOException.class,()->HeapDiagnosticCommand.sample(args,()->TOKEN.toCharArray()));
+            }
+            body.set("{\"instances\":[" + target + "]}");
             // This development checkout has no installed boundary. A valid
             // collector response must not produce an unconfined result.
             var output = new ByteArrayOutputStream();

@@ -242,4 +242,58 @@ class EnterpriseH2Test {
         assertFalse(limiter.permitAt("beta", 10L));  // global cap = 4 reached
         assertTrue(limiter.permitAt("alpha", 11L));  // resets next second
     }
+
+    @Test
+    void strictHikariSchemasRoundTripAndRetainMemoryAndOperationBlocks() {
+        long now = System.currentTimeMillis();
+        String base = sample(UUID.randomUUID().toString(), now).json().replaceFirst(",\"receivedAtEpochMs\":[0-9]+", "");
+        String fields = ",\"hikariPools\":2,\"hikariActive\":7,\"hikariIdle\":1,\"hikariWaiting\":3";
+        for (int version = 5; version <= 8; version++) {
+            var input = new StringBuilder(base.substring(0,base.length()-1)
+                    .replace("\"schemaVersion\":1", "\"schemaVersion\":" + version));
+            if (version >= 7) for (String key : Collector.MEMORY_FIELDS)
+                input.append(",\"").append(key).append("\":0");
+            if (version == 6 || version == 8)
+                for (String op : java.util.List.of("http","jdbc","pool","kafkaPublish","kafkaConsume"))
+                    for (String key : java.util.List.of("Count","Errors","TotalMicros","MaxMicros",
+                            "Le1ms","Le10ms","Le100ms","Le1000ms","Over1000ms"))
+                        input.append(",\"").append(op).append(key).append("\":0");
+            String json = input + fields + "}";
+            var parsed = Collector.parse(json,now);
+            assertEquals(json, parsed.json().replaceFirst(",\"receivedAtEpochMs\":[0-9]+", ""));
+            for (String invalid : java.util.List.of(input + "}", json.replace("Pools\":2","Pools\":65"),
+                    json.replace("Pools\":2","Pools\":0"),json.replace("Idle\":1","Idle\":-1"),
+                    json.replace("Active\":7","Active\":1000001"),json.replace("Waiting\":3","Waiting\":1.2"),
+                    json.replace("Waiting\":3","Name\":3"),
+                    json.replace("schemaVersion\":"+version, "schemaVersion\":"+(version-4)),
+                    json.replace("schemaVersion\":"+version, "schemaVersion\":9")))
+                assertThrows(IllegalArgumentException.class, () -> Collector.parse(invalid,now));
+        }
+    }
+
+    @Test
+    void poolGaugesAreTenantScopedAndNeverCarriedForward() {
+        JdbcDataSource ds = h2(temp.resolve("hikari"));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        JdbcFleetStore store = new JdbcFleetStore(new JdbcTemplate(ds), false, 60_000L, 10, 10, 100);
+        long now = System.currentTimeMillis();
+        String id = UUID.randomUUID().toString();
+        String baseline = sample(id, now).json().replaceFirst(",\"receivedAtEpochMs\":[0-9]+", "")
+                .replace("\"schemaVersion\":1", "\"schemaVersion\":5");
+        String v5 = baseline.substring(0, baseline.length()-1)
+                + ",\"hikariPools\":2,\"hikariActive\":7,\"hikariIdle\":0,\"hikariWaiting\":3}";
+        assertTrue(store.save("alpha", Collector.parse(v5, now-2)));
+        assertTrue(store.save("alpha", Collector.parse(v5.replace(id, UUID.randomUUID().toString()), now-1)));
+        assertTrue(store.save("beta", sample(id,now)));
+        assertTrue(store.snapshot("alpha").contains("\"hikariActive\":7"));
+        String scrape = store.prometheus("alpha");
+        assertTrue(scrape.contains("openveyra_fleet_hikari_reporting_instances 2\n"));
+        assertTrue(scrape.contains("openveyra_fleet_hikari_active_connections 14\n"));
+        assertTrue(scrape.contains("openveyra_fleet_hikari_waiting_threads 6\n"));
+        assertTrue(scrape.contains("openveyra_fleet_hikari_idle_connections 0\n"));
+        assertFalse(scrape.contains(id));
+        assertFalse(store.prometheus("beta").contains("hikari_waiting_threads"));
+        assertTrue(store.save("alpha", sample(id, now)));
+        assertTrue(store.prometheus("alpha").contains("openveyra_fleet_hikari_waiting_threads 3\n"));
+    }
 }

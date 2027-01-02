@@ -280,12 +280,30 @@ public final class CommunityDiagnostics {
                     attention = rate >= 5;
                     advice.add(attention ? "Review application-side operation failures before making configuration changes."
                             : "Lifetime aggregate counters do not identify routes, queries, causes or individual request latency.");
-                } else advice.add("Enable the supported opt-in operation telemetry and collect observed operations first.");
+                }
+                if (prefix.equals("jdbc") && hasHikari(sample)) {
+                    for (String key : List.of("hikariPools", "hikariActive", "hikariIdle", "hikariWaiting"))
+                        m.put(key, sample.value(key));
+                    boolean waiting = sample.value("hikariWaiting") > 0;
+                    attention |= waiting;
+                    available = true;
+                    advice.add(waiting ? "Threads were waiting for a connection. Compare repeated samples and acquisition durations before resizing pools."
+                            : "No connection waiters in this sample; this does not establish JDBC latency or capacity.");
+                }
+                if (!available) advice.add("Enable the supported opt-in operation telemetry and collect observed operations first.");
             }
             default -> throw new IllegalArgumentException("Unknown telemetry agent");
         }
         return new Report(agent, !available ? Status.INSUFFICIENT_DATA : attention ? Status.ATTENTION : Status.OBSERVED,
                 m, advice);
+    }
+
+    private static boolean hasHikari(Sample sample) {
+        if (sample.value("schemaVersion") < 5 || sample.value("schemaVersion") > 8
+                || sample.value("hikariPools") < 1 || sample.value("hikariPools") > 64) return false;
+        for (String key : List.of("hikariActive", "hikariIdle", "hikariWaiting"))
+            if (sample.value(key) < 0 || sample.value(key) > 1_000_000) return false;
+        return true;
     }
 
     private static boolean monotonic(Sample s, Sample p, String... fields) {

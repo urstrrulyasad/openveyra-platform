@@ -5,6 +5,7 @@ export interface Sample {
   nonHeapUsedBytes?:number; nonHeapCommittedBytes?:number; nonHeapMaxBytes?:number;
   metaspaceUsedBytes?:number; metaspaceCommittedBytes?:number; metaspaceMaxBytes?:number;
   directBufferUsedBytes?:number; directBufferCapacityBytes?:number; directBufferCount?:number;
+  hikariPools?:number; hikariActive?:number; hikariIdle?:number; hikariWaiting?:number;
 }
 const operationPrefixes = ['http','jdbc','pool','kafkaPublish','kafkaConsume'] as const;
 const operationLabels = ['HTTP','JDBC','Connection acquisition','Kafka publish','Kafka consume'] as const;
@@ -20,8 +21,11 @@ function validOperations(m:Record<string,unknown>):boolean {
     return remaining===0&&errors<=count&&max<=total&&max<=86400000000&&(count!==0||total===0);
   });
 }
+export function hasOperationMetrics(sample:Sample):boolean {
+  return [2,4,6,8].includes(sample.schemaVersion);
+}
 export function operationRows(sample:Sample):OperationRow[] {
-  if(sample.schemaVersion!==2&&sample.schemaVersion!==4)return [];
+  if(!hasOperationMetrics(sample))return [];
   const m=sample as unknown as Record<string,number>;
   if(!validOperations(m))return [];
   return operationPrefixes.map((prefix,i)=>{
@@ -46,12 +50,33 @@ function validMemory(m:Record<string,unknown>):boolean {
   });
 }
 export interface MemoryRow {label:string; used:string; committed:string; maximum:string}
+export function hasMemoryMetrics(sample:Sample):boolean {
+  return [3,4,7,8].includes(sample.schemaVersion);
+}
 export function memoryRows(sample:Sample):MemoryRow[] {
-  if((sample.schemaVersion!==3&&sample.schemaVersion!==4)||!validMemory(sample as unknown as Record<string,unknown>))return [];
+  if(!hasMemoryMetrics(sample)||!validMemory(sample as unknown as Record<string,unknown>))return [];
   return [
     {label:'Non-heap',used:mib(sample.nonHeapUsedBytes??-1),committed:mib(sample.nonHeapCommittedBytes??-1),maximum:mib(sample.nonHeapMaxBytes??-1)},
     {label:'Metaspace',used:mib(sample.metaspaceUsedBytes??-1),committed:mib(sample.metaspaceCommittedBytes??-1),maximum:mib(sample.metaspaceMaxBytes??-1)},
   ];
+}
+const hikariFields=['hikariPools','hikariActive','hikariIdle','hikariWaiting'] as const;
+function validHikari(m:Record<string,unknown>):boolean {
+  return hikariFields.every(k=>typeof m[k]==='number'&&Number.isSafeInteger(m[k])&&
+    Number(m[k])>=(k==='hikariPools'?1:0)&&Number(m[k])<=(k==='hikariPools'?64:1000000));
+}
+export interface HikariGauges {pools:number;active:number;idle:number;waiting:number}
+/** Current observation across participating pools only, never aggregate history. */
+export function hikariGauges(sample:Sample):HikariGauges|null {
+  if(![5,6,7,8].includes(sample.schemaVersion)||!validHikari(sample as unknown as Record<string,unknown>))return null;
+  return {pools:sample.hikariPools!,active:sample.hikariActive!,idle:sample.hikariIdle!,waiting:sample.hikariWaiting!};
+}
+function validSchema(m:Record<string,unknown>):boolean {
+  const version=m['schemaVersion'];
+  if(typeof version!=='number'||!Number.isInteger(version)||version<1||version>8)return false;
+  if(version<=4?hikariFields.some(k=>k in m):!validHikari(m))return false;
+  const base=version>4?version-4:version;
+  return (base!==2&&base!==4||validOperations(m))&&(base!==3&&base!==4||validMemory(m));
 }
 export interface Instance {latest:Sample; history:Sample[]}
 export interface Alert {signal:string;detail:string}
@@ -74,7 +99,7 @@ export function validateFleet(raw:unknown):Instance[] {
   const valid=(v:unknown):v is Sample=>{
     if(!v||typeof v!=='object')return false;
     const m=v as Record<string,unknown>;
-    return typeof m['instanceId']==='string'&&/^[0-9a-f-]{36}$/.test(m['instanceId'])&&(m['schemaVersion']===1||(m['schemaVersion']===2&&validOperations(m))||(m['schemaVersion']===3&&validMemory(m))||(m['schemaVersion']===4&&validMemory(m)&&validOperations(m)))&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&Number(m['heapUsedBytes'])>=0&&Number(m['heapCommittedBytes'])>=Number(m['heapUsedBytes']);
+    return typeof m['instanceId']==='string'&&/^[0-9a-f-]{36}$/.test(m['instanceId'])&&validSchema(m)&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&Number(m['heapUsedBytes'])>=0&&Number(m['heapCommittedBytes'])>=Number(m['heapUsedBytes']);
   };
   for(const v of raw.instances){if(!v||!valid(v.latest)||!Array.isArray(v.history)||v.history.length>60||!v.history.every((m:unknown)=>valid(m)&&m.instanceId===v.latest.instanceId))throw Error('Invalid telemetry response');}
   return raw.instances as Instance[];
