@@ -424,3 +424,18 @@ not correct rankings or proof of why fallback happened. A timeout, policy
 refusal and unsupported response can produce the same receipt. Neither
 independent execution nor accuracy, unsupported-output handling, latency,
 memory or model safety is certified. Keep separate experimental evidence.
+
+#### Review the comparison in Studio
+
+After a successful `compare-evaluations ... --json` command, save only the
+redacted summary output to a private UTF-8 JSON file. Connect to Studio as a
+reader, open **AI Providers → Local AI review → Compare declared local AI
+evaluations**, and select the comparison JSON (up to 4 KiB). Do not select
+the template, profile, model or raw evaluations. The browser checks the
+summary's format and consistency, not its provenance. The three scenarios
+and six slots per side appear in their original template order. Differences
+in declared provider, runtime or settings make model-only attribution
+unreliable. Provider fallback and unavailable receipt are separate statuses;
+the cause of a fallback is not in this report. The browser makes no provider
+request, stores no report and clears the selection on clear, tab change or
+disconnect. Nothing is executed or authorized.

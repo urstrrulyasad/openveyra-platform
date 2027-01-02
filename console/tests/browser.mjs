@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtempSync,readdirSync,rmSync} from 'node:fs';
+import {mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
@@ -38,7 +38,7 @@ try{
   const result=await fetch(root+'/api/v1/metrics',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+ingest},body:JSON.stringify({schemaVersion:1,instanceId:id,timestampEpochMs:Date.now(),uptimeMs:n*20000,heapUsedBytes:90*1048576,heapCommittedBytes:95*1048576,heapMaxBytes:100*1048576,liveThreads:7,gcCollections:n,gcCollectionTimeMs:n*3000,processCpuTimeNs:n*100})});
   assert.equal(result.status,204);
  }
- browser=await chromium.launch({headless:true});const page=await browser.newPage();
+ browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});const page=await browser.newPage();
  const loadedAssets=new Set();
  page.on('request',req=>{
   if(req.url().startsWith(root+'/console/'))loadedAssets.add(new URL(req.url()).pathname.split('/').pop());
@@ -386,6 +386,52 @@ try{
  assert.equal(await localAi.getByRole('heading',{name:'Reported external budget denial'}).count(),0);
  await localAi.getByRole('button',{name:'Clear triage report'}).click();await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
  await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
+ // Real local management command with synthetic declared evaluation slots. No model starts.
+ const evaluationRoot=mkdtempSync(resolve(tmpdir(),'ov-studio-evaluation-'));
+ let actualEvaluation;
+ try{
+  const evaluateCli=(args)=>execFileSync('java',['-Duser.home='+evaluationRoot,'-jar',
+   resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar'),'--openveyra-local-ai',...args,'--json'],
+   {env:{...process.env,OPENVEYRA_BANKING_MODE:'true',OPENVEYRA_AI_KILL_SWITCH:'false'},timeout:30000,maxBuffer:16384});
+  const left=JSON.parse(evaluateCli(['evaluation-template'])),right=structuredClone(left);
+  Object.assign(left,{provider:'ollama',modelSha256:'a'.repeat(64),runtimeSha256:'c'.repeat(64),settingsSha256:'d'.repeat(64)});
+  Object.assign(right,{provider:'llama-cpp',modelSha256:'b'.repeat(64),runtimeSha256:'c'.repeat(64),settingsSha256:'e'.repeat(64)});
+  const receipt=(mode,orderedSignals)=>({schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals});
+  left.cases[0].runs=[receipt('MODEL_ORDERED',left.cases[0].expected),'UNAVAILABLE'];
+  right.cases[0].runs=[receipt('PROVIDER_FALLBACK',right.cases[0].input),'UNTESTED'];
+  const a=resolve(evaluationRoot,'left.json'),b=resolve(evaluationRoot,'right.json');
+  writeFileSync(a,JSON.stringify(left));writeFileSync(b,JSON.stringify(right));
+  actualEvaluation=evaluateCli(['compare-evaluations',a,b]);
+  assert.deepEqual(readdirSync(evaluationRoot).sort(),['left.json','right.json']);
+ }finally{rmSync(evaluationRoot,{recursive:true,force:true});}
+ const evaluationFile=localAi.getByLabel('Evaluation comparison JSON (up to 4 KiB)');
+ const evaluationSummary=localAi.getByRole('heading',{name:'Declared evaluation comparison'});
+ const importEvaluation=(body=actualEvaluation)=>evaluationFile.setInputFiles({name:'synthetic-summary.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await importEvaluation();await evaluationSummary.waitFor();
+ await localAi.getByText(/Declared conditions differ/).waitFor();
+ await localAi.getByText(/unsupported output, timeout and policy denial cannot be distinguished/).waitFor();
+ assert.match(await localAi.getByRole('list',{name:'left scenario outcomes'}).textContent(),/Expected order; Run 2 · Unavailable receipt/);
+ assert.match(await localAi.getByRole('list',{name:'right scenario outcomes'}).textContent(),/Provider fallback; Run 2 · Untested/);
+ assert.equal(await evaluationFile.inputValue(),'');
+ await localAi.getByRole('button',{name:'Clear evaluation comparison'}).click();
+ await evaluationSummary.waitFor({state:'detached'});
+ await importEvaluation(actualEvaluation.toString().replace('"DECLARED_ONLY"','"private-evaluation-secret"'));
+ await localAi.getByText(/Evaluation comparison refused/).waitFor();assert.equal(await evaluationSummary.count(),0);
+ assert.equal(await localAi.getByText('private-evaluation-secret',{exact:true}).count(),0);
+ await importEvaluation(Buffer.alloc(4097,32));await localAi.getByText(/Evaluation comparison refused/).waitFor();
+ await evaluationFile.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishEvaluationRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },actualEvaluation.toString());
+ await localAi.getByText(/Reading evaluation comparison/).waitFor();
+ await localAi.getByRole('button',{name:'Clear local AI selection'}).click();
+ await evaluationFile.evaluate(async input=>{input.finishEvaluationRead();delete input.finishEvaluationRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await evaluationSummary.count(),0);
+ await importEvaluation();await evaluationSummary.waitFor();
+ await localAi.getByRole('checkbox',{name:'High GC activity',exact:true}).check();
+ await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  const profilePicker=localAi.getByLabel('Local CLI profile provider');
  await profilePicker.selectOption('ollama');
  const backupCommand=localAi.getByRole('region',{name:'Profile backup command'});
@@ -400,7 +446,7 @@ try{
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea:not(#ai-triage-paste)').count(),0);
- assert.equal(await localAi.locator('input[type=file]').count(),4);
+ assert.equal(await localAi.locator('input[type=file]').count(),5);
  await profilePicker.selectOption('ollama');
  await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();
  const statusFile=localAi.getByLabel('Profile status JSON (up to 1 KiB)');
@@ -504,6 +550,7 @@ try{
  await statusAdvice.waitFor({state:'detached'});
  await checkReport.waitFor({state:'detached'});
  await reportedOrder.waitFor({state:'detached'});
+ await evaluationSummary.waitFor({state:'detached'});await importEvaluation();await evaluationSummary.waitFor();
  await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  await loadAiUsage();
  await aiSummary.waitFor();
@@ -517,9 +564,10 @@ try{
  assert.equal(await profilePicker.inputValue(),'');
  assert.equal(await aiSummary.count(),0);
  await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
+ assert.equal(await evaluationSummary.count(),0);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!url.includes('private-triage-secret')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!url.includes('private-triage-secret')&&!url.includes('private-evaluation-secret')&&!url.includes('synthetic-summary')&&!url.includes('openveyra-ai-evaluation-comparison')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
@@ -1143,6 +1191,7 @@ try{
  await loadAiUsage();
  await aiSummary.waitFor();
  await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
+ await importEvaluation();await evaluationSummary.waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await localAi.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -1153,6 +1202,7 @@ try{
  assert.equal(await profilePicker.inputValue(),'');
  assert.equal(await aiSummary.count(),0);
  await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
+ assert.equal(await evaluationSummary.count(),0);
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');
