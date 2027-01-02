@@ -38,14 +38,14 @@ class SignedActivationTest {
     private static class Fixture implements PersistentAntiRollbackStore.OfflineInstaller {
         int checks, installs, restores;
         boolean apply = true, restore = true, interrupt;
-        public void preflight() { checks++; }
+        public void preflight() throws IOException { checks++; }
         public boolean applyAndCheck() throws IOException {
             installs++;
             if (interrupt) throw new IOException("test interruption");
             return apply;
         }
-        public boolean restoreAndCheck() { restores++; return restore; }
-        public boolean committedVersionPresent() { return apply; }
+        public boolean restoreAndCheck() throws IOException { restores++; return restore; }
+        public boolean committedVersionPresent() throws IOException { return apply; }
     }
 
     @Test void requiresCurrentPairAndCommitsOnlyAfterInstallerSuccess() throws Exception {
@@ -76,6 +76,100 @@ class SignedActivationTest {
         assertEquals(0, fixture.checks + fixture.installs + fixture.restores);
         assertFalse(db.recoveryRequired());
         assertEquals(1, db.currentSequence());
+    }
+
+    @Test void alteredPayloadAfterPreflightNeverStartsInstallerOrCreatesJournal() throws Exception {
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var before = item(1);
+        var after = item(2);
+        for (SignedPackage altered : java.util.List.of(before, after)) {
+            byte[] original = Files.readAllBytes(altered.payload());
+            Fixture fixture = new Fixture() {
+                @Override public void preflight() throws IOException {
+                    super.preflight();
+                    Files.writeString(altered.payload(), "changed after package verification");
+                }
+            };
+            assertThrows(SecurityException.class,
+                    () -> db.installSignedPair(after, before, pair.getPublic(), NOW, fixture, false));
+            assertEquals(1, fixture.checks);
+            assertEquals(0, fixture.installs + fixture.restores);
+            assertFalse(db.recoveryRequired());
+            assertEquals(1, db.currentSequence());
+            Files.write(altered.payload(), original);
+        }
+    }
+
+    @Test void alteredCandidateAfterInstallKeepsPriorFloorAndOriginalJournal() throws Exception {
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var before = item(1);
+        var after = item(2);
+        Fixture fixture = new Fixture() {
+            @Override public boolean applyAndCheck() throws IOException {
+                boolean ok = super.applyAndCheck();
+                Files.writeString(after.payload(), "changed after installer success");
+                return ok;
+            }
+        };
+        assertThrows(SecurityException.class,
+                () -> db.installSignedPair(after, before, pair.getPublic(), NOW, fixture, false));
+        assertEquals(1, fixture.installs);
+        assertEquals(0, fixture.restores);
+        assertEquals(1, db.currentSequence());
+        assertTrue(db.recoveryRequired());
+        byte[] journal = Files.readAllBytes(root.resolve(".state.pending"));
+
+        // A recovery of the prior version still requires only the prior payload,
+        // not a healthy candidate that may legitimately have become unavailable.
+        Fixture uncertain = new Fixture() {
+            @Override public boolean restoreAndCheck() throws IOException {
+                boolean ok = super.restoreAndCheck();
+                Files.writeString(before.payload(), "changed after restore check");
+                return ok;
+            }
+        };
+        byte[] prior = Files.readAllBytes(before.payload());
+        assertThrows(SecurityException.class,
+                () -> db.installSignedPair(after, before, pair.getPublic(), NOW, uncertain, true));
+        assertEquals(1, db.currentSequence());
+        assertArrayEquals(journal, Files.readAllBytes(root.resolve(".state.pending")));
+        Files.write(before.payload(), prior);
+        assertEquals(Outcome.RESTORED, db.installSignedPair(after, before, pair.getPublic(), NOW, new Fixture(), true));
+        assertFalse(db.recoveryRequired());
+    }
+
+    @Test void alteredCommittedPayloadAfterProbeKeepsCommittedFloorAndJournal() throws Exception {
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var before = item(1);
+        var after = item(2);
+        Fixture capture = new Fixture() {
+            @Override public boolean applyAndCheck() throws IOException {
+                super.applyAndCheck();
+                throw new IOException("synthetic interrupted install");
+            }
+        };
+        assertThrows(IOException.class, () -> db.installSignedPair(after, before, pair.getPublic(), NOW, capture, false));
+        Path pending = root.resolve(".state.pending");
+        byte[] journal = Files.readAllBytes(pending);
+        assertEquals(Outcome.RESTORED, db.installSignedPair(after, before, pair.getPublic(), NOW, new Fixture(), true));
+        assertEquals(Outcome.COMMITTED, db.installSignedPair(after, before, pair.getPublic(), NOW, new Fixture(), false));
+        Files.write(pending, journal);
+        FileVaultStore.restrictOwnerOnly(pending);
+        byte[] candidate = Files.readAllBytes(after.payload());
+        Files.delete(before.payload()); // committed confirmation does not require the prior file
+        Fixture probe = new Fixture() {
+            @Override public boolean committedVersionPresent() throws IOException {
+                Files.writeString(after.payload(), "changed after committed probe");
+                return true;
+            }
+        };
+        assertThrows(SecurityException.class,
+                () -> db.installSignedPair(after, before, pair.getPublic(), NOW, probe, true));
+        assertEquals(2, db.currentSequence());
+        assertArrayEquals(journal, Files.readAllBytes(pending));
+        Files.write(after.payload(), candidate);
+        assertEquals(Outcome.COMMITTED, db.installSignedPair(after, before, pair.getPublic(), NOW, new Fixture(), true));
+        assertFalse(db.recoveryRequired());
     }
 
     @Test void failedCheckRollsBackAndInterruptedTransactionMustRecoverBeforeRetry() throws Exception {
