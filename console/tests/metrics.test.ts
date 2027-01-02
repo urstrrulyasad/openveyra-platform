@@ -579,3 +579,21 @@ test('CLI tuning review distinguishes advisory outcomes; rejects inconsistent an
  for(const invalid of [input+' '.repeat(MAX_TUNING_REVIEW_BYTES),input.replace('"pairs":3','"pairs":3,"pairs":3'),input.replace('"pairs":3','"pairs":3e0')])
   assert.throws(()=>decodeTuningReview(invalid));
 });
+
+import {scheduleTarget,scheduleCommands,MAX_SCHEDULE_TARGET_AGE_MS} from '../src/schedule-maintenance.ts';
+test('schedule maintenance prepares only separate literal commands for an explicitly current local JVM',()=>{
+ const now=2000000,endpoint={protocol:'http:',hostname:'127.0.0.1',port:'18021'};
+ const latest={...sample,receivedAtEpochMs:now},vm={latest,history:[latest]};
+ const target=scheduleTarget([vm],latest.instanceId,endpoint,now);
+ const old='00000000-0000-0000-0000-000000000099';
+ assert.deepEqual(scheduleCommands('my-watch',old,target),['pause my-watch','list','rebind my-watch '+old+' '+latest.instanceId,'list','resume my-watch'].map(s=>'openveyra manage flow '+s));
+ for(const name of ['', 'x;whoami','two words','a'.repeat(41),'name\n','$(echo x)'])assert.equal(scheduleCommands(name,old,target),null);
+ for(const previous of [latest.instanceId,old+'\n','ABCDEF00-0000-0000-0000-000000000099','bad-id'])assert.equal(scheduleCommands('my-watch',previous,target),null);
+ for(const unsafe of [{...endpoint,hostname:'localhost'},{...endpoint,protocol:'https:'},{...endpoint,port:''},{...endpoint,port:'00080'}])
+  assert.equal(scheduleTarget([vm],latest.instanceId,unsafe,now),null);
+ for(const fleet of [[],[vm,vm],[{latest,history:[]}],[{latest,history:[latest,latest]}],[{latest,history:[{...latest,instanceId:old}]}]])
+  assert.equal(scheduleTarget(fleet,latest.instanceId,endpoint,now),null);
+ assert.equal(scheduleTarget([vm],latest.instanceId,endpoint,now-1),null);
+ assert.equal(scheduleTarget([vm],latest.instanceId,endpoint,now+MAX_SCHEDULE_TARGET_AGE_MS+1),null);
+ assert(scheduleTarget([vm],latest.instanceId,endpoint,now+MAX_SCHEDULE_TARGET_AGE_MS));
+});

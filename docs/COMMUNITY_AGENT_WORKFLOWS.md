@@ -171,3 +171,16 @@ to the intended application. Review the new binding before running
 due. A running watcher can then pick it up; otherwise use tick or watch.
 To correct a mistake, keep the plan paused and repeat rebind using the
 currently stored ID as OLD_UUID. No template can change an existing binding.
+
+Studio Fleet also offers **Local schedule maintenance** on a selected JVM.
+Use its recent local telemetry to prepare this same operator checklist.
+Enter the exact name and previous UUID from your private CLI schedule list,
+then select **Prepare schedule handoff**. Review and execute the separate
+pause, list, rebind, list and optional resume commands yourself in the
+schedule owner's OS account. The browser checks canonical inputs and a
+unique local replacement with a retained sample no older than 15 minutes;
+it cannot read your local schedules or verify the previous binding. Commands
+disappear if the selected JVM changes, telemetry becomes unavailable or
+stale, or you leave Fleet or disconnect. No commands, credentials, or
+schedule state are sent by the browser. Use your version-specific installed
+launcher where applicable (for example, openveyra-21 on Debian).
