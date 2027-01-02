@@ -401,7 +401,7 @@ timeouts or policy refusals as correct rankings.
 ### Compare retained local-model runs without contacting a provider
 
 Use the installed management CLI in the account holding your **private
-evaluation files**. These two commands do not open a profile, start a
+evaluation files**. The template and comparison commands do not open a profile, start a
 model, or send data. The AI kill switch applies.
 
 ```sh
@@ -446,6 +446,47 @@ refusal and unsupported response can produce the same receipt. Neither
 independent execution nor accuracy, unsupported-output handling, latency,
 memory or model safety is certified. Keep separate experimental evidence.
 
+#### Compare repeat suites of the same declared model (optional)
+
+The distinct-model comparison above remains required for the two-model
+evaluation requirement. To review repeatability of a single **declared**
+model across two separately retained suites (including before/after runtime
+or settings changes), use the explicit opt-in command:
+
+    openveyra manage ai compare-evaluations /private/left.json /private/right.json --same-model --json
+
+Use the same lowercase declared model digest in both complete v1 templates.
+The command refuses different digests or the same physical file, including
+hard links. Two separate files can still be copies; never copy a run or
+make up a receipt. Use this review only alongside independently retained
+experimental evidence. Matching digest declarations do not verify a model
+artifact or establish actual identity. Different declared provider/runtime/
+settings make causal attribution unreliable. This command does not invoke,
+authenticate or qualify any model.
+
+The output preserves the existing redacted six-slot summary per side and
+declared condition equality indicators. Its separate kind
+`openveyra-ai-evaluation-repeat-comparison` adds `sameDeclaredModel: true`
+and `pairedSlots`, three pairs in the original scenario/run order. The
+latter compares corresponding slots only (not timestamps or synchronized
+executions):
+
+- IDENTICAL_MODEL_ORDER: both valid model receipts report exactly the same
+  ordered signal codes, including multiplicity; both may be wrong.
+- DIFFERENT_MODEL_ORDER: both report valid model orders but the sequences differ.
+- LEFT_MODEL_ONLY or RIGHT_MODEL_ONLY: only that side reports a valid
+  model order; neither a match nor a mismatch.
+- BOTH_FALLBACK: both report original-order fallback, not valid rankings.
+- NO_MODEL_ORDER: neither reports a valid model order and they are not both
+  fallback; consult the retained side outcomes to distinguish unavailable,
+  untested and fallback.
+
+No declaration digests, model names, raw input, orders, credentials or
+private paths are emitted. The original distinct-model comparison kind and
+behavior remain unchanged. Both summaries use DECLARED_ONLY evidence; even
+identical slot orders do not establish reproducibility, measured model accuracy,
+performance, safety or qualification.
+
 #### Review the comparison in Studio
 
 After a successful `compare-evaluations ... --json` command, save only the
@@ -453,7 +494,12 @@ redacted summary output to a private UTF-8 JSON file. Connect to Studio as a
 reader, open **AI Providers → Local AI review → Compare declared local AI
 evaluations**, and select the comparison JSON (up to 4 KiB). Do not select
 the template, profile, model or raw evaluations. The browser checks the
-summary's format and consistency, not its provenance. The three scenarios
+summary's format and consistency, not its provenance. For the optional same-model repeat summary,
+it checks that each paired-slot classification is consistent with the
+reported side outcomes, and that the aggregate within-file identical-pair
+counts are feasible with the reported cross-file matches and mismatches.
+It shows paired counts and slots without reconstructing hidden orders. It cannot verify
+the underlying orders or independence of the runs. The three scenarios
 and six slots per side appear in their original template order. Differences
 in declared provider, runtime or settings make model-only attribution
 unreliable. Provider fallback and unavailable receipt are separate statuses;

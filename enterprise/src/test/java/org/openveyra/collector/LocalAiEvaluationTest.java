@@ -97,6 +97,73 @@ class LocalAiEvaluationTest {
         assertEquals(1, result.at("/right/doubleFallbackPairs").intValue());
     }
 
+    private static JsonNode declaredReceipt(String mode, JsonNode order) {
+        var report = JSON.createObjectNode().put("schemaVersion",1)
+                .put("kind","openveyra-ai-triage").put("mode",mode);
+        report.set("orderedSignals",order);
+        return report;
+    }
+
+    @Test void comparesCorrespondingSlotsForSameDeclaredModelWithoutClaimingQualification() throws Exception {
+        ObjectNode a = fixture("a"), b = fixture("a").put("runtimeSha256","e".repeat(64));
+        var left = (ArrayNode) a.at("/cases/0/runs");
+        var right = (ArrayNode) b.at("/cases/0/runs");
+        // Equal OTHER_ORDER receipts still disagree with the fixed rubric.
+        left.set(0,declaredReceipt("MODEL_ORDERED",a.at("/cases/0/input")));
+        right.set(0,declaredReceipt("MODEL_ORDERED",b.at("/cases/0/input")));
+        left.set(1,declaredReceipt("MODEL_ORDERED",a.at("/cases/0/input")));
+        right.set(1,declaredReceipt("MODEL_ORDERED",JSON.valueToTree(List.of("heap_pressure","deadlock","high_gc","heap_pressure"))));
+        ((ArrayNode)a.at("/cases/1/runs")).set(0,declaredReceipt("MODEL_ORDERED",a.at("/cases/1/expected")));
+        ((ArrayNode)b.at("/cases/1/runs")).set(0,JSON.getNodeFactory().textNode("UNAVAILABLE"));
+        ((ArrayNode)b.at("/cases/1/runs")).set(1,declaredReceipt("MODEL_ORDERED",b.at("/cases/1/expected")));
+        ((ArrayNode)a.at("/cases/2/runs")).set(0,declaredReceipt("PROVIDER_FALLBACK",a.at("/cases/2/input")));
+        ((ArrayNode)b.at("/cases/2/runs")).set(0,declaredReceipt("PROVIDER_FALLBACK",b.at("/cases/2/input")));
+        ((ArrayNode)a.at("/cases/2/runs")).set(1,JSON.getNodeFactory().textNode("UNAVAILABLE"));
+        Path leftFile = Files.writeString(root.resolve("left"),a.toString()), rightFile = Files.writeString(root.resolve("right"),b.toString());
+        run(2,Map.of(),"compare-evaluations",leftFile.toString(),rightFile.toString(),"--json");
+        JsonNode result = JSON.readTree(run(0,Map.of(),"compare-evaluations",leftFile.toString(),rightFile.toString(),"--same-model","--json"));
+        assertEquals(11,result.size());
+        assertEquals("openveyra-ai-evaluation-repeat-comparison",result.path("kind").asText());
+        assertEquals("DECLARED_ONLY",result.path("evidence").asText());
+        assertTrue(result.path("sameDeclaredModel").booleanValue());
+        assertFalse(result.path("sameDeclaredRuntime").booleanValue());
+        assertTrue(result.path("sameDeclaredSettings").booleanValue());
+        assertEquals(JSON.valueToTree(List.of(List.of("IDENTICAL_MODEL_ORDER","DIFFERENT_MODEL_ORDER"),
+                List.of("LEFT_MODEL_ONLY","RIGHT_MODEL_ONLY"),List.of("BOTH_FALLBACK","NO_MODEL_ORDER"))),result.get("pairedSlots"));
+        assertEquals("OTHER_ORDER",result.at("/left/outcomes/0/0").asText());
+        assertEquals("OTHER_ORDER",result.at("/right/outcomes/0/1").asText());
+        assertEquals(a.toString(),Files.readString(leftFile));
+        assertEquals(b.toString(),Files.readString(rightFile));
+        assertFalse(result.has("modelSha256"));
+        assertFalse(result.has("runtimeSha256"));
+        assertFalse(result.has("settingsSha256"));
+    }
+
+    @Test void repeatModeRejectsOtherModelsSamePhysicalFileAndMalformedReceipts() throws Exception {
+        Path a = Files.writeString(root.resolve("left"),fixture("a").toString());
+        Path b = Files.writeString(root.resolve("right"),fixture("b").toString());
+        run(2,Map.of(),"compare-evaluations",a.toString(),b.toString(),"--same-model","--json");
+        run(2,Map.of(),"compare-evaluations",a.toString(),a.toString(),"--same-model","--json");
+        try {
+            Path alias = Files.createLink(root.resolve("hardlink"),a);
+            run(2,Map.of(),"compare-evaluations",a.toString(),alias.toString(),"--same-model","--json");
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) {
+            // Same-path refusal above still applies where hard links are unavailable.
+        }
+        ObjectNode same = fixture("a");
+        ((ArrayNode)same.at("/cases/0/runs")).set(0,declaredReceipt("OFFLINE_RULES",same.at("/cases/0/expected")));
+        Files.writeString(b,same.toString());
+        run(2,Map.of(),"compare-evaluations",a.toString(),b.toString(),"--same-model","--json");
+        Files.writeString(b,fixture("a").toString());
+        run(2,Map.of("OPENVEYRA_AI_KILL_SWITCH","true"),"compare-evaluations",a.toString(),b.toString(),"--same-model","--json");
+        run(2,Map.of(),"compare-evaluations",a.toString(),b.toString(),"--json","--same-model");
+        // Two distinct files may contain identical declarations; the report
+        // cannot prove independent executions, and untested slots are not matches.
+        JsonNode result=JSON.readTree(run(0,Map.of(),"compare-evaluations",a.toString(),b.toString(),"--same-model","--json"));
+        for(JsonNode pair:result.path("pairedSlots"))for(JsonNode slot:pair)
+            assertEquals("NO_MODEL_ORDER",slot.asText());
+    }
+
     @Test void rejectsAmbiguousFilesProvenanceAndAlteredRubrics() throws Exception {
         String a = fixture("a").toString(), b = fixture("b").toString();
         for (String invalid : List.of(a, b + "{}", b.replaceFirst("\\{", "{\"kind\":\"private-reply\","),

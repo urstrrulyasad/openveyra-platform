@@ -430,7 +430,7 @@ try{
  await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  // Real local management command with synthetic declared evaluation slots. No model starts.
  const evaluationRoot=mkdtempSync(resolve(tmpdir(),'ov-studio-evaluation-'));
- let actualEvaluation,caseInputs;
+ let actualEvaluation,actualRepeatedEvaluation,caseInputs;
  try{
   const evaluateCli=(args)=>execFileSync('java',['-Duser.home='+evaluationRoot,'-jar',
    resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar'),'--openveyra-local-ai',...args,'--json'],
@@ -445,6 +445,21 @@ try{
   const a=resolve(evaluationRoot,'left.json'),b=resolve(evaluationRoot,'right.json');
   writeFileSync(a,JSON.stringify(left));writeFileSync(b,JSON.stringify(right));
   actualEvaluation=evaluateCli(['compare-evaluations',a,b]);
+  // Same declared model across separate evaluation files. These are synthetic
+  // order receipts only, not model qualification or independent live runs.
+  right.modelSha256=left.modelSha256;right.provider=left.provider;right.runtimeSha256='f'.repeat(64);
+  left.cases[0].runs=[receipt('MODEL_ORDERED',left.cases[0].input),receipt('MODEL_ORDERED',left.cases[0].input)];
+  right.cases[0].runs=[receipt('MODEL_ORDERED',right.cases[0].input),receipt('MODEL_ORDERED',['heap_pressure','deadlock','high_gc','heap_pressure'])];
+  left.cases[1].runs=[receipt('MODEL_ORDERED',left.cases[1].expected),'UNTESTED'];
+  right.cases[1].runs=['UNAVAILABLE',receipt('MODEL_ORDERED',right.cases[1].expected)];
+  left.cases[2].runs=[receipt('PROVIDER_FALLBACK',left.cases[2].input),'UNAVAILABLE'];
+  right.cases[2].runs=[receipt('PROVIDER_FALLBACK',right.cases[2].input),'UNTESTED'];
+  writeFileSync(a,JSON.stringify(left));writeFileSync(b,JSON.stringify(right));
+  actualRepeatedEvaluation=evaluateCli(['compare-evaluations',a,b,'--same-model']);
+  const repeat=JSON.parse(actualRepeatedEvaluation);
+  assert.deepEqual(repeat.pairedSlots,[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY'],['BOTH_FALLBACK','NO_MODEL_ORDER']]);
+  assert.equal(repeat.sameDeclaredModel,true);assert.equal(repeat.sameDeclaredRuntime,false);
+  assert(!actualRepeatedEvaluation.toString().includes('a'.repeat(64)));
   assert.deepEqual(readdirSync(evaluationRoot).sort(),['left.json','right.json']);
  }finally{rmSync(evaluationRoot,{recursive:true,force:true});}
  const evaluationProvider=localAi.getByLabel('Local evaluation CLI provider');
@@ -485,6 +500,32 @@ try{
  assert.match(await localAi.getByRole('list',{name:'left scenario outcomes'}).textContent(),/Expected order; Run 2 · Unavailable receipt/);
  assert.match(await localAi.getByRole('list',{name:'right scenario outcomes'}).textContent(),/Provider fallback; Run 2 · Untested/);
  assert.equal(await evaluationFile.inputValue(),'');
+ const sameModelHeading=localAi.getByRole('heading',{name:'Same declared model · repeat comparison'});
+ const pairedOutcomes=localAi.getByRole('list',{name:'Paired scenario outcomes'});
+ await localAi.getByRole('region',{name:'Evaluation comparison commands'}).getByText('openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --same-model --json',{exact:true}).waitFor();
+ assert.equal(await pairedOutcomes.count(),0);
+ await importEvaluation(actualRepeatedEvaluation);await sameModelHeading.waitFor();
+ assert.deepEqual(await pairedOutcomes.locator('li').allTextContents(),[
+  'Scenario 1: Run 1 · Identical reported model order; Run 2 · Different reported model order',
+  'Scenario 2: Run 1 · Only left reported a model order; Run 2 · Only right reported a model order',
+  'Scenario 3: Run 1 · Both reported fallback; Run 2 · Neither reported a model order'
+ ]);
+ await localAi.getByText(/cannot verify independent files, actual model identity/).waitFor();
+ await localAi.getByText(/Declared conditions differ/).waitFor();
+ assert.equal(await localAi.getByText('a'.repeat(64),{exact:true}).count(),0);
+ for(const mode of ['clipboard','beforeinput','input']){
+  await pasteEvaluation(actualRepeatedEvaluation.toString(),mode);await sameModelHeading.waitFor();
+  assert.equal(await evaluationPaste.inputValue(),'');
+ }
+ const forged=JSON.parse(actualRepeatedEvaluation);forged.pairedSlots[2][0]='IDENTICAL_MODEL_ORDER';
+ await importEvaluation(JSON.stringify(forged));await localAi.getByText(/Evaluation comparison refused/).waitFor();
+ assert.equal(await pairedOutcomes.count(),0);
+ // The actual repeated receipt has one cross-match and one cross-mismatch
+ // in scenario 1. Both within-file pairs cannot simultaneously be identical.
+ const forgedTotals=JSON.parse(actualRepeatedEvaluation);forgedTotals.right.identicalModelPairs=1;
+ await importEvaluation(JSON.stringify(forgedTotals));await localAi.getByText(/Evaluation comparison refused/).waitFor();
+ assert.equal(await pairedOutcomes.count(),0);
+ await importEvaluation();await evaluationSummary.waitFor();assert.equal(await sameModelHeading.count(),0);
  for(const mode of ['clipboard','beforeinput','input']){
   await localAi.getByRole('button',{name:'Clear evaluation comparison'}).click();
   await evaluationSummary.waitFor({state:'detached'});

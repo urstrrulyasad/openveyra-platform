@@ -14,7 +14,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.LinkedHashMap;
 
 /** Scores declared, redacted triage receipts. No provider access or claim of provenance. */
 final class LocalAiEvaluation {
@@ -50,16 +50,59 @@ final class LocalAiEvaluation {
             }
             return JSON.writeValueAsString(template);
         }
-        require(args.length == 4 && "compare-evaluations".equals(args[0]) && "--json".equals(args[3]));
-        JsonNode left = read(Path.of(args[1])), right = read(Path.of(args[2]));
-        require(!left.get("modelSha256").equals(right.get("modelSha256")));
-        return JSON.writeValueAsString(Map.of(
-                "schemaVersion", 1, "kind", "openveyra-ai-evaluation-comparison",
-                "evidence", "DECLARED_ONLY", "fallbackCause", "NOT_OBSERVED",
-                "sameDeclaredProvider", left.get("provider").equals(right.get("provider")),
-                "sameDeclaredRuntime", left.get("runtimeSha256").equals(right.get("runtimeSha256")),
-                "sameDeclaredSettings", left.get("settingsSha256").equals(right.get("settingsSha256")),
-                "left", score(left), "right", score(right)));
+        boolean repeat = args.length == 5 && "--same-model".equals(args[3]) && "--json".equals(args[4]);
+        require("compare-evaluations".equals(args[0]) &&
+                (repeat || args.length == 4 && "--json".equals(args[3])));
+        Path leftPath = Path.of(args[1]), rightPath = Path.of(args[2]);
+        JsonNode left = read(leftPath), right = read(rightPath);
+        boolean sameModel = left.get("modelSha256").equals(right.get("modelSha256"));
+        require(sameModel == repeat);
+        // Avoid comparing one file to itself (including hard links). Two
+        // different files can still be copies; this is not proof of independent runs.
+        if (repeat) require(!Files.isSameFile(leftPath,rightPath));
+        Score leftScore = score(left), rightScore = score(right);
+        var comparison = new LinkedHashMap<String,Object>();
+        comparison.put("schemaVersion",1);
+        comparison.put("kind",repeat ? "openveyra-ai-evaluation-repeat-comparison" : "openveyra-ai-evaluation-comparison");
+        comparison.put("evidence","DECLARED_ONLY");
+        comparison.put("fallbackCause","NOT_OBSERVED");
+        comparison.put("sameDeclaredProvider",left.get("provider").equals(right.get("provider")));
+        comparison.put("sameDeclaredRuntime",left.get("runtimeSha256").equals(right.get("runtimeSha256")));
+        comparison.put("sameDeclaredSettings",left.get("settingsSha256").equals(right.get("settingsSha256")));
+        comparison.put("left",leftScore);
+        comparison.put("right",rightScore);
+        if (repeat) {
+            comparison.put("sameDeclaredModel",true);
+            comparison.put("pairedSlots",pairedSlots(left,right,leftScore,rightScore));
+        }
+        return JSON.writeValueAsString(comparison);
+    }
+
+    private static boolean modelOrder(String outcome) {
+        return "EXACT".equals(outcome) || "OTHER_ORDER".equals(outcome);
+    }
+
+    /** Compare corresponding scenario/run positions, not claimed provenance.
+     * Only a validated MODEL_ORDERED receipt supplies a comparable order. */
+    private static List<List<String>> pairedSlots(JsonNode left, JsonNode right, Score leftScore, Score rightScore) {
+        var slots = new ArrayList<List<String>>();
+        for (int scenario = 0; scenario < SUITE.size(); scenario++) {
+            var pair = new ArrayList<String>();
+            for (int run = 0; run < 2; run++) {
+                String a = leftScore.outcomes().get(scenario).get(run);
+                String b = rightScore.outcomes().get(scenario).get(run);
+                if (modelOrder(a) && modelOrder(b)) {
+                    var leftOrder = left.get("cases").get(scenario).get("runs").get(run).get("orderedSignals");
+                    var rightOrder = right.get("cases").get(scenario).get("runs").get(run).get("orderedSignals");
+                    pair.add(leftOrder.equals(rightOrder) ? "IDENTICAL_MODEL_ORDER" : "DIFFERENT_MODEL_ORDER");
+                } else if (modelOrder(a)) pair.add("LEFT_MODEL_ONLY");
+                else if (modelOrder(b)) pair.add("RIGHT_MODEL_ONLY");
+                else if ("FALLBACK".equals(a) && "FALLBACK".equals(b)) pair.add("BOTH_FALLBACK");
+                else pair.add("NO_MODEL_ORDER");
+            }
+            slots.add(pair);
+        }
+        return slots;
     }
 
     private static JsonNode read(Path path) throws IOException {
