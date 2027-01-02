@@ -93,6 +93,7 @@ public final class OpenVeyraCli {
         out.println("  optimize --compare <experiment.json> [--json]   Review paired measurements; no changes");
         out.println("  update prepare-bundle|confirm-bundle|confirm-bundle-rollback <major> <key-id> --confirm-offline");
         out.println("         Windows admin: record or reconcile an external EXE operation; never runs the installer");
+        out.println("  update inspect-deb <major> <next> <prior> <public-key> <key-id> <state> [--json]");
         out.println("  update inspect-msi <major> <key-id> [--json]     Read-only direct MSI recovery guidance");
         out.println("  update inspect-bundle <major> <key-id> [--json]  Read-only Windows EXE recovery guidance");
         out.println("  update verify-installed-bundle <major> <key-id> [--json]  Windows admin, read only");
@@ -531,6 +532,7 @@ public final class OpenVeyraCli {
             return BundleEvidence.run(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && "verify-pair".equals(args[1]))
             return OfflineUpdateCommand.verifyPair(args, out, err, java.time.Clock.systemUTC());
+        if (args.length > 1 && "inspect-deb".equals(args[1])) return DebUpdateCommand.inspect(args, out, err);
         if (args.length > 1 && ("activate-deb".equals(args[1]) || "recover-deb".equals(args[1])))
             return DebUpdateCommand.run(args, out, err);
         if (args.length > 1 && "bundle-status".equals(args[1]))

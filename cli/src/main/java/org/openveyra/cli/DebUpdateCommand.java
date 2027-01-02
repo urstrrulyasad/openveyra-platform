@@ -2,6 +2,8 @@ package org.openveyra.cli;
 
 import org.openveyra.security.PersistentAntiRollbackStore;
 import org.openveyra.security.PersistentAntiRollbackStore.SignedPackage;
+import org.openveyra.security.PersistentAntiRollbackStore.NativeRecoveryStep;
+import org.openveyra.security.PersistentAntiRollbackStore.RecoveryPhase;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -56,6 +58,78 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             err.println("Package transaction refused or interrupted. Check stopped service, protected inputs, installed version and pending marker before retrying.");
             return 2;
         }
+    }
+
+    static int inspect(String[] args, PrintStream out, PrintStream err) {
+        if (!(args.length == 8 || args.length == 9 && "--json".equals(args[8]))
+                || !"update".equals(args[0]) || !"inspect-deb".equals(args[1])
+                || !args[2].matches("8|11|17|21|25") || !args[6].matches("[A-Za-z0-9_.-]{1,64}")
+                || !"Linux".equals(System.getProperty("os.name"))) {
+            err.println("Expected Linux offline DEB inspection arguments and optional --json.");
+            return 2;
+        }
+        try {
+            requireRoot();
+            var next = stage(args[3],args[6]);
+            var prior = stage(args[4],args[6]);
+            Path keyPath = trusted(Path.of(args[5]));
+            Path state = trusted(Path.of(args[7]));
+            trusted(state.resolveSibling("." + state.getFileName() + ".lock"));
+            trusted(state.resolveSibling("." + state.getFileName() + ".pending"));
+            var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyPath,4096));
+            var store = new PersistentAntiRollbackStore(state);
+            var adapter = new DebUpdateCommand(args[2],next,prior);
+            var step = store.inspectNativeRecovery(next,prior,key,Clock.systemUTC(),adapter::inspectRecovery);
+            if (args.length == 9) out.println("{\"jdkMajor\":" + args[2] + ",\"nextAction\":\"" + step
+                    + "\",\"activationPerformed\":false}");
+            else out.println("DEB recovery observation: " + step + ". No package or state changed.");
+            return out.checkError() ? 2 : 0;
+        } catch (Exception denied) {
+            err.println("DEB recovery inspection refused. Keep both packages and protected state; review manually.");
+            return 2;
+        }
+    }
+
+    /** Adapter restricted to read-only probes. In particular there is no package
+     * install, repair, service-control or state-change capability in this interface. */
+    interface Inspection {
+        void requireOffline() throws IOException;
+        void checkPackage(SignedPackage item) throws IOException;
+        void requireVersionOrder() throws IOException;
+        boolean installed(SignedPackage item) throws IOException;
+    }
+
+    private NativeRecoveryStep inspectRecovery(RecoveryPhase phase) throws IOException {
+        return inspectRecovery(phase,next,prior,new Inspection() {
+            public void requireOffline() throws IOException { LinuxServiceState.requireOffline(major); }
+            public void checkPackage(SignedPackage item) throws IOException {
+                DebUpdateCommand.this.checkPackage(item);
+                if (!collectorHash(item).matches("[a-f0-9]{64}"))
+                    throw new SecurityException("Missing package collector digest");
+            }
+            public void requireVersionOrder() throws IOException { DebUpdateCommand.this.requireVersionOrder(); }
+            public boolean installed(SignedPackage item) throws IOException { return DebUpdateCommand.this.installed(item) != null; }
+        });
+    }
+
+    static NativeRecoveryStep inspectRecovery(RecoveryPhase phase, SignedPackage next, SignedPackage prior,
+                                               Inspection inspection) throws IOException {
+        if (phase != RecoveryPhase.RESTORE_PREVIOUS && phase != RecoveryPhase.CHECK_COMMITTED)
+            throw new SecurityException("Pending native recovery required");
+        inspection.requireOffline();
+        inspection.checkPackage(next);
+        inspection.checkPackage(prior);
+        inspection.requireVersionOrder();
+        boolean nextInstalled = inspection.installed(next), priorInstalled = inspection.installed(prior);
+        inspection.requireOffline();
+        // Do not advise an automatic downgrade of an uncommitted candidate,
+        // absent or partially configured installation. Existing explicit recovery
+        // remains available after independent operator review.
+        if (phase == RecoveryPhase.RESTORE_PREVIOUS && priorInstalled && !nextInstalled)
+            return NativeRecoveryStep.REINSTALL_PREVIOUS;
+        if (phase == RecoveryPhase.CHECK_COMMITTED && nextInstalled && !priorInstalled)
+            return NativeRecoveryStep.CONFIRM_COMMITTED;
+        throw new SecurityException("Uncertain installed package");
     }
 
     private static Path trusted(Path path) throws IOException {
@@ -156,9 +230,14 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         checkPackage(next);
         checkPackage(prior);
         previousLayout = installed(prior);
-        if (previousLayout == null || !collectorHash(next).matches("[a-f0-9]{64}")
-                || waitFor(command("/usr/bin/dpkg", "--compare-versions",
-                next.manifest().versionLabel(), "gt", prior.manifest().versionLabel()).start(), 10) != 0)
+        if (previousLayout == null || !collectorHash(next).matches("[a-f0-9]{64}"))
+            throw new SecurityException("Unexpected version");
+        requireVersionOrder();
+    }
+
+    private void requireVersionOrder() throws IOException {
+        if (waitFor(command("/usr/bin/dpkg", "--compare-versions",
+                next.manifest().versionLabel(), "gt", prior.manifest().versionLabel()).start(),10) != 0)
             throw new SecurityException("Unexpected version");
     }
 
