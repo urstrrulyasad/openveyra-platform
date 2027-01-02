@@ -1036,6 +1036,32 @@ test('failed provider receipt can prepare distinct fixed offline signals without
  assert.equal(fallbackOfflineSelection({mode:'PROVIDER_FALLBACK',orderedSignals:['deadlock;unexpected' as never]}),null);
 });
 
+import {profilePassphrasePlan,passphraseReviewReady} from '../src/local-ai.ts';
+test('loopback passphrase handoff requires explicit detailed present metadata and the selected verification scope',()=>{
+ for(const provider of ['ollama','lm-studio','llama-cpp']){
+  assert.deepEqual(profilePassphrasePlan(provider),[
+   'openveyra manage ai status '+provider+' --directory-state --json',
+   'openveyra manage ai backup '+provider+' --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',
+   'openveyra manage ai check '+provider+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',
+   'openveyra manage ai change-passphrase '+provider,
+   'openveyra manage ai check '+provider+' --json'
+  ]);
+  const present=recoveryStatus('PRESENT_UNVERIFIED',provider,'PRESENT');
+  assert(passphraseReviewReady(provider,present,recoveryCheck('ACTIVE',provider),'ACTIVE'));
+  assert(passphraseReviewReady(provider,present,recoveryCheck('BACKUP',provider),'BACKUP'));
+  assert(!passphraseReviewReady(provider,present,recoveryCheck('ACTIVE',provider),'BACKUP'));
+  assert(!passphraseReviewReady(provider,present,null,'ACTIVE'));
+ }
+ for(const state of ['ABSENT','INCOMPLETE','BUSY_OR_INTERRUPTED'])
+  assert(!passphraseReviewReady('ollama',recoveryStatus(state),recoveryCheck('ACTIVE'),'ACTIVE'));
+ const older=decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state:'PRESENT_UNVERIFIED',guidance:'discard'}),'ollama');
+ assert(!passphraseReviewReady('ollama',older,recoveryCheck('ACTIVE'),'ACTIVE'));
+ for(const provider of ['openai','ollama;command','null',null]){
+  assert.equal(profilePassphrasePlan(provider),null);
+  assert(!passphraseReviewReady(provider,recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('ACTIVE'),'ACTIVE'));
+ }
+});
+
 import {compareNativeRecovery,nativeComparisonCopy} from '../src/native-inspection.ts';
 test('native comparison checks only reported phase and action, not exact sequence, host or JDK identity',()=>{
  for(const phase of ['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','LEGACY_NATIVE','MANUAL_REVIEW'] as const){
