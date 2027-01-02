@@ -107,6 +107,39 @@ authentication and integrity but do not establish that the independently
 intended snapshot was selected. Older snapshots can still be used with a
 separately trusted record of their authenticated identifier.
 
+## Review local recovery receipts in Studio
+
+The backup, verify, check, restore and upgrade-copy commands accept an
+optional final `--json` flag (after any other options). Keep stdin and stdout
+attached to a private interactive terminal so Java's hidden credential prompts
+remain available. Do not redirect or pipe stdout: the command refuses when
+its Java console is unavailable. After a successful operation, copy only the
+single JSON receipt line into a private local file, not the terminal transcript.
+The bounded receipt contains only
+`schemaVersion`, `kind`, `action`, `selection` and `snapshotId`. A backup
+reports `CREATED` and the exact generated ID. An operation with an
+independently supplied `--snapshot-id` reports `PINNED` and that verified
+ID; an operation without the flag reports `UNPINNED` and a null ID. No
+paths, passwords, database users, data, timestamps or error details are
+included. No receipt is printed on refusal. If output fails after an
+operation, inspect the destination before retrying: a missing receipt does
+not prove that nothing changed. Keep the ID in a trusted inventory separate
+from the snapshot; the report is not a key or freshness proof.
+
+In Studio, open **Backup recovery**. Prepare an inert command template for
+the operation, optionally selecting a separately provisioned Linux key
+folder or custom H2 database user. Replace placeholders only in the local
+terminal, with the collector stopped. The browser never runs a command.
+Import a separately retained backup creation receipt and the later recovery
+result (each at most 1 KiB). Studio compares the exact ID only when the
+family matches and the result reports `PINNED`. The ID stays in memory,
+is not displayed or inserted into a command, and data clears on exit or
+disconnect. A matching pair is only a comparison of two unauthenticated
+reports, not proof of authenticity, independent origin, current contents,
+health or authorization to restore or cut over. A mismatched or unpinned
+result cannot establish the same snapshot. Never derive the expected ID
+from a directory presented for recovery or from an untrusted receipt.
+
 ## Exercise recovery without publishing a database
 
 `h2-verify` authenticates the manifest and payload digests, but does not

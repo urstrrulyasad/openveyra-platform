@@ -23,6 +23,22 @@ It accepts explicit file paths, not directories, archive paths, or HTTP input.
     openveyra manage recovery config-restore backups/before SAVED_ID review/previous
     openveyra manage recovery config-change-passphrase
 
+For `config-backup`, `config-verify` and `config-restore`, optionally append
+`--json` after all other options. Keep stdin and stdout attached to a private
+interactive terminal for hidden prompts; shell redirection and pipelines are
+not supported. After success, copy only the single JSON receipt line into a
+private local file, not the terminal transcript. Only successful local
+operations print a bounded receipt containing the action, selection and exact snapshot ID
+plus fixed format/version fields. Configuration verification and restoration
+always require the independently recorded ID and therefore report `PINNED`.
+The Studio **Backup recovery** tab can prepare inert local command templates
+and compare a separately retained backup receipt with a later result. It never
+opens a snapshot, persists or displays the identifier, runs maintenance or
+applies a policy. Matching reported IDs are not authentication or permission;
+retain trusted evidence separately and independently verify the intended
+configuration before any live use. No receipt on refusal; an output failure
+after an operation does not establish that no files were created.
+
 The first command creates a new snapshot and prints a 64-character snapshot
 ID. Save it separately in a trusted change record. Substitute that saved ID
 for SAVED_ID above; do not read it from the backup you are trying to check.

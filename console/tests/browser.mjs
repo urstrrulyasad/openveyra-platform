@@ -25,7 +25,8 @@ const lazyChunk=async marker=>{
 const observeChunk=await lazyChunk('Compare running JVMs');
 const trendsChunk=await lazyChunk('JVM interval trends');
 const archiveChunk=await lazyChunk('Offline archive reports');
-assert.equal(new Set([observeChunk,trendsChunk,archiveChunk]).size,3,'Independent deferred panels');
+const backupChunk=await lazyChunk('Compare backup and recovery receipts');
+assert.equal(new Set([observeChunk,trendsChunk,archiveChunk,backupChunk]).size,4,'Independent deferred panels');
 const child=spawn('java',['-jar',resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{env:{...process.env,OPENVEYRA_PORT:String(port),OPENVEYRA_READ_TOKEN:read,OPENVEYRA_INGEST_TOKEN:ingest},stdio:['ignore','inherit','inherit']});
 let browser;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -53,7 +54,7 @@ try{
  await page.getByLabel('Read token').fill(read);
  await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('heading',{name:'Instance details'}).waitFor();
- assert([observeChunk,trendsChunk,archiveChunk].every(chunk=>!loadedAssets.has(chunk)),'Fleet must not fetch deferred panels');
+ assert([observeChunk,trendsChunk,archiveChunk,backupChunk].every(chunk=>!loadedAssets.has(chunk)),'Fleet must not fetch deferred panels');
  await page.getByText(id,{exact:true}).first().waitFor();
  await page.getByText('Heap pressure',{exact:true}).waitFor();
  await page.getByText('High GC collection time',{exact:true}).waitFor();
@@ -746,6 +747,63 @@ try{
  await native.getByText(/No valid native inspection loaded/).waitFor();assert(await nativeFile.isDisabled());
  page.off('request',recCheck);
  assert(recRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('9223372036854775807')&&!url.includes('private-state-secret')&&!url.includes('private-bundle-secret')&&!url.includes('private-native-secret')&&!body),'update recovery must stay local');
+ // Protected data recovery handoff stays separate from signed update recovery.
+ assert(!loadedAssets.has(backupChunk),'Backup recovery must remain lazy');
+ await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();
+ const recovery=page.locator('ov-backup-recovery-review');
+ await recovery.getByRole('heading',{name:'Local backup and recovery'}).waitFor();
+ assert(loadedAssets.has(backupChunk),'Backup recovery loads on its own tab');
+ const recoveryRequests=[],recoveryRequest=req=>recoveryRequests.push([req.method(),req.url(),req.postData()||'']);page.on('request',recoveryRequest);
+ const operation=recovery.getByLabel('Recovery operation'),recoveryCommand=recovery.getByRole('region',{name:'Backup recovery command'});
+ await operation.selectOption('H2_BACKUP');
+ await recoveryCommand.getByText('openveyra manage recovery h2-backup "--REPLACE;DATABASE_BASE" "--REPLACE;SNAPSHOT_DIR" --json',{exact:true}).waitFor();
+ await recovery.getByRole('checkbox',{name:'Use a non-default H2 database user'}).check();
+ await recovery.getByRole('checkbox',{name:'Use a separately provisioned private Linux key directory'}).check();
+ await recoveryCommand.getByText(/--db-user DB_USER --key-dir/).waitFor();
+ await operation.selectOption('H2_VERIFY');await recoveryCommand.getByText(/--snapshot-id SAVED_ID --json/).waitFor();
+ assert.equal(await recovery.getByRole('checkbox',{name:'Use a non-default H2 database user'}).count(),0);
+ await operation.selectOption('CONFIG_RESTORE');await recoveryCommand.getByText('openveyra manage recovery config-restore "--REPLACE;SNAPSHOT_DIR" SAVED_ID "--REPLACE;NEW_DIRECTORY" --json',{exact:true}).waitFor();
+ assert.equal(await recovery.locator('input:not([type=file]):not([type=checkbox]),textarea').count(),0);
+ const backupReceipt=recovery.getByLabel('Backup creation JSON (up to 1 KiB)'),resultReceipt=recovery.getByLabel('Recovery result JSON (up to 1 KiB)');
+ const receiptId='a'.repeat(64),otherReceiptId='b'.repeat(64);
+ const receiptBody=(action,selection,snapshotId)=>JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action,selection,snapshotId});
+ const importReceipt=(locator,body)=>locator.setInputFiles({name:'synthetic-recovery-receipt.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ const created=receiptBody('H2_BACKUP','CREATED',receiptId),matching=receiptBody('H2_CHECK','PINNED',receiptId);
+ await importReceipt(backupReceipt,created);await recovery.getByText('H2 backup reported',{exact:true}).waitFor();
+ await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
+ await importReceipt(resultReceipt,receiptBody('H2_VERIFY','UNPINNED',null));await recovery.getByRole('heading',{name:'No independently selected H2 ID reported'}).waitFor();
+ await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ assert.equal(await recovery.getByText(receiptId,{exact:false}).count(),0);assert.equal((await recoveryCommand.textContent()).includes(receiptId),false);
+ await importReceipt(resultReceipt,receiptBody('H2_RESTORE','PINNED',otherReceiptId));await recovery.getByRole('heading',{name:'Different reported snapshot IDs'}).waitFor();
+ await importReceipt(resultReceipt,receiptBody('CONFIG_RESTORE','PINNED',receiptId));await recovery.getByRole('heading',{name:'Different recovery families'}).waitFor();
+ for(const invalid of [created,matching.replace('{','{\"action\":\"H2_VERIFY\",'),receiptBody('H2_CHECK','PINNED',receiptId.toUpperCase()),
+  JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action:'H2_CHECK',selection:'PINNED',snapshotId:receiptId,path:'private-recovery-secret'}),
+  Buffer.alloc(1025,32),Buffer.from([255,254,0])]){
+  await importReceipt(resultReceipt,invalid);await recovery.getByText(/Recovery result receipt refused/).waitFor();
+  await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
+ }
+ await importReceipt(backupReceipt,matching);await recovery.getByText(/Backup creation receipt refused/).waitFor();
+ await importReceipt(backupReceipt,created);await recovery.getByText('H2 backup reported',{exact:true}).waitFor();
+ // Old delayed receipt cannot overwrite a newer comparison.
+ await resultReceipt.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-receipt.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishReceiptRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },receiptBody('H2_CHECK','PINNED',otherReceiptId));
+ await recovery.getByText(/Reading recovery receipt/).waitFor();
+ await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await resultReceipt.evaluate(async input=>{input.finishReceiptRead();delete input.finishReceiptRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await recovery.getByRole('heading',{name:'Different reported snapshot IDs'}).count(),0);
+ assert.equal(await recovery.getByText('private-recovery-secret',{exact:false}).count(),0);
+ await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'backup recovery mobile overflow');
+ const recoveryAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));assert.deepEqual(recoveryAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:1280,height:720});
+ await recovery.getByRole('button',{name:'Clear backup recovery review'}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await recoveryCommand.count(),0);
+ await importReceipt(backupReceipt,created);await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();await recovery.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await operation.inputValue(),'');
+ page.off('request',recoveryRequest);assert(recoveryRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes(receiptId)&&!url.includes(otherReceiptId)&&!url.includes('private-recovery-secret')&&!body),'Recovery receipt review remains local');
  // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
  const requests=[];const observeRequest=req=>requests.push(req.method());
@@ -1041,7 +1099,12 @@ try{
  await rec.getByText(/Recovery phase unknown/).waitFor();
  await rec.getByText(/No valid EXE inspection loaded/).waitFor();
  await native.getByText(/No valid native inspection loaded/).waitFor();assert(await nativeFile.isDisabled());
- await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
+ await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
+ await importReceipt(backupReceipt,created);await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await recovery.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
+ assert.equal(await operation.inputValue(),'');await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
  // An unavailable deferred asset fails closed with an accessible message,

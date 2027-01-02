@@ -382,6 +382,51 @@ test('local AI profile check instructions permit only catalog provider IDs and s
  }
 });
 
+import {decodeRecoveryReceipt,recoveryActions,actionDetails,compareRecovery,recoveryCommand,MAX_RECOVERY_RECEIPT_BYTES} from '../src/backup-recovery.ts';
+test('backup recovery receipts enforce action, role, selected ID and family before comparison',()=>{
+ const id='a'.repeat(64),other='b'.repeat(64);
+ const format=(action:string,selection:string,snapshotId:string|null)=>JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action,selection,snapshotId});
+ for(const action of recoveryActions){
+  const details=actionDetails[action],slot=details.backup?'backup':'result';
+  const receipt=decodeRecoveryReceipt(format(action,details.backup?'CREATED':'PINNED',id),slot);
+  assert.equal(receipt.family,details.family);assert.equal(receipt.snapshotId,id);
+  assert.throws(()=>decodeRecoveryReceipt(format(action,details.backup?'CREATED':'PINNED',id),details.backup?'result':'backup'));
+  if(!details.backup&&details.family==='H2')assert.equal(decodeRecoveryReceipt(format(action,'UNPINNED',null),'result').snapshotId,null);
+  else assert.throws(()=>decodeRecoveryReceipt(format(action,'UNPINNED',null),slot));
+ }
+ const backup=decodeRecoveryReceipt(format('H2_BACKUP','CREATED',id),'backup');
+ assert.equal(compareRecovery(backup,null),'INCOMPLETE');
+ assert.equal(compareRecovery(backup,decodeRecoveryReceipt(format('H2_CHECK','PINNED',id),'result')),'SAME_ID');
+ assert.equal(compareRecovery(backup,decodeRecoveryReceipt(format('H2_VERIFY','PINNED',other),'result')),'DIFFERENT_ID');
+ assert.equal(compareRecovery(backup,decodeRecoveryReceipt(format('H2_VERIFY','UNPINNED',null),'result')),'UNPINNED');
+ assert.equal(compareRecovery(backup,decodeRecoveryReceipt(format('CONFIG_VERIFY','PINNED',id),'result')),'DIFFERENT_FAMILY');
+});
+test('receipt parser refuses invalid JSON types, extra/duplicate fields, malformed IDs and impossible selections',()=>{
+ const valid={schemaVersion:1,kind:'openveyra-recovery-receipt',action:'H2_VERIFY',selection:'PINNED',snapshotId:'a'.repeat(64)},text=JSON.stringify(valid);
+ for(const invalid of [null,[],{...valid,schemaVersion:'1'},{...valid,action:['H2_VERIFY']},{...valid,action:'EXECUTE'},
+  {...valid,selection:'CREATED'},{...valid,selection:['PINNED']},{...valid,snapshotId:null},{...valid,snapshotId:42},
+  {...valid,snapshotId:'A'.repeat(64)},{...valid,snapshotId:'a'.repeat(63)},{...valid,selection:'UNPINNED'},
+  {...valid,action:'CONFIG_VERIFY',selection:'UNPINNED',snapshotId:null},{...valid,path:'private-secret'}])
+  assert.throws(()=>decodeRecoveryReceipt(JSON.stringify(invalid),'result'));
+ for(const invalid of [text.replace('{','{\"selection\":\"UNPINNED\",'),text.replace('"schemaVersion":1','"schemaVersion":1.0'),
+  text.replace('H2_VERIFY','H2_\\u0056ERIFY'),text+' '.repeat(MAX_RECOVERY_RECEIPT_BYTES)])
+  assert.throws(()=>decodeRecoveryReceipt(invalid,'result'));
+});
+test('backup command templates use only fixed action and inert placeholders, never a receipt ID or a path',()=>{
+ for(const action of recoveryActions){
+  const command=recoveryCommand(action,true,actionDetails[action].dbUser)!;
+  assert(command.startsWith('openveyra manage recovery '));assert(command.endsWith(' --json'));
+  assert(command.includes('"--REPLACE;SNAPSHOT_DIR"'));
+  assert(command.includes('"--REPLACE;PRIVATE_KEY_DIR"'));
+  assert.equal(command.includes('SAVED_ID'),!actionDetails[action].backup);
+  assert.equal(command.includes('--db-user DB_USER'),actionDetails[action].dbUser);
+  if(!actionDetails[action].dbUser)assert.equal(recoveryCommand(action,false,true),null);
+ }
+ for(const value of ['',null,'H2_BACKUP;execute','--json',{},[]])assert.equal(recoveryCommand(value,false,false),null);
+ assert.equal(recoveryCommand('H2_VERIFY','true',false),null);
+ assert.equal(recoveryCommand('H2_VERIFY',false,'true'),null);
+});
+
 import {decodeUpdateRecovery,MAX_RECOVERY_REPORT_BYTES,recoveryGuidance,recoveryPhases} from '../src/update-recovery.ts';
 test('update recovery inspection preserves exact Java long sequences and all CLI recovery phases',()=>{
  for(const phase of recoveryPhases){

@@ -35,12 +35,16 @@ final class LocalH2RecoveryCommand {
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery change-passphrase");
                 out.println("Linux H2 commands and change-passphrase: optional --key-dir <absolute-private-directory>");
+                out.println("H2 backup, verify, check, restore and upgrade-copy: optionally append --json for a success receipt");
+                out.println("Keep an interactive terminal (no stdout redirection); copy only the success JSON line to a private file.");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir> [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>] [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
                 return 0;
             }
+            boolean json = args.length >= 2 && "--json".equals(args[args.length-1]);
+            if (json) args = Arrays.copyOf(args,args.length-1);
             String action = args[0];
             int positional = switch (action) {
                 case "h2-backup", "h2-check" -> 3;
@@ -50,6 +54,7 @@ final class LocalH2RecoveryCommand {
                 default -> throw new IllegalArgumentException("Invalid recovery action");
             };
             boolean change = "change-passphrase".equals(action);
+            if (change && json) throw new IllegalArgumentException("Passphrase changes have no receipt");
             String dbUser = "sa", snapshotId = null, keyDir = null;
             if (args.length < positional || (args.length - positional) % 2 != 0)
                 throw new IllegalArgumentException("Invalid recovery arguments");
@@ -109,8 +114,11 @@ final class LocalH2RecoveryCommand {
                     boolean verified = snapshotId == null
                             ? RecoveryManager.verifyAuthenticatedSnapshot(first, macKey)
                             : RecoveryManager.verifyPinnedSnapshot(first, macKey, snapshotId);
-                    out.println(verified ? "Authenticated snapshot integrity verified." : "Snapshot integrity verification refused.");
-                    return verified ? 0 : 2;
+                    if (json) {
+                        if (verified) RecoveryReceipt.write(out,RecoveryReceipt.Action.H2_VERIFY,snapshotId);
+                        else err.println("Snapshot integrity verification refused.");
+                    } else out.println(verified ? "Authenticated snapshot integrity verified." : "Snapshot integrity verification refused.");
+                    return verified && !out.checkError() ? 0 : 2;
                 }
                 phase = "database-password";
                 dbPassword = prompt.read("H2 database password (empty only if configured empty): ");
@@ -123,23 +131,29 @@ final class LocalH2RecoveryCommand {
                             dbUser, password);
                     phase = "authenticated-backup";
                     String createdId = H2BackupService.createOnlineBackup(new JdbcTemplate(source), second, macKey);
-                    out.println("Authenticated embedded H2 snapshot created. Contents are not encrypted; store securely.");
-                    out.println("Snapshot ID: " + createdId);
-                    out.println("Record the ID separately from the snapshot; use --snapshot-id to select its exact contents.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.H2_BACKUP,createdId);
+                    else {
+                        out.println("Authenticated embedded H2 snapshot created. Contents are not encrypted; store securely.");
+                        out.println("Snapshot ID: " + createdId);
+                        out.println("Record the ID separately from the snapshot; use --snapshot-id to select its exact contents.");
+                    }
                 } else if ("h2-check".equals(action)) {
                     phase = "authenticated-check";
                     H2BackupService.checkOnlineBackup(first, second, macKey, dbUser, password, snapshotId);
-                    out.println("Authenticated backup opened read-only in private staging and schema checked. No database published.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.H2_CHECK,snapshotId);
+                    else out.println("Authenticated backup opened read-only in private staging and schema checked. No database published.");
                 } else if ("h2-upgrade-copy".equals(action)) {
                     phase = "offline-schema-upgrade";
                     H2BackupService.upgradeCopy(first, second, args[3], macKey, dbUser, password, snapshotId);
-                    out.println("Verified upgraded copy published to a new offline directory. No live service was changed.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.H2_UPGRADE_COPY,snapshotId);
+                    else out.println("Verified upgraded copy published to a new offline directory. No live service was changed.");
                 } else {
                     phase = "authenticated-restore";
                     H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password, snapshotId);
-                    out.println("Verified database restored to a new offline directory. No live service was changed.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.H2_RESTORE,snapshotId);
+                    else out.println("Verified database restored to a new offline directory. No live service was changed.");
                 }
-                return 0;
+                return out.checkError() ? 2 : 0;
             }
         } catch (Exception e) {
             // This final exception class constructs its message solely from fixed issue and phase enums.
