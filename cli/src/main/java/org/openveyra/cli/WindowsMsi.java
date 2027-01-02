@@ -234,6 +234,11 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         // Never terminate a live MSI transaction or launch a second installer on timeout.
     }
 
+    /** Synthetic fixture seam for the bounded native wait; never start an installer here. */
+    static int awaitNativeInstall(Process process) throws IOException {
+        return await(process, 900);
+    }
+
     // PowerShell is restricted to fixed read-only registry and Windows Installer COM queries.
     // Metadata values enter via the process environment, never through script interpolation.
     private static String query(String source, Map<String, String> data) throws IOException {
@@ -496,8 +501,8 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
     @Override public int install(SignedPackage item) throws IOException {
         protect(item.payload(), false);
         requireNoKnownTargetProcess();
-        return await(command("msiexec.exe", "/i", item.payload().toString(), "/qn", "/norestart",
+        return awaitNativeInstall(command("msiexec.exe", "/i", item.payload().toString(), "/qn", "/norestart",
                 "REBOOT=ReallySuppress", "MSIRESTARTMANAGERCONTROL=DisableShutdown")
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start(), 900);
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start());
     }
 }

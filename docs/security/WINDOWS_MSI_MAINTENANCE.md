@@ -67,7 +67,11 @@ executes with administrator privileges; use only trusted signing keys.
   the protected sequence was not advanced.
 - **2**: refused or uncertain. Inspect Windows Installer and the protected
   journal. Do not reset state, discard a pending marker or blindly retry.
-  Timeout or a reboot request is not a clean installer failure.
+  Timeout or a reboot request is not a clean installer failure. The local
+  wait does not terminate a live MSI process on timeout, interruption or
+  failure to close its stdin. Synthetic adapter tests cover these paths
+  with independently retained per-JDK journals; native Windows interruption
+  and reboot qualification remain separate.
 
 After an interruption, first ensure no installer is running and resolve
 pending OS restarts. Use recover-msi only with the original signed pair.
