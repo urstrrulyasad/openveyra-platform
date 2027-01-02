@@ -442,11 +442,48 @@ try{
  await rec.getByText(/recheck only the exact installed candidate/).waitFor();
  assert.equal(await rec.getByText(/confirm-bundle-rollback/).count(),0);
  await rec.getByText(/Do not attempt to restore a prior version/).waitFor();
+ // Independently imported EXE inspection must never be associated with the state report.
+ const bundleFile=rec.getByLabel('Windows EXE inspection JSON (up to 1 KiB)',{exact:true});
+ const bundleBody=(action='confirm-bundle')=>JSON.stringify({nextAction:action,activated:false,journalChanged:false});
+ const importBundle=(body=bundleBody())=>bundleFile.setInputFiles({name:'inspection.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await importBundle();
+ await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
+ await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ await rec.getByText(/cannot link them to each other/).waitFor();
+ await importBundle(bundleBody('confirm-bundle-rollback'));
+ await rec.getByRole('heading',{name:'Previous identity reported'}).waitFor();
+ await rec.getByText(/Never use previous-version confirmation after the candidate sequence has committed/).waitFor();
+ await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ await importBundle(bundleBody('MANUAL_REVIEW'));
+ await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).waitFor();
+ for(const invalid of [bundleBody().replace('{','{"activated":true,'),bundleBody().replace('false','true'),
+  JSON.stringify({nextAction:'confirm-bundle',activated:false,journalChanged:false,keyId:'private-bundle-secret'}),Buffer.alloc(1025,32),Buffer.from([255,254,0])]){
+  await importBundle(invalid);await rec.getByText(/EXE inspection refused/).waitFor();
+  assert.equal(await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).count(),0);
+  await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ }
+ // An earlier in-flight read cannot replace the latest result.
+ await bundleFile.evaluate(async(input,body)=>{
+  const file=new File([body],'slow.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },bundleBody('MANUAL_REVIEW'));
+ await rec.getByText(/Reading EXE inspection/).waitFor();
+ await importBundle();await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
+ await bundleFile.evaluate(async input=>{input.finishRead();delete input.finishRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).count(),0);
+ assert.equal(await rec.getByText('private-bundle-secret',{exact:false}).count(),0);
+
  // Check the longer EXE-specific text in the mobile viewport and axe scan.
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'EXE recovery mobile overflow');
  const bundleRecAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(bundleRecAxe.violations.map(x=>x.id),[]);
+ await rec.getByRole('button',{name:'Clear EXE inspection'}).click();
+ await rec.getByText(/No valid EXE inspection loaded/).waitFor();
+ await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ await importBundle();await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
  await page.setViewportSize({width:1280,height:720});
  for(const phase of ['BUNDLE_PENDING','BUNDLE_COMMITTED']){
   await importRecovery(phase);
@@ -473,14 +510,16 @@ try{
  await rec.getByRole('heading',{name:'No pending marker reported'}).waitFor();
  await rec.getByRole('button',{name:'Clear recovery report'}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
+ await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();
  await recFile.waitFor({state:'detached'});
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
+ await rec.getByText(/No valid EXE inspection loaded/).waitFor();
  page.off('request',recCheck);
- assert(recRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('9223372036854775807')&&!url.includes('private-state-secret')&&!body),'update recovery must stay local');
+ assert(recRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('9223372036854775807')&&!url.includes('private-state-secret')&&!url.includes('private-bundle-secret')&&!body),'update recovery must stay local');
  // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
  const requests=[];const observeRequest=req=>requests.push(req.method());
@@ -737,12 +776,14 @@ try{
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
+ await importBundle();await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await rec.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
  await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
+ await rec.getByText(/No valid EXE inspection loaded/).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);

@@ -168,3 +168,17 @@ succeeded but cleanup is pending: only confirm-bundle is eligible. Never
 confirm a rollback after the new sequence was committed. Missing or
 altered evidence, expired signatures, revoked keys and unknown installations
 require administrator review. Do not delete a pending marker manually.
+
+### Offline Studio review of the inspection result
+
+Save the output of the read-only inspection command as a private JSON file,
+then use Studio → Update recovery → **Separate Windows EXE inspection**.
+It accepts the exact three-field CLI output (up to 1 KiB) and distinguishes
+candidate eligibility, previous-installation eligibility and manual review.
+No confirmation, package operation or upload is available from this view.
+The independent state recovery report is not replaced or matched with this
+file: neither includes a common identity or timestamp, so Studio cannot
+establish the same host, installation or inspection time. Do not act on a
+browser report as authorization. Repeat the documented checks using your
+trusted maintenance CLI and original signed inventories and protected
+state. Both imports are cleared on tab exit or disconnect.

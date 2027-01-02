@@ -1,6 +1,8 @@
 import {Component,signal,OnDestroy} from '@angular/core';
 import {decodeUpdateRecovery,MAX_RECOVERY_REPORT_BYTES,recoveryGuidance} from './update-recovery';
 import type {UpdateRecoveryReport} from './update-recovery';
+import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleGuidance} from './bundle-inspection';
+import type {BundleInspection} from './bundle-inspection';
 
 @Component({
  selector:'ov-update-recovery-review',
@@ -26,15 +28,46 @@ import type {UpdateRecoveryReport} from './update-recovery';
  <p class="warning">This imported snapshot is not permission to activate or recover a package. Recovery requires independent verification and the original signed packages, key material and protected state. Follow the procedure for your actual supported installation type.</p>
  } @else {<p class="muted">No valid report loaded. Recovery phase unknown; do not assume it is clear.</p>}
  <p class="muted">The report is cleared when you leave this tab, disconnect or replace it with an invalid file.</p>
+ <section aria-labelledby="bundle-inspection-heading">
+ <div class="section-head"><h3 id="bundle-inspection-heading">Separate Windows EXE inspection</h3>
+ @if(bundle()||bundleMessage()){<button type="button" class="secondary" (click)="clearBundle()">Clear EXE inspection</button>}</div>
+ <p>For an interrupted EXE maintenance operation, separately run the read-only local inspection using the trusted external Windows maintenance CLI: <code>openveyra update inspect-bundle MAJOR KEY_ID --json</code>. Substitute the installed JDK major and trusted key ID in your own terminal. Exit 0 reports eligibility, not confirmation. Exit 2 means manual review or no report.</p>
+ <p class="muted">The two report types have no matching identifiers or timestamps. Studio cannot link them to each other or to the same host, time or installed package. Neither report is authenticated or permission to confirm a package.</p>
+ <label for="bundle-inspection-file">Windows EXE inspection JSON (up to 1 KiB)</label>
+ <input id="bundle-inspection-file" type="file" accept=".json,application/json" (change)="loadBundle($any($event.target))">
+ @if(bundleMessage()){<p role="status">{{bundleMessage()}}</p>}
+ @if(bundle();as inspection){
+ <h4>{{bundleGuidance[inspection.nextAction].title}}</h4>
+ <p [class.warning]="inspection.nextAction==='MANUAL_REVIEW'">{{bundleGuidance[inspection.nextAction].description}}</p>
+ <dl><div><dt>Activation performed</dt><dd>No</dd></div><div><dt>Journal changed</dt><dd>No</dd></div></dl>
+ <p>Use the documented Windows EXE recovery procedure and independently verify current installation, original signed inventories, trusted key and protected state on the maintenance host. Confirmation repeats the checks. No confirmation or installer operation is available in Studio.</p>
+ } @else {<p class="muted">No valid EXE inspection loaded. Installed identity and eligibility are unknown.</p>}
+ </section>
  </section>`
 })
 export class UpdateRecoveryReview implements OnDestroy {
  readonly report=signal<UpdateRecoveryReport|null>(null);
  readonly message=signal('');
  readonly guidance=recoveryGuidance;
+ readonly bundle=signal<BundleInspection|null>(null);readonly bundleMessage=signal('');
+ readonly bundleGuidance=bundleGuidance;
+ private bundleRequest=0;
+ clearBundle(){this.bundleRequest++;this.bundle.set(null);this.bundleMessage.set('');}
+ async loadBundle(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearBundle();const request=this.bundleRequest;this.bundleMessage.set('Reading EXE inspection…');
+  try{
+   if(file.size>MAX_BUNDLE_INSPECTION_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(request!==this.bundleRequest)return;
+   if(bytes.byteLength>MAX_BUNDLE_INSPECTION_BYTES)throw Error('Too large');
+   const result=decodeBundleInspection(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
+   this.bundle.set(result);this.bundleMessage.set('Local EXE inspection loaded.');
+  }catch{if(request===this.bundleRequest)this.bundleMessage.set('EXE inspection refused. Choose a valid UTF-8 inspect-bundle JSON file.');}
+ }
  private request=0;
  clear(){this.request++;this.report.set(null);this.message.set('');}
- ngOnDestroy(){this.clear();}
+ ngOnDestroy(){this.clear();this.clearBundle();}
  async load(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
   this.clear();const request=this.request;this.message.set('Reading recovery report…');
