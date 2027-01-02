@@ -1003,20 +1003,39 @@ try{
  await rec.getByText(/recheck only the exact installed candidate/).waitFor();
  assert.equal(await rec.getByText(/confirm-bundle-rollback/).count(),0);
  await rec.getByText(/Do not attempt to restore a prior version/).waitFor();
- // Independently imported EXE inspection must never be associated with the state report.
+ // Compare only reported EXE phase/action, never shared identity or sequence.
  const bundleFile=rec.getByLabel('Windows EXE inspection JSON (up to 1 KiB)',{exact:true});
  const bundleBody=(action='confirm-bundle')=>JSON.stringify({nextAction:action,activated:false,journalChanged:false});
  const importBundle=(body=bundleBody())=>bundleFile.setInputFiles({name:'inspection.json',mimeType:'application/json',buffer:Buffer.from(body)});
  await importBundle();
+ const exeCompatible=rec.getByRole('heading',{name:'EXE phase/action compatible only'});
+ const exeRefused=rec.getByRole('heading',{name:'EXE reports cannot be paired'});
  await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
  await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
  await rec.getByText(/cannot link them to each other/).waitFor();
+ await exeCompatible.waitFor();
+ await rec.getByText(/EXE inspection has no sequence or JDK major/).waitFor();
  await importBundle(bundleBody('confirm-bundle-rollback'));
  await rec.getByRole('heading',{name:'Previous identity reported'}).waitFor();
- await rec.getByText(/Never use previous-version confirmation after the candidate sequence has committed/).waitFor();
+ await exeRefused.waitFor();
+ assert.equal(await rec.getByText(/The report identifies the previous installation as eligible/).count(),0);
+ assert.equal(await rec.getByRole('heading',{name:'Local operator review'}).count(),0);
  await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ await importRecovery('BUNDLE_PENDING');await exeCompatible.waitFor();
+ await rec.getByText(/The report identifies the previous installation as eligible/).waitFor();
+ await importBundle();await exeCompatible.waitFor();
+ await rec.getByText(/The report identifies the new candidate as eligible/).waitFor();
+ await importRecovery('CLEAR');await exeRefused.waitFor();
+ assert.equal(await rec.getByText(/The report identifies the new candidate as eligible/).count(),0);
+ assert.equal(await rec.getByRole('heading',{name:'Local operator review'}).count(),0);
+ await rec.getByRole('button',{name:'Clear recovery report'}).click();
+ await rec.getByText(/No state receipt is loaded.*EXE phase\/action/).waitFor();
+ assert.equal(await exeCompatible.count(),0);assert.equal(await rec.getByText(/The report identifies the new candidate as eligible/).count(),0);
+ await importRecovery('BUNDLE_COMMITTED');await exeCompatible.waitFor();
  await importBundle(bundleBody('MANUAL_REVIEW'));
  await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).waitFor();
+ await rec.getByText(/EXE inspection identifies no eligible confirmation/).waitFor();
+ assert.equal(await rec.getByRole('heading',{name:'Local operator review'}).count(),0);
  for(const invalid of [bundleBody().replace('{','{"activated":true,'),bundleBody().replace('false','true'),
   JSON.stringify({nextAction:'confirm-bundle',activated:false,journalChanged:false,keyId:'private-bundle-secret'}),Buffer.alloc(1025,32),Buffer.from([255,254,0])]){
   await importBundle(invalid);await rec.getByText(/EXE inspection refused/).waitFor();
@@ -1035,6 +1054,7 @@ try{
  await bundleFile.evaluate(async input=>{input.finishRead();delete input.finishRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).count(),0);
  assert.equal(await rec.getByText('private-bundle-secret',{exact:false}).count(),0);
+ await rec.getByRole('button',{name:'Clear EXE inspection'}).click();
 
  // Native direct MSI and DEB share a schema but the operator-selected type changes the interpretation.
  const native=rec.locator('ov-native-inspection-review'),nativeKind=native.getByLabel('Inspection installation type');
@@ -1045,22 +1065,64 @@ try{
  await nativeKind.selectOption('MSI');await native.getByText(/inspect-msi MAJOR KEY_ID/).waitFor();
  await importNative('');await native.getByText(/Native inspection refused/).waitFor();
  await importNative(nativeBody('CONFIRM_PREVIOUS'));await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
+ const refusedPair=native.getByRole('heading',{name:'Reports cannot be paired'});
+ const compatiblePair=native.getByRole('heading',{name:'Phase/action compatible only'});
+ await refusedPair.waitFor();
+ assert.equal(await rec.getByRole('heading',{name:'Local operator review'}).count(),0);
+ assert.equal(await native.getByText(/Later explicit recovery may verify/).count(),0);
+ // Replacing the state receipt with a compatible prior phase recomputes only phase/action.
+ await importRecovery('RESTORE_PREVIOUS');await compatiblePair.waitFor();
+ await native.getByText(/Exact sequence, adapter identity, installed instance/).waitFor();
+ await native.getByText(/Later explicit recovery may verify/).waitFor();
+ await rec.getByRole('heading',{name:'Local operator review'}).waitFor();
  await importNative();await native.getByRole('heading',{name:'Direct MSI absence reported'}).waitFor();
  await native.getByText(/reported absent while the prior floor remains/).waitFor();
  await nativeKind.selectOption('DEB');await native.getByText(/No valid native inspection loaded/).waitFor();
  await native.getByText(/inspect-deb MAJOR CANDIDATE_STAGE/).waitFor();
+ await native.getByText(/independent maintenance JVM and CLI outside the installation/).waitFor();
  assert.equal(await native.getByRole('heading',{name:'Direct MSI absence reported'}).count(),0);
+ assert.equal(await compatiblePair.count(),0);
  await importNative(nativeBody('CONFIRM_PREVIOUS'));await native.getByText(/Native inspection refused/).waitFor();
  await importNative();await native.getByRole('heading',{name:'DEB previous installation reported'}).waitFor();
  await native.getByText(/reported verified present while the prior floor remains/).waitFor();
  await importNative(nativeBody('CONFIRM_COMMITTED'));await native.getByRole('heading',{name:'Native committed candidate reported'}).waitFor();
+ await refusedPair.waitFor();
+ assert.equal(await native.getByText(/Never downgrade or lower the protected floor/).count(),0);
+ await importRecovery('CHECK_COMMITTED');await compatiblePair.waitFor();
  await native.getByText(/Never downgrade or lower the protected floor/).waitFor();
  await native.getByText(/selected type is your own assertion/).waitFor();
+ for(const phase of ['CLEAR','LEGACY_NATIVE','MANUAL_REVIEW','BUNDLE_PENDING','BUNDLE_COMMITTED']){
+  await importRecovery(phase);await rec.getByText(phase,{exact:true}).waitFor();await refusedPair.waitFor();
+  assert.equal(await compatiblePair.count(),0);assert.equal(await rec.getByRole('heading',{name:'Local operator review'}).count(),0);
+  assert.equal(await native.getByText(/Never downgrade or lower the protected floor/).count(),0);
+ }
+ await importRecovery('CHECK_COMMITTED');await compatiblePair.waitFor();
+ await importBundle();await refusedPair.waitFor();await exeRefused.waitFor();
+ await native.getByText(/Direct MSI\/DEB and EXE inspections are separate adapter observations/).waitFor();
+ assert.equal(await rec.getByText(/The report identifies the new candidate as eligible/).count(),0);
+ assert.equal(await native.getByText(/Never downgrade or lower the protected floor/).count(),0);
+ await rec.getByRole('button',{name:'Clear EXE inspection'}).click();await compatiblePair.waitFor();
+ await importRecovery('CHECK_COMMITTED',',"raw":"fixture-state-private"');
+ await rec.getByText(/Recovery report refused/).waitFor();await native.getByText(/No state receipt is loaded/).waitFor();
+ assert.equal(await compatiblePair.count(),0);assert.equal(await native.getByText(/Never downgrade or lower the protected floor/).count(),0);
+ await importRecovery('CHECK_COMMITTED');await compatiblePair.waitFor();
+ // A late state receipt must not override a newer compatible pair.
+ await recFile.evaluate(async(input)=>{
+  const file=new File(['{"installedSequence":2,"phase":"RESTORE_PREVIOUS","activationPerformed":false}'],'slow-state.json');
+  const bytes=await file.arrayBuffer();file.arrayBuffer=()=>new Promise(resolve=>{input.finishStateRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ });
+ await rec.getByText(/Reading recovery report/).waitFor();await native.getByText(/No state receipt is loaded/).waitFor();
+ await importRecovery('CHECK_COMMITTED');await compatiblePair.waitFor();
+ await recFile.evaluate(async input=>{input.finishStateRead();delete input.finishStateRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await refusedPair.count(),0);await compatiblePair.waitFor();
  for(const invalid of [nativeBody().replace('{','{\"jdkMajor\":17,'),JSON.stringify({jdkMajor:21,nextAction:'CONFIRM_COMMITTED',activationPerformed:false,secret:'private-native-secret'}),Buffer.alloc(1025,32),Buffer.from([255,254,0])]){
   await importNative(invalid);await native.getByText(/Native inspection refused/).waitFor();await native.getByText(/No valid native inspection loaded/).waitFor();
  }
  assert.equal(await native.getByText('private-native-secret',{exact:false}).count(),0);
  // Changing the chosen type invalidates in-flight file reads.
+ await importRecovery('RESTORE_PREVIOUS');
  await nativeFile.evaluate(async(input,body)=>{
   const file=new File([body],'slow-native.json'),bytes=await file.arrayBuffer();
   file.arrayBuffer=()=>new Promise(resolve=>{input.finishNativeRead=()=>resolve(bytes);});
@@ -1075,6 +1137,10 @@ try{
  await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
  await native.getByRole('button',{name:'Clear native inspection'}).click();await native.getByText(/No valid native inspection loaded/).waitFor();
  await importNative();await native.getByRole('heading',{name:'Direct MSI absence reported'}).waitFor();
+ await compatiblePair.waitFor();
+ await native.getByRole('button',{name:'Clear native inspection'}).click();
+ await importRecovery('BUNDLE_COMMITTED');await importBundle();
+ await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
  // Check the longer EXE-specific text in the mobile viewport and axe scan.
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'EXE recovery mobile overflow');
@@ -1092,6 +1158,7 @@ try{
   await rec.getByText(/Recovery report refused/).waitFor();
   await rec.getByText(/Recovery phase unknown/).waitFor();
  }
+ await rec.getByRole('button',{name:'Clear EXE inspection'}).click();
  await importRecovery('MANUAL_REVIEW');
  await rec.getByRole('heading',{name:'Manual review required'}).waitFor();
  await rec.getByText(/Do not reset or reinitialize/).waitFor();
@@ -1108,9 +1175,11 @@ try{
  await rec.getByText(/Recovery report refused/).waitFor();
  await importRecovery('CLEAR');
  await rec.getByRole('heading',{name:'No pending marker reported'}).waitFor();
+ await importBundle();await exeRefused.waitFor();
  await rec.getByRole('button',{name:'Clear recovery report'}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
  await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
+ await rec.getByText(/No state receipt is loaded.*EXE phase\/action/).waitFor();
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();

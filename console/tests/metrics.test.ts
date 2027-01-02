@@ -1034,3 +1034,42 @@ test('failed provider receipt can prepare distinct fixed offline signals without
  assert.equal(fallbackOfflineSelection({mode:'PROVIDER_FALLBACK',orderedSignals:[]}),null);
  assert.equal(fallbackOfflineSelection({mode:'PROVIDER_FALLBACK',orderedSignals:['deadlock;unexpected' as never]}),null);
 });
+
+import {compareNativeRecovery,nativeComparisonCopy} from '../src/native-inspection.ts';
+test('native comparison checks only reported phase and action, not exact sequence, host or JDK identity',()=>{
+ for(const phase of ['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','LEGACY_NATIVE','MANUAL_REVIEW'] as const){
+  const state=decodeUpdateRecovery(JSON.stringify({installedSequence:2,phase,activationPerformed:false}));
+  for(const kind of ['MSI','DEB'] as const){
+   for(const nextAction of ['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED'] as const){
+    const receipt={jdkMajor:21 as const,nextAction,activationPerformed:false as const};
+    const compatible=!(kind==='DEB'&&nextAction==='CONFIRM_PREVIOUS')&&
+      (phase==='RESTORE_PREVIOUS'&&nextAction!=='CONFIRM_COMMITTED'||phase==='CHECK_COMMITTED'&&nextAction==='CONFIRM_COMMITTED');
+    assert.equal(compareNativeRecovery(state,kind,receipt,false),compatible?'COMPATIBLE':'CONFLICT');
+    assert.equal(compareNativeRecovery(state,kind,receipt,true),'MIXED_ADAPTERS');
+   }
+  }
+ }
+ const state=decodeUpdateRecovery('{"installedSequence":9223372036854775807,"phase":"CHECK_COMMITTED","activationPerformed":false}');
+ const receipt=decodeNativeInspection('{"jdkMajor":8,"nextAction":"CONFIRM_COMMITTED","activationPerformed":false}','DEB');
+ assert.equal(compareNativeRecovery(state,'DEB',receipt,false),'COMPATIBLE');
+ assert.equal(compareNativeRecovery(null,'DEB',receipt,false),'NEEDS_STATE');
+ assert.equal(compareNativeRecovery(state,'DEB',null,false),'NO_NATIVE');
+ assert.equal(compareNativeRecovery(null,'DEB',receipt,true),'MIXED_ADAPTERS');
+ assert.match(nativeComparisonCopy.COMPATIBLE,/cannot be matched/);
+});
+
+import {compareBundleRecovery,bundleComparisonCopy} from '../src/bundle-inspection.ts';
+test('EXE next action is compatible only within pending or committed EXE phase',()=>{
+ for(const phase of ['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','LEGACY_NATIVE','MANUAL_REVIEW'] as const){
+  const state=decodeUpdateRecovery(JSON.stringify({installedSequence:2,phase,activationPerformed:false}));
+  for(const nextAction of ['confirm-bundle','confirm-bundle-rollback','MANUAL_REVIEW'] as const){
+   const inspection={nextAction,activated:false as const,journalChanged:false as const};
+   const expected=nextAction==='MANUAL_REVIEW'?'MANUAL_REVIEW':phase==='BUNDLE_PENDING'||(phase==='BUNDLE_COMMITTED'&&nextAction==='confirm-bundle')?'COMPATIBLE':'CONFLICT';
+   assert.equal(compareBundleRecovery(state,inspection),expected);
+  }
+ }
+ assert.equal(compareBundleRecovery(null,{nextAction:'confirm-bundle',activated:false,journalChanged:false}),'NEEDS_STATE');
+ assert.equal(compareBundleRecovery(null,{nextAction:'MANUAL_REVIEW',activated:false,journalChanged:false}),'MANUAL_REVIEW');
+ assert.equal(compareBundleRecovery(null,null),'NO_BUNDLE');
+ assert.match(bundleComparisonCopy.COMPATIBLE,/cannot be matched/);
+});

@@ -179,11 +179,22 @@ require administrator review. Do not delete a pending marker manually.
 
 Save the output of the read-only inspection command as a private JSON file,
 then use Studio → Update recovery → **Separate Windows EXE inspection**.
+ Import the read-only
+state recovery receipt for the same intended maintenance session to
+compare phase/action compatibility. BUNDLE_PENDING can accompany either
+eligible EXE confirmation action; BUNDLE_COMMITTED only the candidate
+confirmation. Other phases are contradictory, a MANUAL_REVIEW result
+always requires preserving evidence and manual review, and without a
+state report no compatible next-step guidance is shown. Clear unrelated
+direct MSI/DEB inspections before comparing an EXE report. None of these
+receipts shares a sequence, JDK major or transaction identifier; compatible
+phase/action values cannot authenticate identity or authorize maintenance.
 It accepts the exact three-field CLI output (up to 1 KiB) and distinguishes
 candidate eligibility, previous-installation eligibility and manual review.
 No confirmation, package operation or upload is available from this view.
-The independent state recovery report is not replaced or matched with this
-file: neither includes a common identity or timestamp, so Studio cannot
+The independent state recovery report is not replaced by this file. Only
+reported phase/action compatibility is compared; neither includes a
+common identity or timestamp, so Studio cannot
 establish the same host, installation or inspection time. Do not act on a
 browser report as authorization. Repeat the documented checks using your
 trusted maintenance CLI and original signed inventories and protected
