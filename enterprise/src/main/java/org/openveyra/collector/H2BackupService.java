@@ -153,10 +153,14 @@ final class H2BackupService {
                     verifyOpenVeyraSchema(conn);
                     verifySampleIndex(conn);
                 }
-                requireExactStagingContents(database, dbFile);
-                FileVaultStore.restrictOwnerOnly(dbFile);
             }
-            if (publish) RecoveryManager.publishNewDirectory(database, target);
+            // Check and restore must enforce the same final file boundary as upgrade.
+            // Close all database handles before inspecting; never ignore an unexpected sidecar.
+            requireExactStagingContents(database, dbFile);
+            if (publish) {
+                FileVaultStore.restrictOwnerOnly(dbFile);
+                RecoveryManager.publishNewDirectory(database, target);
+            }
         } finally {
             try {
                 if (database != null) deleteWorkspace(database);
@@ -166,7 +170,7 @@ final class H2BackupService {
         }
     }
 
-    private enum StagingIssue { MISSING_DATABASE, TRACE, TEMP, LOCK, UNKNOWN }
+    private enum StagingIssue { MISSING_DATABASE, INVALID_DATABASE, TRACE, TEMP, LOCK, UNKNOWN }
 
     /** Fixed-category diagnostics only. Do not include file names, URLs or trace contents. */
     static final class UnexpectedStagingContents extends SQLException {
@@ -176,11 +180,19 @@ final class H2BackupService {
     }
 
     static void requireExactStagingContents(Path database, Path dbFile) throws IOException, SQLException {
+        if (!Files.isDirectory(database, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw new UnexpectedStagingContents(java.util.EnumSet.of(StagingIssue.INVALID_DATABASE));
         try (var files = Files.list(database)) {
             var entries = files.toList();
-            if (entries.equals(List.of(dbFile))) return;
             var issues = java.util.EnumSet.noneOf(StagingIssue.class);
-            if (!entries.contains(dbFile)) issues.add(StagingIssue.MISSING_DATABASE);
+            if (!entries.contains(dbFile)) {
+                issues.add(StagingIssue.MISSING_DATABASE);
+            } else {
+                var attributes = Files.readAttributes(dbFile, java.nio.file.attribute.BasicFileAttributes.class,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                if (!attributes.isRegularFile() || attributes.size() == 0)
+                    issues.add(StagingIssue.INVALID_DATABASE);
+            }
             String dbName = dbFile.getFileName().toString().replaceFirst("\\.mv\\.db$", "");
             for (Path entry : entries) {
                 if (entry.equals(dbFile)) continue;
@@ -199,7 +211,7 @@ final class H2BackupService {
                     issues.add(StagingIssue.UNKNOWN);
                 }
             }
-            throw new UnexpectedStagingContents(issues);
+            if (!issues.isEmpty()) throw new UnexpectedStagingContents(issues);
         }
     }
 
