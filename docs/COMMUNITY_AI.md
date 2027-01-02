@@ -439,3 +439,23 @@ unreliable. Provider fallback and unavailable receipt are separate statuses;
 the cause of a fallback is not in this report. The browser makes no provider
 request, stores no report and clears the selection on clear, tab change or
 disconnect. Nothing is executed or authorized.
+
+For the fixed v1 suite, choose a **Local evaluation CLI provider** in the
+same panel. Only Ollama, llama.cpp and LM Studio are offered. The three
+manual triage commands exactly preserve the template input sequence,
+including the repeated heap signal in case 1. Run each one independently
+twice in your authorized terminal; the browser cannot run commands or
+receive profile credentials, endpoints, model IDs or settings. Do not
+change local policy to permit a denied call. Retain only each redacted
+receipt, or the appropriate unavailable/untested marker.
+
+After comparing the two retained suites, the same local review also
+accepts a single pasted comparison JSON stdout line (optionally ending in
+a single newline). This avoids writing a third comparison file. The
+browser consumes the clipboard without inserting the raw text where
+supported; its fallback input clears immediately. Multiline logs,
+templates and malformed reports are refused. Pasting a new comparison
+invalidates any prior in-flight file read. Changing the local provider
+changes only the command preview, not the provenance of an imported
+comparison. Clear local AI selection, tab exit and disconnect reset
+both the preview and comparison.
