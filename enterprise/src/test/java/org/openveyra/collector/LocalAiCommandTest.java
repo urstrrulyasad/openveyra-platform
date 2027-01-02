@@ -16,6 +16,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class LocalAiCommandTest {
     @TempDir Path temp;
 
+    @Test void helpExplainsSafeInteractiveReportHandoffWithoutOpeningProfiles() {
+        var out = new ByteArrayOutputStream();
+        var stream = new PrintStream(out);
+        assertEquals(0, LocalAiCommand.run(new String[]{"--help"}, temp,
+                label -> { fail("Help must not prompt"); return null; }, Map.of(), stream, stream));
+        String help = out.toString();
+        assertTrue(help.contains("triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>] [--json]"));
+        assertTrue(help.contains("offline <signal[,signal...]> [--json]"));
+        assertTrue(help.contains("Protected triage --json requires an interactive terminal."));
+        assertTrue(help.contains("Copy only the redacted JSON result line to Studio"));
+    }
+
     @Test void localConfigurationUsesHiddenInputsAndRejectsUnattendedOrUnknownCommands() throws Exception {
         var out = new ByteArrayOutputStream();
         var console = new PrintStream(out);

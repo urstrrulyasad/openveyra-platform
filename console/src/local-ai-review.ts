@@ -3,7 +3,7 @@ import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerCh
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal,CheckSource} from './local-ai';
-import {decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
+import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
 import type {AiTriageReport} from './local-ai';
 
 @Component({
@@ -53,10 +53,14 @@ import type {AiTriageReport} from './local-ai';
  @if(offline();as command){
  <div class="command-preview" role="region" aria-label="Offline JSON report command"><code>{{command}} --json</code></div>
  }
- <p>For offline review, save the JSON stdout from the command above. If you have separately run an authorized provider-backed triage in your local terminal with <code>--json</code> as its last option, you can also review its result here. Exit 0 reports a result; exit 2 may report fallback or budget denial, or no report. Keep terminal errors separate. Do not retry a provider from a report.</p>
+ <p>For offline review, save the JSON stdout from the command above or copy its single JSON line. Protected provider-backed triage needs an interactive terminal for the secret prompt: run an authorized triage with <code>--json</code> as its last option and copy only the resulting JSON line (not the prompt or other terminal output). Redirecting output may prevent the protected prompt from working. Exit 0 reports a result; exit 2 may report fallback or budget denial, or no report. Keep terminal errors separate. Do not retry a provider from a report.</p>
  <p class="muted">Import only the redacted CLI JSON, never a profile, key, model response, terminal log or telemetry. This report has no provider, host, model, timestamp or profile identity. It is unauthenticated and may be stale or fabricated; Studio does not verify current CLI policy, authorization or availability. Nothing runs automatically.</p>
  <label for="ai-triage-file">AI triage JSON (up to 4 KiB)</label>
  <input id="ai-triage-file" type="file" accept=".json,application/json" (change)="loadTriage($any($event.target))">
+ <label for="ai-triage-paste">Paste a single redacted triage JSON line</label>
+ <textarea id="ai-triage-paste" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+        aria-describedby="ai-triage-paste-help" (beforeinput)="checkTriagePaste($any($event))" (input)="pasteTriage($any($event))"></textarea>
+ <p class="muted" id="ai-triage-paste-help">Paste once, without the line break. The protected input clears immediately; only validated signal codes and mode remain for review. Do not paste credentials or a terminal transcript.</p>
  @if(triageMessage()){<p role="status">{{triageMessage()}}</p>}
  @if(triageReport();as report){
  <div class="section-head"><h5>{{triageCopy[report.mode].title}}</h5><button type="button" class="secondary" (click)="clearTriage()">Clear triage report</button></div>
@@ -154,6 +158,26 @@ export class LocalAiReview implements OnDestroy{
  });
  private triageRequest=0;
  clearTriage(){this.triageRequest++;this.triageReport.set(null);this.triageMessage.set('');}
+ checkTriagePaste(event:InputEvent){
+  // Refuse multiline content before insertion when the browser supplies it.
+  // The textarea preserves line breaks if beforeinput.data is unavailable.
+  if(event.data!==null&&/[\r\n]/.test(event.data)){
+   event.preventDefault();this.clearTriage();
+   this.triageMessage.set('Triage report refused. Paste only the single redacted JSON line.');
+  }
+ }
+ pasteTriage(event:InputEvent){
+  const input=event.target as HTMLTextAreaElement;
+  const text=input.value;input.value='';
+  this.clearTriage();
+  try{
+   if(event.data!==null&&/[\r\n]/.test(event.data))throw Error('Invalid triage report');
+   this.triageReport.set(decodePastedTriageReport(text));
+   this.triageMessage.set('Local triage report loaded.');
+  }catch{
+   this.triageMessage.set('Triage report refused. Paste only the single redacted JSON line.');
+  }
+ }
  async loadTriage(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
   this.clearTriage();const id=this.triageRequest;this.triageMessage.set('Reading triage report…');

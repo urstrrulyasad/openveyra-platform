@@ -335,7 +335,7 @@ test('offline AI instructions use all nine unique fixed signals in stable catalo
   assert.equal(offlineCommand(bad),null);
  }
 });
-import {decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,MAX_TRIAGE_SIGNALS,reviewSteps,selectedReview,triageModes} from '../src/local-ai.ts';
+import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,MAX_TRIAGE_SIGNALS,reviewSteps,selectedReview,triageModes} from '../src/local-ai.ts';
 test('triage JSON recognizes distinct fixed offline priority and preserves repeated model/fallback observations',()=>{
  const ordered=reviewSteps.map(step=>step.id);
  assert.equal(new Set(ordered).size,9);
@@ -365,6 +365,14 @@ test('triage report rejects unknown fields, invalid types, oversize, and impossi
  for(const invalid of [text.replace('{','{\"mode\":\"BUDGET_DENIED\",'),text.replace('"schemaVersion":1','"schemaVersion":1.0'),
   text.replace('deadlock','dead\\u006cock'),text+' '.repeat(MAX_TRIAGE_REPORT_BYTES)])
   assert.throws(()=>decodeTriageReport(invalid));
+});
+
+test('masked terminal handoff admits one complete ASCII report line only',()=>{
+ const line=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode:'MODEL_ORDERED',orderedSignals:['high_gc']});
+ assert.deepEqual(decodePastedTriageReport(line),{mode:'MODEL_ORDERED',orderedSignals:['high_gc']});
+ for(const invalid of [line+'\n',line+'\r',line+'\t',line+'\0',line+'\u2028','prompt: '+line,
+  line+' private terminal text',JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode:'MODEL_ORDERED',orderedSignals:['high_gc'],secret:'private'}),
+  line+' '.repeat(MAX_TRIAGE_REPORT_BYTES)])assert.throws(()=>decodePastedTriageReport(invalid));
 });
 
 test('local AI profile check instructions permit only catalog provider IDs and static host placeholder',()=>{
