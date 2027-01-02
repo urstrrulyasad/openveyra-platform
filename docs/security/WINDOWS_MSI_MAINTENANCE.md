@@ -97,6 +97,15 @@ run any installer, advance the floor, or clear the pending marker.
 - CONFIRM_COMMITTED: new product matches an already committed floor.
   Downgrade is not eligible.
 
+The offline Studio **Update recovery** panel can review this JSON when you
+select **Windows direct MSI (not EXE)** under **Separate direct MSI or DEB
+inspection**. Import the bounded CLI stdout only. The same field layout is
+used by the DEB inspection, so Studio does not verify that the report came
+from MSI, from this host, or from the current maintenance window. It cannot
+confirm or reinstall a package; the original trusted inputs and explicit
+local verification remain necessary. The report is held in memory only and
+cleared on invalid replacement, installation-type change, tab exit or disconnect.
+
 The JSON includes the selected JDK major, nextAction, and
 activationPerformed=false. Exit 0 is point-in-time guidance only, not
 permission to proceed. Exit 2 means uncertainty or refusal; keep all

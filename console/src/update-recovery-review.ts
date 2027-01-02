@@ -1,4 +1,5 @@
 import {Component,signal,OnDestroy} from '@angular/core';
+import {NativeInspectionReview} from './native-inspection-review';
 import {decodeUpdateRecovery,MAX_RECOVERY_REPORT_BYTES,recoveryGuidance} from './update-recovery';
 import type {UpdateRecoveryReport} from './update-recovery';
 import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleGuidance} from './bundle-inspection';
@@ -6,6 +7,7 @@ import type {BundleInspection} from './bundle-inspection';
 
 @Component({
  selector:'ov-update-recovery-review',
+ imports:[NativeInspectionReview],
  template:`
  <section class="detail update-recovery">
  <div class="section-head"><h2>Offline update recovery review</h2>
@@ -43,6 +45,7 @@ import type {BundleInspection} from './bundle-inspection';
  <p>Use the documented Windows EXE recovery procedure and independently verify current installation, original signed inventories, trusted key and protected state on the maintenance host. Confirmation repeats the checks. No confirmation or installer operation is available in Studio.</p>
  } @else {<p class="muted">No valid EXE inspection loaded. Installed identity and eligibility are unknown.</p>}
  </section>
+ <ov-native-inspection-review></ov-native-inspection-review>
  </section>`
 })
 export class UpdateRecoveryReview implements OnDestroy {

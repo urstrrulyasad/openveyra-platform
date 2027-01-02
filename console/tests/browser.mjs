@@ -607,6 +607,45 @@ try{
  assert.equal(await rec.getByRole('heading',{name:'EXE inspection requires manual review'}).count(),0);
  assert.equal(await rec.getByText('private-bundle-secret',{exact:false}).count(),0);
 
+ // Native direct MSI and DEB share a schema but the operator-selected type changes the interpretation.
+ const native=rec.locator('ov-native-inspection-review'),nativeKind=native.getByLabel('Inspection installation type');
+ const nativeFile=native.getByLabel('Native inspection JSON (up to 1 KiB)');
+ const nativeBody=(action='REINSTALL_PREVIOUS')=>JSON.stringify({jdkMajor:21,nextAction:action,activationPerformed:false});
+ const importNative=(body=nativeBody())=>nativeFile.setInputFiles({name:'native.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ assert(await nativeFile.isDisabled());
+ await nativeKind.selectOption('MSI');await native.getByText(/inspect-msi MAJOR KEY_ID/).waitFor();
+ await importNative('');await native.getByText(/Native inspection refused/).waitFor();
+ await importNative(nativeBody('CONFIRM_PREVIOUS'));await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
+ await importNative();await native.getByRole('heading',{name:'Direct MSI absence reported'}).waitFor();
+ await native.getByText(/reported absent while the prior floor remains/).waitFor();
+ await nativeKind.selectOption('DEB');await native.getByText(/No valid native inspection loaded/).waitFor();
+ await native.getByText(/inspect-deb MAJOR CANDIDATE_STAGE/).waitFor();
+ assert.equal(await native.getByRole('heading',{name:'Direct MSI absence reported'}).count(),0);
+ await importNative(nativeBody('CONFIRM_PREVIOUS'));await native.getByText(/Native inspection refused/).waitFor();
+ await importNative();await native.getByRole('heading',{name:'DEB previous installation reported'}).waitFor();
+ await native.getByText(/reported verified present while the prior floor remains/).waitFor();
+ await importNative(nativeBody('CONFIRM_COMMITTED'));await native.getByRole('heading',{name:'Native committed candidate reported'}).waitFor();
+ await native.getByText(/Never downgrade or lower the protected floor/).waitFor();
+ await native.getByText(/selected type is your own assertion/).waitFor();
+ for(const invalid of [nativeBody().replace('{','{\"jdkMajor\":17,'),JSON.stringify({jdkMajor:21,nextAction:'CONFIRM_COMMITTED',activationPerformed:false,secret:'private-native-secret'}),Buffer.alloc(1025,32),Buffer.from([255,254,0])]){
+  await importNative(invalid);await native.getByText(/Native inspection refused/).waitFor();await native.getByText(/No valid native inspection loaded/).waitFor();
+ }
+ assert.equal(await native.getByText('private-native-secret',{exact:false}).count(),0);
+ // Changing the chosen type invalidates in-flight file reads.
+ await nativeFile.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-native.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishNativeRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },nativeBody());
+ await native.getByText(/Reading native inspection/).waitFor();
+ await nativeKind.selectOption('MSI');await importNative(nativeBody('CONFIRM_PREVIOUS'));
+ await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
+ await nativeFile.evaluate(async input=>{input.finishNativeRead();delete input.finishNativeRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await native.getByRole('heading',{name:'DEB previous installation reported'}).count(),0);
+ await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
+ await native.getByRole('button',{name:'Clear native inspection'}).click();await native.getByText(/No valid native inspection loaded/).waitFor();
+ await importNative();await native.getByRole('heading',{name:'Direct MSI absence reported'}).waitFor();
  // Check the longer EXE-specific text in the mobile viewport and axe scan.
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'EXE recovery mobile overflow');
@@ -650,8 +689,9 @@ try{
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
  await rec.getByText(/No valid EXE inspection loaded/).waitFor();
+ await native.getByText(/No valid native inspection loaded/).waitFor();assert(await nativeFile.isDisabled());
  page.off('request',recCheck);
- assert(recRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('9223372036854775807')&&!url.includes('private-state-secret')&&!url.includes('private-bundle-secret')&&!body),'update recovery must stay local');
+ assert(recRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('9223372036854775807')&&!url.includes('private-state-secret')&&!url.includes('private-bundle-secret')&&!url.includes('private-native-secret')&&!body),'update recovery must stay local');
  // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
  const requests=[];const observeRequest=req=>requests.push(req.method());
@@ -936,6 +976,7 @@ try{
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
  await importBundle();await rec.getByRole('heading',{name:'Candidate identity reported'}).waitFor();
+ await nativeKind.selectOption('DEB');await importNative();await native.getByRole('heading',{name:'DEB previous installation reported'}).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await rec.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -943,6 +984,7 @@ try{
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await rec.getByText(/Recovery phase unknown/).waitFor();
  await rec.getByText(/No valid EXE inspection loaded/).waitFor();
+ await native.getByText(/No valid native inspection loaded/).waitFor();assert(await nativeFile.isDisabled());
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
