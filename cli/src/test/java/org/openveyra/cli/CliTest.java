@@ -213,6 +213,13 @@ class CliTest {
         assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
         assertTrue(outBuf.toString(StandardCharsets.UTF_8).contains("\"verified\":true"));
 
+        Path inside = snap.resolve("unexpected/nested");
+        outBuf.reset();
+        assertNotEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "restore",
+                "--dir", snap.toString(), "--target", inside.toString(), "--json"}, out, err));
+        assertFalse(Files.exists(inside.getParent()));
+        assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "verify", "--dir", snap.toString(), "--json"}, out, err));
+
         outBuf.reset();
         assertEquals(0, OpenVeyraCli.run(new String[]{"manage", "recovery", "restore", "--dir", snap.toString(), "--target", restored.toString(), "--json"}, out, err));
         assertEquals("shield.mode=PROTECT\n", Files.readString(restored.resolve("policy.conf"), StandardCharsets.UTF_8));

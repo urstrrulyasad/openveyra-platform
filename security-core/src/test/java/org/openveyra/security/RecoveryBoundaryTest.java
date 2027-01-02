@@ -33,6 +33,42 @@ class RecoveryBoundaryTest {
         }
     }
 
+    @Test void unpinnedAndPinnedRestoreNeverPublishOrCreateParentInsideSource() throws Exception {
+        var key = KeyGenerator.getInstance("HmacSHA256").generateKey();
+        Path payload = Files.writeString(temp.resolve("settings"), "synthetic recovery content");
+        Path plain = temp.resolve("plain"), authenticated = temp.resolve("authenticated");
+        RecoveryManager.createSnapshot(plain, List.of(payload));
+        String id = RecoveryManager.createPinnedSnapshot(authenticated, List.of(payload), key);
+        for (Path snapshot : List.of(plain, authenticated)) {
+            List<String> before;
+            try (var files = Files.list(snapshot)) {
+                before = files.map(path -> path.getFileName().toString()).sorted().toList();
+            }
+            Path target = snapshot.resolve("uncreated/child");
+            if (snapshot.equals(plain)) {
+                assertThrows(SecurityException.class, () -> RecoveryManager.restoreSnapshot(snapshot, target));
+                assertThrows(SecurityException.class, () -> RecoveryManager.restoreSnapshot(snapshot, snapshot.resolve("direct")));
+                assertTrue(RecoveryManager.verifySnapshot(snapshot));
+            } else {
+                assertThrows(SecurityException.class, () -> RecoveryManager.restoreAuthenticatedSnapshot(snapshot, target, key));
+                assertThrows(SecurityException.class, () -> RecoveryManager.restoreAuthenticatedSnapshot(snapshot, snapshot.resolve("direct"), key));
+                assertThrows(SecurityException.class, () -> RecoveryManager.restorePinnedSnapshot(snapshot, target, key, id));
+                assertTrue(RecoveryManager.verifyPinnedSnapshot(snapshot, key, id));
+            }
+            try (var files = Files.list(snapshot)) {
+                assertEquals(before, files.map(path -> path.getFileName().toString()).sorted().toList());
+            }
+            assertFalse(Files.exists(target.getParent()));
+            assertEquals("synthetic recovery content", Files.readString(snapshot.resolve("settings")));
+        }
+
+        // Existing compatible behavior: create a missing separate parent for an unpinned restore.
+        Path external = temp.resolve("new-parent/nested/restore");
+        RecoveryManager.restoreAuthenticatedSnapshot(authenticated, external, key);
+        assertEquals("synthetic recovery content", Files.readString(external.resolve("settings")));
+        assertTrue(RecoveryManager.verifyPinnedSnapshot(authenticated, key, id));
+    }
+
     @Test void rejectsDuplicateNamesReservedManifestAndEmptySnapshots() throws Exception {
         Path a = Files.writeString(temp.resolve("policy.json"), "a");
         Path b = Files.writeString(Files.createDirectory(temp.resolve("other")).resolve("POLICY.json"), "b");

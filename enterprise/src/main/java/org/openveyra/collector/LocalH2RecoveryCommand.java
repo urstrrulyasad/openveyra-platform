@@ -88,6 +88,8 @@ final class LocalH2RecoveryCommand {
                     throw new SecurityException("Existing private work directory required");
             } else if (second != null && Files.exists(second, LinkOption.NOFOLLOW_LINKS))
                 throw new SecurityException("Destination already exists");
+            if ("h2-check".equals(action)) RecoveryManager.requireSeparateRestoreParent(first, second);
+            else if (positional == 4) RecoveryManager.requireSeparateRestoreParent(first, second.getParent());
             if (positional == 4 && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
                 throw new SecurityException("Invalid database name");
             if (keyDir != null) {

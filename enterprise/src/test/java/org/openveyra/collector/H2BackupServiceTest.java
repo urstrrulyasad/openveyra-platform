@@ -53,6 +53,18 @@ class H2BackupServiceTest {
         assertTrue(store.save("alpha", Collector.parse(json2, now + 1000)));
         assertTrue(store.snapshot("alpha").contains(id2));
 
+        // Reject an invalid nested target before touching the authenticated
+        // snapshot. The previous final verification would only refuse after
+        // creating private staging under this directory.
+        for (Path inside : java.util.List.of(snapDir.resolve("nested"), snapDir.resolve("missing/nested"))) {
+            assertEquals("Expected separate protected restore parent",
+                    assertThrows(SecurityException.class, () ->
+                            H2BackupService.restoreOnlineBackup(snapDir, inside, "openveyra", macKey)).getMessage());
+            assertFalse(Files.exists(inside));
+        }
+        assertFalse(Files.exists(snapDir.resolve("missing")));
+        assertTrue(org.openveyra.security.RecoveryManager.verifyPinnedSnapshot(snapDir, macKey, snapshotId));
+
         // Restore into clean target dir and confirm exact point-in-time consistency (id1 present, id2 absent)
         Path restoreDir = temp.resolve("restored");
         H2BackupService.restoreOnlineBackup(snapDir, restoreDir, "openveyra", macKey);

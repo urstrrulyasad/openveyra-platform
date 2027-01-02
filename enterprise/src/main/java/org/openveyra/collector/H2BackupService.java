@@ -112,6 +112,7 @@ final class H2BackupService {
         if (publish && (target.getParent() == null || Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)))
             throw new SecurityException("Restore destination must be new and offline");
         Path parent = publish ? target.getParent() : target;
+        RecoveryManager.requireSeparateRestoreParent(snapshotDir, parent);
         if (action == Action.UPGRADE_COPY && (!Files.isDirectory(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 || !parent.toRealPath().equals(parent.toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 || parent.toRealPath().startsWith(snapshotDir.toRealPath())))

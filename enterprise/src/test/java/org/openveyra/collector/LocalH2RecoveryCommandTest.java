@@ -51,6 +51,19 @@ class LocalH2RecoveryCommandTest {
                 key, inputs(pass), out, out));
         assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-verify",snapshot.toString()},
                 key, inputs("wrong-test-passphrase"), out, out));
+        // A path inside the authenticated backup must be rejected before the
+        // credential prompt and before any private staging directory is created.
+        for (String operation : java.util.List.of("h2-restore", "h2-upgrade-copy")) {
+            for (Path destination : java.util.List.of(snapshot.resolve("nested"), snapshot.resolve("missing/nested"))) {
+                assertEquals(2, LocalH2RecoveryCommand.run(new String[]{operation, snapshot.toString(),
+                        destination.toString(), "openveyra", "--db-user", "maintenance"}, key,
+                        label -> { fail("Restore inside snapshot must refuse before prompting"); return null; }, out, out));
+                assertFalse(Files.exists(destination));
+            }
+        }
+        assertFalse(Files.exists(snapshot.resolve("missing")));
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-verify", snapshot.toString()},
+                key, inputs(pass), out, out));
         Path scratch = Files.createDirectory(temp.resolve("scratch"));
         Path keep = Files.writeString(scratch.resolve("keep"), "do not change");
         Path sourceDb = database.resolveSibling("openveyra.mv.db");

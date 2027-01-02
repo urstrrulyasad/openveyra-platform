@@ -147,7 +147,9 @@ public final class RecoveryManager {
         Path root = snapshotRoot(snapshotDir);
         // Keep the exact authenticated manifest in memory; never reread it after verification.
         Map<String, String> manifest = readManifest(root, macKey, id);
-        Path target = newDestination(targetDir);
+        Path requested = targetDir.toAbsolutePath().normalize();
+        requireSeparateRestoreParent(root, requested.getParent());
+        Path target = newDestination(requested);
         Path staging = createPrivateWorkspace(target.getParent());
         try {
             for (var entry : manifest.entrySet()) {
@@ -161,6 +163,25 @@ public final class RecoveryManager {
         } finally {
             deleteWorkspace(staging);
         }
+    }
+
+    /**
+     * Check the restore workspace parent without creating anything. An
+     * unpinned restore may create missing external parents, so resolve the
+     * nearest existing ancestor before any directory creation. Never admit
+     * a destination or scratch workspace inside its source snapshot.
+     */
+    public static void requireSeparateRestoreParent(Path snapshotDir, Path parent) throws IOException {
+        Path root = snapshotRoot(snapshotDir);
+        if (parent == null) throw new SecurityException("Expected separate protected restore parent");
+        Path normalized = parent.toAbsolutePath().normalize();
+        if (normalized.startsWith(root)) throw new SecurityException("Expected separate protected restore parent");
+        FileVaultStore.checkPath(normalized, false);
+        Path existing = normalized;
+        while (existing != null && Files.notExists(existing, NOFOLLOW)) existing = existing.getParent();
+        if (existing == null || !Files.isDirectory(existing, NOFOLLOW)
+                || existing.toRealPath().startsWith(root.toRealPath()))
+            throw new SecurityException("Expected separate protected restore parent");
     }
 
     private static Path snapshotRoot(Path path) throws IOException {
