@@ -81,3 +81,55 @@ Exit 0 and installedBundleMatched=true are a read-only snapshot, not proof
 of every installed file, Authenticode trust or safe activation. On refusal
 (exit 2), keep the evidence unchanged and inspect locally. No installer,
 uninstall, recovery or other change to the installed product is performed.
+
+## Record and reconcile operator-managed maintenance
+
+These three commands change **protected update state only**. They never
+launch an installer, schedule a task, change a registry entry, or perform
+an uninstall or downgrade. They are for an administrator managing an EXE
+installation through an independently approved offline maintenance process.
+Do not use them for direct MSI or Debian installations. Existing unsigned
+development fixtures are not release authorization.
+
+Keep the verified original pair, its independently provisioned public key,
+and the protected maintenance tree unchanged throughout. Use the same
+external trusted CLI, elevated account and JDK major as above. Stop writers
+and exclude competing maintenance. The store lock serializes cooperating
+state commands, not Windows Installer or other administrators.
+
+1. Before the planned change, record the exact installed original:
+
+       openveyra update prepare-bundle 21 release-key-1 --confirm-offline
+
+   This checks both signed inventories and all six files, the previous
+   registration, product, engine and protected sequence. It writes an
+   owner-only intent binding both signed statements and the trusted key.
+   The sequence stays unchanged. A second preparation or a different
+   package operation cannot replace an unresolved intent.
+2. Keep the operator's native maintenance separate. A successful preparation
+   is not proof of Authenticode, authorization to run arbitrary code or a
+   substitute for approval, service checks, backups and a rollback plan.
+3. Once Windows has settled, no installer is active, any required reboot
+   is complete, and the administrator has independently checked the outcome,
+   select **one** operation based on what actually remains installed:
+
+   - Exact new candidate: use
+     **openveyra update confirm-bundle 21 release-key-1 --confirm-offline**.
+     The verifier now expects the *new* bundle registration, MSI identity
+     and cached engine. Success advances the sequence and clears the intent.
+   - Unchanged original, including a completed native rollback or a cancelled
+     change: use
+     **openveyra update confirm-bundle-rollback 21 release-key-1 --confirm-offline**.
+     This confirms the *previous* installation and clears the intent without
+     advancing the sequence. It does not restore missing files.
+   - Anything else: preserve the evidence for manual review. Do not retry
+     a package, force a rollback or change the sequence to make it match.
+
+Exit 0 confirms the requested state operation only. On exit 2 or interruption,
+inspect the protected state using **update state recovery**. BUNDLE_PENDING
+means the prior sequence is still recorded; check the actual installation
+before choosing a confirmation. BUNDLE_COMMITTED means publication already
+succeeded but cleanup is pending: only confirm-bundle is eligible. Never
+confirm a rollback after the new sequence was committed. Missing or
+altered evidence, expired signatures, revoked keys and unknown installations
+require administrator review. Do not delete a pending marker manually.

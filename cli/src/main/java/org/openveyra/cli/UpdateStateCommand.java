@@ -55,8 +55,10 @@ final class UpdateStateCommand {
                     out.printf("Installed sequence: %d%nRecovery phase: %s%n", report.installedSequence(), report.phase());
                     out.println(switch (report.phase()) {
                         case CLEAR -> "No pending marker. This does not verify installed package health.";
-                        case RESTORE_PREVIOUS -> "Uncommitted transaction. Check package manager state before recover-deb with the original pair.";
-                        case CHECK_COMMITTED -> "New sequence committed. Use recover-deb with the original pair to verify; do not downgrade.";
+                        case RESTORE_PREVIOUS -> "Uncommitted transaction. Check package manager state before recover-deb or direct recover-msi with the original pair.";
+                        case CHECK_COMMITTED -> "New sequence committed. Verify with the matching DEB or direct MSI adapter; do not downgrade.";
+                        case BUNDLE_PENDING -> "Windows EXE work pending. Verify the actual installation before confirming the candidate or the original. Do not run direct MSI recovery.";
+                        case BUNDLE_COMMITTED -> "Windows EXE sequence committed. Recheck only the new bundle with confirm-bundle. Never downgrade.";
                         case MANUAL_REVIEW -> "Inconsistent, unsafe or revoked recovery information. Preserve files for operator review.";
                     });
                 }
