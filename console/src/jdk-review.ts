@@ -1,6 +1,8 @@
 import {Component,computed,input,signal,OnDestroy} from '@angular/core';
 import {countMatches,decodeJdkSelection,MAX_JDK_REPORT_BYTES} from './jdk-selection';
 import type {JdkRow,JdkSelection} from './jdk-selection';
+import {decodeJdkIntegrity,MAX_JDK_INTEGRITY_BYTES} from './jdk-integrity';
+import type {JdkIntegrity} from './jdk-integrity';
 
 @Component({
  selector:'ov-jdk-review',
@@ -38,6 +40,31 @@ import type {JdkRow,JdkSelection} from './jdk-selection';
  } @else {<p>No previous user default was recorded.</p>}
  <p class="muted">This comparison uses an imported snapshot and the collector’s last inventory. Equal counts do not prove the same installation. Neither preference affects the private management runtime.</p>
  }
+ <h3>Check the selected Java launcher's bytes</h3>
+ <div class="command-preview" role="region" aria-label="JDK launcher integrity command"><code>openveyra jdk verify-selection --project . --sha256 EXPECTED_JAVA_SHA256 --json</code></div>
+ <p>Run in the project terminal using the same trusted search root as explain. Substitute an independently obtained SHA-256 digest for the exact application <code>bin/java</code> (or <code>bin/java.exe</code>) in your terminal only. Add <code>--root</code> with your trusted local search directory if needed. This only hashes the uniquely selected launcher; the selected launcher is not executed and no preference changes. It is not publisher authentication, whole-JDK verification or runtime compatibility.</p>
+ <label for="jdk-integrity-report">JDK launcher integrity JSON (up to 1 KiB)</label>
+ <input id="jdk-integrity-report" type="file" accept=".json,application/json" (change)="loadIntegrity($any($event.target))">
+ @if(integrityMessage()){<p role="status">{{integrityMessage()}}</p>}
+ @if(integrity();as i){
+ <button type="button" class="secondary" (click)="clearIntegrity()">Clear integrity report</button>
+ <dl><div><dt>Requested JDK</dt><dd>{{i.requestedVersion}}</dd></div>
+ <div><dt>Preference source</dt><dd>{{sources[i.source]}}</dd></div>
+ <div><dt>Selected version</dt><dd>{{i.selectedVersion??'Unresolved'}}</dd></div>
+ <div><dt>Matching installations</dt><dd>{{i.matches}}</dd></div></dl>
+ @switch(i.result){
+ @case('MATCH'){<p>Launcher digest match reported. This is not whole-JDK approval.</p>}
+ @case('MISMATCH'){<p class="warning">Launcher digest mismatch reported. Do not run this installation until checked locally.</p>}
+ @case('MISSING'){<p class="warning">No matching installation; nothing was hashed.</p>}
+ @case('AMBIGUOUS'){<p class="warning">Multiple matching installations; nothing was hashed.</p>}
+ }
+ @if(report();as selection){
+ @if(selection.source!==i.source||selection.version!==i.requestedVersion||selection.resolution!==i.resolution||selection.matches!==i.matches){
+ <p class="warning">The selection and integrity reports disagree. Recheck the project and trusted search roots locally.</p>
+ } @else {<p>Selection metadata agrees, but this cannot establish the same host or installation.</p>}
+ }
+ <p class="muted">Imported result is unauthenticated and may be outdated or fabricated. Studio does not hash a host file. Paths, digests and launcher output are not included.</p>
+ }
  </section>`
 })
 export class JdkReview implements OnDestroy {
@@ -53,8 +80,28 @@ export class JdkReview implements OnDestroy {
   const version=this.report()?.previousDefault;
   return version?countMatches(this.inventory(),version):null;
  });
+ readonly integrity=signal<JdkIntegrity|null>(null);
+ readonly integrityMessage=signal('');
+ private integrityRequest=0;
+ clearIntegrity(){this.integrityRequest++;this.integrity.set(null);this.integrityMessage.set('');}
+ async loadIntegrity(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';
+  if(!file)return;
+  this.clearIntegrity();
+  const request=this.integrityRequest;
+  this.integrityMessage.set('Reading integrity report…');
+  try{
+   if(file.size>MAX_JDK_INTEGRITY_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(request!==this.integrityRequest)return;
+   this.integrity.set(decodeJdkIntegrity(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+   this.integrityMessage.set('Launcher integrity report loaded locally.');
+  }catch{
+   if(request===this.integrityRequest)this.integrityMessage.set('Integrity report refused. Choose the redacted CLI verify-selection JSON.');
+  }
+ }
  private request=0;
- clear(){this.request++;this.report.set(null);this.message.set('');}
+ clear(){this.request++;this.report.set(null);this.message.set('');this.clearIntegrity();}
  ngOnDestroy(){this.clear();}
  async load(input:HTMLInputElement){
   const file=input.files?.[0];

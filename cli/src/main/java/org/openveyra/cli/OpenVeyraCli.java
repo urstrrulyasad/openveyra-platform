@@ -57,7 +57,7 @@ public final class OpenVeyraCli {
                 case "doctor" -> handleDoctor(manager, json, out);
                 case "manage" -> handleManage(manager, args, json, out, err);
                 case "sbom" -> handleScan(new String[]{"scan", "--file", args.length > 1 ? args[1] : "", "--json"}, true, out, err);
-                case "jdk" -> handleAdvancedJdk(manager, args, out);
+                case "jdk" -> handleAdvancedJdk(manager, args, out, err);
                 case "recovery" -> handleRecovery(args, json, out, err);
                 case "license" -> handleLicense(json, out);
                 default -> {
@@ -114,6 +114,7 @@ public final class OpenVeyraCli {
         out.println("  update state revoke --state <file> --key-id <id>  Permanently revoke a signing key");
         out.println("  doctor [--json]        Check bundled app JDK, mgmt runtime, Studio UI, and health");
         out.println("  jdk list               List locally discovered application JDKs (metadata only)");
+        out.println("  jdk verify-selection --sha256 <digest> [--project <dir>] [--root <trusted-dir>] [--json]");
         out.println("  jdk explain [--project <dir>] [--root <trusted-dir>] [--json]");
         out.println("  jdk select-installed <version> [--root <trusted-dir>]  Require one discovered match");
         out.println("  jdk rollback-installed [--root <trusted-dir>]  Restore only an available selection");
@@ -668,7 +669,7 @@ public final class OpenVeyraCli {
         return switch (shifted[0]) {
             case "recovery" -> handleRecovery(shifted, json, out, err);
             case "license" -> handleLicense(json, out);
-            case "jdk" -> handleAdvancedJdk(manager, shifted, out);
+            case "jdk" -> handleAdvancedJdk(manager, shifted, out, err);
             case "ai" -> handleLocalMaintenance(shifted, "--openveyra-local-ai", err);
             case "flow" -> handleLocalMaintenance(shifted, "--openveyra-local-flow", err);
             default -> {
@@ -709,7 +710,7 @@ public final class OpenVeyraCli {
         }
     }
 
-    private static int handleAdvancedJdk(JdkManager manager, String[] args, java.io.PrintStream out) throws Exception {
+    private static int handleAdvancedJdk(JdkManager manager, String[] args, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         String sub = args.length >= 2 ? args[1] : "discover";
         return switch (sub) {
             case "list", "discover" -> {
@@ -729,6 +730,7 @@ public final class OpenVeyraCli {
                 out.println("Selected application JDK " + version + " for this user; project pins take precedence.");
                 yield 0;
             }
+            case "verify-selection" -> verifyJdkSelection(manager,args,out,err);
             case "home", "run", "explain" -> {
                 Path project = Path.of(".");
                 Path root = null;
@@ -802,6 +804,40 @@ public final class OpenVeyraCli {
             }
             default -> throw new IllegalArgumentException("Unknown jdk subcommand: " + sub);
         };
+    }
+
+    private static int verifyJdkSelection(JdkManager manager,String[] args,java.io.PrintStream out,
+                                          java.io.PrintStream err) {
+        try {
+            Path project=Path.of(".");
+            Path root=null;
+            String digest=null;
+            boolean projectSpecified=false,json=false;
+            for (int i=2;i<args.length;i++) {
+                String flag=args[i];
+                if ("--json".equals(flag) && !json) { json=true; continue; }
+                if (i+1>=args.length || args[i+1].isBlank() || args[i+1].startsWith("--"))
+                    throw new IllegalArgumentException();
+                String value=args[++i];
+                if ("--project".equals(flag)&&!projectSpecified) { project=Path.of(value); projectSpecified=true; }
+                else if ("--root".equals(flag)&&root==null) root=Path.of(value);
+                else if ("--sha256".equals(flag)&&digest==null) digest=value;
+                else throw new IllegalArgumentException();
+            }
+            if (digest==null || !digest.matches("(?i)[0-9a-f]{64}")) throw new IllegalArgumentException();
+            var result=manager.verifySelection(project,root==null ? JdkManager.defaultSearchRoots() : List.of(root),digest);
+            if (json) out.printf(java.util.Locale.ROOT,"{\"schemaVersion\":1,\"kind\":\"openveyra-jdk-integrity\",\"source\":\"%s\","
+                            + "\"requestedVersion\":\"%s\",\"resolution\":\"%s\",\"matches\":%d,"
+                            + "\"selectedVersion\":%s,\"major\":%s,\"result\":\"%s\"}%n",
+                    result.source(),result.requestedVersion(),result.resolution(),result.matches(),
+                    result.selectedVersion()==null?"null":"\""+result.selectedVersion()+"\"",
+                    result.major()==null?"null":result.major().toString(),result.result());
+            else out.println("Selected launcher integrity: "+result.result()+". Selected launcher not executed; not publisher authentication.");
+            return !out.checkError() && "MATCH".equals(result.result()) ? 0 : 2;
+        } catch (Exception denied) {
+            err.println("JDK selection integrity review refused. Check the trusted digest, project and installation.");
+            return 2;
+        }
     }
 
     private static int handleRecovery(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {

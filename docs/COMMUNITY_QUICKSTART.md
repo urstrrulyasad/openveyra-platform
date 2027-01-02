@@ -207,6 +207,33 @@ launched by these metadata checks. The separate jdk run command probes the
 selected binary before running it. These commands never change OS PATH,
 system alternatives or JAVA_HOME.
 
+### Check the selected application launcher digest
+
+    openveyra jdk verify-selection --project . --sha256 EXPECTED_JAVA_SHA256 --json
+
+Replace the placeholder with the independently trusted digest of the exact
+application `bin/java` or `bin/java.exe`, not the archive or private
+management runtime. Use the same trusted local `--root` as explain when
+needed. This command requires unique project resolution and hashes only
+the selected regular, non-symlink launcher (64 MiB limit, 10-second
+hash-processing deadline). It refuses detected file or selection changes,
+and requires one exact version declaration in bounded, physical release
+metadata. Integrity-specific discovery refuses unsafe or malformed candidate
+metadata; narrow to a trusted explicit root if needed. It does not execute
+the selected launcher or use its environment JVM options. A stalled
+filesystem itself is outside this deadline guarantee. On Unix it also
+refuses hardlinked launchers. No OS or JDK preferences change.
+
+Exit 0 means MATCH against the supplied digest; exit 2 reports MISMATCH,
+MISSING, AMBIGUOUS, or a refusal. No substitute launcher is hashed.
+The optional redacted JSON contains only source, requested/selected version,
+major, resolution, match count and result; no path, digest, process output
+or publisher claim. Import it in Studio's JDK selection review to compare
+with a prior explain snapshot. The report is not authenticated and agreement
+does not mean the same host/installation. A digest match is not whole-JDK
+integrity, publisher authentication, runtime health or permission to execute
+a program.
+
 ### Optimize a selected monitored JVM
 
 `openveyra optimize --self --json` describes only the local CLI JVM.

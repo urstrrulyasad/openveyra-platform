@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -54,6 +55,10 @@ public final class JdkManager {
     }
 
     public List<JdkInstallation> discover(List<Path> searchRoots) throws IOException {
+        return discover(searchRoots,false);
+    }
+
+    private List<JdkInstallation> discover(List<Path> searchRoots, boolean strictMetadata) throws IOException {
         Map<Path, JdkInstallation> found = new LinkedHashMap<>();
         String currentDefault = readActiveDefault();
         if (currentDefault == null) currentDefault = DEFAULT_MAJOR;
@@ -61,11 +66,11 @@ public final class JdkManager {
             if (root == null || !Files.isDirectory(root)) continue;
             // Both an explicitly selected application JDK and the actual installed
             // side-by-side layout (/opt/openveyra/jdk-N/app-jdk) are supported.
-            addCandidate(found, root, currentDefault);
+            addCandidate(found, root, currentDefault,strictMetadata);
             if (isJdkHome(root) || isJdkHome(root.resolve("app-jdk"))) continue;
             try (Stream<Path> children = Files.list(root)) {
                 var it = children.filter(Files::isDirectory).iterator();
-                while (it.hasNext()) addCandidate(found, it.next(), currentDefault);
+                while (it.hasNext()) addCandidate(found, it.next(), currentDefault,strictMetadata);
             } catch (java.nio.file.AccessDeniedException ignored) {
                 // An inaccessible optional inventory root must not hide other installations.
             }
@@ -76,11 +81,11 @@ public final class JdkManager {
                 .toList();
     }
 
-    private static void addCandidate(Map<Path, JdkInstallation> found, Path candidate, String active) {
+    private static void addCandidate(Map<Path, JdkInstallation> found, Path candidate, String active, boolean strictMetadata) {
         if (candidate.getFileName() != null && candidate.getFileName().toString().equalsIgnoreCase("mgmt-runtime")) return;
-        if (isJdkHome(candidate)) addIfValid(found, candidate, active);
+        if (isJdkHome(candidate)) addIfValid(found, candidate, active,strictMetadata);
         Path bundled = candidate.resolve("app-jdk");
-        if (isJdkHome(bundled)) addIfValid(found, bundled, active);
+        if (isJdkHome(bundled)) addIfValid(found, bundled, active,strictMetadata);
         // Never recurse into mgmt-runtime or arbitrary project directories.
     }
 
@@ -90,7 +95,11 @@ public final class JdkManager {
     }
 
     private List<JdkInstallation> matching(String desired, List<Path> roots) throws IOException {
-        return discover(roots).stream().filter(j -> desired.matches("[0-9]+")
+        return matching(desired,roots,false);
+    }
+
+    private List<JdkInstallation> matching(String desired, List<Path> roots, boolean strictMetadata) throws IOException {
+        return discover(roots,strictMetadata).stream().filter(j -> desired.matches("[0-9]+")
                 ? desired.equals(Integer.toString(j.major())) : desired.equals(j.version())).toList();
     }
 
@@ -99,6 +108,124 @@ public final class JdkManager {
                 ? "No installed application JDK matches the selected version"
                 : "Multiple installed JDKs match; pin an exact version or select a trusted --root");
         return matches.get(0);
+    }
+
+    /** Redacted result of hashing the fixed selected application launcher only. */
+    public record SelectionIntegrity(String source, String requestedVersion, String resolution,
+                                     int matches, String selectedVersion, Integer major, String result) {}
+
+    private static final long MAX_LAUNCHER_BYTES = 64L * 1024 * 1024;
+    private static final long MAX_HASH_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+
+    /**
+     * Verify the actual selected launcher bytes against a separately obtained
+     * digest. Metadata alone is not publisher provenance; never execute any JDK
+     * or return the executable path or digest from this method.
+     */
+    public SelectionIntegrity verifySelection(Path project, List<Path> roots, String expectedSha256) throws IOException {
+        if (expectedSha256 == null || !expectedSha256.matches("(?i)[0-9a-f]{64}")
+                || !Files.isDirectory(project,LinkOption.NOFOLLOW_LINKS)
+                || !project.toRealPath().equals(project.toRealPath(LinkOption.NOFOLLOW_LINKS)))
+            throw new SecurityException("Invalid selection verification inputs");
+        SelectionInfo before = explain(project,roots,true);
+        if (!strictVersion(before.version())) throw new SecurityException("Invalid selected preference");
+        int count = before.candidates().size();
+        if (count > 256) throw new SecurityException("Too many candidate installations");
+        if (count != 1) {
+            // A report of absence/ambiguity must never hash a substitute.
+            if (!before.equals(explain(project,roots,true))) throw new SecurityException("Selection changed");
+            return new SelectionIntegrity(before.source(),before.version(),before.resolution(),count,
+                    null,null,before.resolution());
+        }
+        JdkInstallation chosen = before.candidates().get(0);
+        if (!strictVersion(chosen.version())) throw new SecurityException("Invalid release version");
+        String release = verifiedRelease(chosen);
+        Path bin = chosen.home().resolve("bin"), launcher = bin.resolve(javaExecutable());
+        if (!Files.isDirectory(bin,LinkOption.NOFOLLOW_LINKS) || !bin.equals(bin.toRealPath())
+                || !Files.isRegularFile(launcher,LinkOption.NOFOLLOW_LINKS) || !launcher.equals(launcher.toRealPath()))
+            throw new SecurityException("Unsafe selected launcher");
+        var original = launcherAttributes(launcher);
+        MessageDigest md;
+        try { md=MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        long total = 0, started = System.nanoTime();
+        try (InputStream in = Files.newInputStream(launcher,LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[32768];
+            int n;
+            while ((n=in.read(buffer)) != -1) {
+                total += n;
+                if (total > MAX_LAUNCHER_BYTES || total > original.size()
+                        || System.nanoTime()-started > MAX_HASH_NANOS || Thread.currentThread().isInterrupted())
+                    throw new SecurityException("Selected launcher changed or hash budget exceeded");
+                md.update(buffer,0,n);
+            }
+        }
+        if (System.nanoTime()-started > MAX_HASH_NANOS || Thread.currentThread().isInterrupted())
+            throw new SecurityException("Hash budget exceeded");
+        var after = launcherAttributes(launcher);
+        // Refuse a changed path, file or preference instead of claiming that
+        // an earlier selection represents the current project.
+        if (total != original.size() || original.size() != after.size()
+                || !original.lastModifiedTime().equals(after.lastModifiedTime())
+                || !java.util.Objects.equals(original.fileKey(),after.fileKey())
+                || !launcher.equals(launcher.toRealPath())
+                || !release.equals(verifiedRelease(chosen))
+                || !before.equals(explain(project,roots,true)))
+            throw new SecurityException("Selected installation or preference changed");
+        boolean matched = MessageDigest.isEqual(md.digest(),HexFormat.of().parseHex(expectedSha256));
+        return new SelectionIntegrity(before.source(),before.version(),"UNIQUE",1,
+                chosen.version(),chosen.major(),matched ? "MATCH" : "MISMATCH");
+    }
+
+    private static boolean strictVersion(String version) {
+        return version != null && version.matches("[0-9][0-9A-Za-z._+-]{0,31}");
+    }
+
+    /** Re-read bounded, physical release metadata; do not trust discovery's first regex hit. */
+    private static String verifiedRelease(JdkInstallation chosen) throws IOException {
+        String text = readVerifiedRelease(chosen.home().resolve("release"));
+        if (!chosen.version().equals(strictReleaseVersion(text)))
+            throw new SecurityException("Release version changed");
+        return text;
+    }
+
+    private static String readVerifiedRelease(Path file) throws IOException {
+        if (!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS) || !file.equals(file.toRealPath()))
+            throw new SecurityException("Unsafe release metadata");
+        var before = launcherAttributes(file);
+        if (before.size() > 65536) throw new SecurityException("Oversized release metadata");
+        byte[] raw;
+        try (InputStream in = Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)) {
+            raw = in.readNBytes(65537);
+        }
+        var after = launcherAttributes(file);
+        if (raw.length != before.size() || before.size()!=after.size()
+                || !before.lastModifiedTime().equals(after.lastModifiedTime())
+                || !java.util.Objects.equals(before.fileKey(),after.fileKey())
+                || !file.equals(file.toRealPath()))
+            throw new SecurityException("Release metadata changed");
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString();
+    }
+
+    private static String strictReleaseVersion(String text) {
+        Matcher version = VERSION_LINE.matcher(text);
+        if (!version.find()) throw new SecurityException("Missing release version");
+        String token=version.group(1);
+        if (!strictVersion(token) || version.find()) throw new SecurityException("Ambiguous or malformed release version");
+        long exact = text.lines().filter(line -> line.equals("JAVA_VERSION=\"" + token + "\"")).count();
+        long declarations = text.lines().filter(line -> line.stripLeading().startsWith("JAVA_VERSION=")).count();
+        if (exact != 1 || declarations != 1) throw new SecurityException("Invalid release declaration");
+        return token;
+    }
+
+    private static BasicFileAttributes launcherAttributes(Path launcher) throws IOException {
+        var attrs = Files.readAttributes(launcher,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if (!attrs.isRegularFile() || attrs.size() < 1 || attrs.size() > MAX_LAUNCHER_BYTES)
+            throw new SecurityException("Invalid selected launcher");
+        if (launcher.getFileSystem().supportedFileAttributeViews().contains("unix")
+                && ((Number)Files.getAttribute(launcher,"unix:nlink",LinkOption.NOFOLLOW_LINKS)).longValue()!=1)
+            throw new SecurityException("Linked launcher refused");
+        return attrs;
     }
 
     /** Explicit child invocation only; never modifies the parent process environment or OS PATH. */
@@ -152,11 +279,15 @@ public final class JdkManager {
 
     /** Read-only metadata, never execute a JVM when explaining a selection. */
     public SelectionInfo explain(Path projectDir, List<Path> roots) throws IOException {
+        return explain(projectDir,roots,false);
+    }
+
+    private SelectionInfo explain(Path projectDir, List<Path> roots, boolean strictMetadata) throws IOException {
         Path pin = nearestPin(projectDir);
         Selection saved = readSelection();
         String source = pin != null ? "PROJECT_PIN" : saved.active() == null ? "BUILT_IN" : "USER_DEFAULT";
         String version = pin != null ? readPreference(pin) : saved.active() == null ? DEFAULT_MAJOR : saved.active();
-        return new SelectionInfo(source, version, pin, saved.previous(), matching(version, roots));
+        return new SelectionInfo(source, version, pin, saved.previous(), matching(version,roots,strictMetadata));
     }
 
     /** Select exactly one discovered application version, without ever persisting a path. */
@@ -312,11 +443,19 @@ public final class JdkManager {
         return Integer.parseInt(parts[0]);
     }
 
-    private static void addIfValid(Map<Path, JdkInstallation> found, Path jdkHome, String currentDefault) {
+    private static void addIfValid(Map<Path, JdkInstallation> found, Path jdkHome, String currentDefault, boolean strictMetadata) {
         try {
             jdkHome = jdkHome.toRealPath();
             if (jdkHome.getFileName() != null && jdkHome.getFileName().toString().equalsIgnoreCase("mgmt-runtime")) return;
             Path release = jdkHome.resolve("release");
+            if (strictMetadata) {
+                String version = strictReleaseVersion(readVerifiedRelease(release));
+                int major = parseMajor(version);
+                if (major <= 0) throw new SecurityException("Invalid release major");
+                boolean def = version.equals(currentDefault) || String.valueOf(major).equals(currentDefault);
+                found.putIfAbsent(jdkHome,new JdkInstallation(version,major,jdkHome,def));
+                return;
+            }
             if (Files.size(release) > 65536) return;
             String releaseText = Files.readString(release, StandardCharsets.UTF_8);
             Matcher m = VERSION_LINE.matcher(releaseText);
@@ -329,7 +468,9 @@ public final class JdkManager {
                 found.putIfAbsent(jdkHome, new JdkInstallation(ver, major, jdkHome, def));
             }
         } catch (Exception ignored) {
-            // Skip unreadable JDK release files safely.
+            // Preserve ordinary inventory behavior. The new integrity operation
+            // instead refuses malformed or unsafe candidate metadata before use.
+            if (strictMetadata) throw new SecurityException("JDK release metadata refused",ignored);
         }
     }
 

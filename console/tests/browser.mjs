@@ -500,13 +500,50 @@ try{
  await page.getByText('Project pin',{exact:true}).waitFor({state:'detached'});
  await importJdk({resolution:'UNIQUE',candidates:[privateDir+'/one']});
  await page.getByText(/One matching installation was reported/).waitFor();
+ await page.getByRole('region',{name:'JDK launcher integrity command'}).getByText('openveyra jdk verify-selection --project . --sha256 EXPECTED_JAVA_SHA256 --json',{exact:true}).waitFor();
+ const integrityFile=page.getByLabel('JDK launcher integrity JSON (up to 1 KiB)');
+ const integrityData={schemaVersion:1,kind:'openveyra-jdk-integrity',source:'PROJECT_PIN',requestedVersion:'17',
+  resolution:'UNIQUE',matches:1,selectedVersion:'17.0.10',major:17,result:'MATCH'};
+ const importIntegrity=(patch={})=>integrityFile.setInputFiles({name:'integrity.json',mimeType:'application/json',
+  buffer:Buffer.from(JSON.stringify({...integrityData,...patch}))});
+ await importIntegrity();
+ await page.getByText(/Launcher digest match reported/).waitFor();
+ await page.getByText(/Selection metadata agrees/).waitFor();
+ assert.equal(await integrityFile.inputValue(),'');
+ await importIntegrity({result:'MISMATCH'});
+ await page.getByText(/Launcher digest mismatch reported/).waitFor();
+ await importIntegrity({requestedVersion:'21',selectedVersion:'21.0.5',major:21});
+ await page.getByText(/selection and integrity reports disagree/).waitFor();
+ await importIntegrity({digest:'private-synthetic-digest'});
+ await page.getByText(/Integrity report refused/).waitFor();
+ assert.equal((await page.content()).includes('private-synthetic-digest'),false);
+ await importIntegrity();
+ await page.getByText(/Launcher digest match reported/).waitFor();
+ const integrityAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(integrityAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'JDK integrity mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ // Hold a synthetic read open across navigation. The destroyed view
+ // must not decode or expose that stale report in the new view.
+ await integrityFile.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-integrity.json');
+  const bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishIntegrityRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(integrityData));
+ await page.getByText(/Reading integrity report/).waitFor();
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();
  await jdkInput.waitFor({state:'detached'});
  await page.getByRole('tab',{name:/^JDKs/}).click();
  await jdkInput.waitFor();
+ await page.evaluate(async()=>{window.finishIntegrityRead();delete window.finishIntegrityRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await page.getByText('Project pin',{exact:true}).count(),0);
+ assert.equal(await page.getByText(/Launcher digest match reported/).count(),0);
+ assert.equal(await page.getByText(/Integrity report refused/).count(),0);
  page.off('request',requestCheck);
- assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes(privateDir)&&!body),'JDK report must stay local');
+ assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes(privateDir)&&!url.includes('private-synthetic-digest')&&!body),'JDK report must stay local');
  // Read-only update recovery metadata never reveals paths or performs package work.
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  const rec=page.locator('ov-update-recovery-review');

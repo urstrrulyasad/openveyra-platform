@@ -662,3 +662,20 @@ test('profile restore command contains only fixed provider, confirmation and ter
  assert.equal(profileRestoreCommand('azure-openai'),'openveyra manage ai restore azure-openai --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --host CONFIGURED_DNS_HOST --json');
  for(const bad of ['',null,'ollama; echo private','../profile'])assert.equal(profileRestoreCommand(bad),null);
 });
+
+import {decodeJdkIntegrity,MAX_JDK_INTEGRITY_BYTES} from '../src/jdk-integrity.ts';
+test('launcher integrity report distinguishes actual hash result from unresolved selection',()=>{
+ const sample={schemaVersion:1,kind:'openveyra-jdk-integrity',source:'PROJECT_PIN',requestedVersion:'17',
+  resolution:'UNIQUE',matches:1,selectedVersion:'17.0.10',major:17,result:'MATCH'};
+ const body=JSON.stringify(sample);
+ assert.equal(decodeJdkIntegrity(body).result,'MATCH');
+ assert.equal(decodeJdkIntegrity(JSON.stringify({...sample,result:'MISMATCH'})).result,'MISMATCH');
+ for(const [resolution,matches] of [['MISSING',0],['AMBIGUOUS',2]]){
+  assert.equal(decodeJdkIntegrity(JSON.stringify({...sample,resolution,matches,result:resolution,selectedVersion:null,major:null})).result,resolution);
+ }
+ for(const patch of [{digest:'private'},{path:'/private'},{result:'VERIFIED'},{major:21},{matches:2},
+  {requestedVersion:'17.0.12'},{source:'BUILT_IN'},{selectedVersion:'21.0.1'},{result:'MISSING'}])
+  assert.throws(()=>decodeJdkIntegrity(JSON.stringify({...sample,...patch})));
+ for(const bad of [body.replace('{','{"result":"MATCH",'),body.replace(':1',':1.0'),body+' '.repeat(MAX_JDK_INTEGRITY_BYTES),'{'])
+  assert.throws(()=>decodeJdkIntegrity(bad));
+});
