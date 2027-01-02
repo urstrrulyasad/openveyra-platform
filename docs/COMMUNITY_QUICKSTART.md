@@ -187,6 +187,15 @@ changes OS defaults, starts AI, or modifies an installed runtime.
 
 ### Explain or safely change a local Java selection
 
+For a project without a local pin, run `openveyra jdk pin-installed 17 --project .`.
+This records the full release version of the only matching local application JDK,
+not a path or a user default. Use `--root <trusted-dir>` to narrow discovery;
+repeat that option with `jdk home` or `jdk run` for nonstandard locations.
+Missing or ambiguous matches, malformed release metadata, existing pins (including
+links), and filesystems without hard-link support prevent creation. A nested
+project pin overrides an inherited pin without modifying its parent. This checks
+metadata only, not the executable or publisher.
+
     openveyra jdk explain --project . --json
     openveyra jdk select-installed 21
     openveyra jdk rollback-installed

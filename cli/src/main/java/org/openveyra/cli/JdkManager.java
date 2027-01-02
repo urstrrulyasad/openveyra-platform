@@ -264,6 +264,23 @@ public final class JdkManager {
         atomicWrite(projectDir.resolve(PROJECT_PIN_FILE), version.trim() + "\n");
     }
 
+    /** Pin one installed release locally, never the trusted search path or a user default. */
+    public String pinInstalled(Path project, String version, List<Path> roots) throws IOException {
+        validateVersionToken(version);
+        Path directory = project.toAbsolutePath().normalize();
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                || !project.toRealPath().equals(directory.toRealPath(LinkOption.NOFOLLOW_LINKS)))
+            throw new IOException("An existing physical project directory is required");
+        String resolved = unique(matching(version.trim(), roots, true)).version();
+        Path pin = directory.resolve(PROJECT_PIN_FILE);
+        try {
+            atomicWrite(pin, resolved + "\n", true);
+        } catch (java.nio.file.FileAlreadyExistsException exists) {
+            throw new IOException("A project pin already exists; inspect it with jdk explain before changing it");
+        }
+        return resolved;
+    }
+
     private static Path nearestPin(Path projectDir) {
         for (Path cursor = projectDir.toAbsolutePath().normalize(); cursor != null; cursor = cursor.getParent()) {
             Path pin = cursor.resolve(PROJECT_PIN_FILE);
@@ -495,8 +512,12 @@ public final class JdkManager {
     }
 
     private static void atomicWrite(Path target, String content) throws IOException {
+        atomicWrite(target, content, false);
+    }
+
+    private static void atomicWrite(Path target, String content, boolean createOnly) throws IOException {
         Path parent = target.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
+        if (!createOnly) Files.createDirectories(parent);
         Path tmp = Files.createTempFile(parent, ".openveyra-jdk-", ".tmp");
         try {
             try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
@@ -504,7 +525,10 @@ public final class JdkManager {
                 while (buffer.hasRemaining()) channel.write(buffer);
                 channel.force(true);
             }
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            // ATOMIC_MOVE may overwrite a concurrent writer even without REPLACE_EXISTING.
+            // Publish the complete file with create-only semantics, or fail closed.
+            if (createOnly) Files.createLink(target, tmp);
+            else Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally { Files.deleteIfExists(tmp); }
     }
 
