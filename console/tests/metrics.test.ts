@@ -362,6 +362,20 @@ test('update recovery inspection preserves exact Java long sequences and all CLI
  assert.match(recoveryGuidance.CHECK_COMMITTED.steps.join(' '),/Do not downgrade/);
  assert.match(recoveryGuidance.MANUAL_REVIEW.steps.join(' '),/Do not reset/);
 });
+import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleActions} from '../src/bundle-inspection.ts';
+test('EXE inspection accepts only three redacted read-only CLI outcomes',()=>{
+ for(const nextAction of bundleActions){
+  const report={nextAction,activated:false,journalChanged:false};
+  assert.deepEqual(decodeBundleInspection(JSON.stringify(report)),report);
+ }
+ const report={nextAction:'confirm-bundle',activated:false,journalChanged:false},text=JSON.stringify(report);
+ for(const invalid of [{...report,nextAction:'prepare-bundle'},{...report,nextAction:['confirm-bundle']},{...report,nextAction:'confirm-bundle; command'},
+  {...report,activated:true},{...report,journalChanged:true},{...report,journalChanged:'false'},{...report,keyId:'secret'},
+  {...report,nextAction:'CLEAR'},{nextAction:'MANUAL_REVIEW',activated:false}])assert.throws(()=>decodeBundleInspection(JSON.stringify(invalid)));
+ for(const invalid of [text.replace('{','{"activated":true,'),text.replace('confirm-bundle','confirm-\\u0062undle'),text+' '.repeat(MAX_BUNDLE_INSPECTION_BYTES)])
+  assert.throws(()=>decodeBundleInspection(invalid));
+});
+
 test('offline EXE recovery phases offer only operator-confirmation guidance, never an installer action',()=>{
  for(const phase of ['BUNDLE_PENDING','BUNDLE_COMMITTED'] as const){
   assert.deepEqual(decodeUpdateRecovery(JSON.stringify({installedSequence:1,phase,activationPerformed:false})),
