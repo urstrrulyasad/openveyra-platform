@@ -165,6 +165,81 @@ class MsiUpdateCommandTest {
         assertEquals(1,db.currentSequence());
     }
 
+    @Test void inspectPendingRecoveryNeverInstallsOrChangesProtectedState() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var f = new Fixture();
+        var operation = new MsiUpdateCommand(f,next,prior);
+        var candidateKey = key.getPublic();
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.exit = 3010;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,candidateKey,clock,operation,false));
+        Path journal = root.resolve(".state.pending");
+        byte[] intent = Files.readAllBytes(journal), state = Files.readAllBytes(root.resolve("state"));
+        assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_PREVIOUS,
+                db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.installed = 0;
+        assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.REINSTALL_PREVIOUS,
+                db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.bundled = true;
+        assertThrows(IOException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.bundled = false;
+        f.installed = 2;
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.installed = 1;
+        f.sameCode = true;
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.sameCode = false;
+        byte[] payload = Files.readAllBytes(next.payload());
+        Files.writeString(next.payload(),"different");
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        Files.write(next.payload(),payload);
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,
+                Clock.offset(clock,Duration.ofHours(2)),operation::inspectRecovery));
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,
+                phase -> PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_COMMITTED));
+        Files.writeString(journal,"private invalid transaction");
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        Files.write(journal,intent);
+        assertArrayEquals(intent,Files.readAllBytes(journal));
+        assertArrayEquals(state,Files.readAllBytes(root.resolve("state")));
+        assertEquals(List.of(2L),f.attempts);
+
+        // Simulate the journal surviving exactly after committing the new floor.
+        assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,candidateKey,clock,operation,true));
+        f.exit = 0;
+        assertEquals(Outcome.COMMITTED,db.installSignedPair(next,prior,candidateKey,clock,operation,false));
+        Files.write(journal,intent);
+        FileVaultStore.restrictOwnerOnly(journal);
+        assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_COMMITTED,
+                db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.installed = 1;
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        f.installed = 0;
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
+        assertEquals(2,db.currentSequence());
+        assertArrayEquals(intent,Files.readAllBytes(journal));
+        assertEquals(List.of(2L,2L),f.attempts);
+    }
+
+    @Test void inspectRefusesContradictoryObservationsAndArguments() {
+        var phase = PersistentAntiRollbackStore.RecoveryPhase.RESTORE_PREVIOUS;
+        for (Presence next : Presence.values()) for (Presence prior : Presence.values()) {
+            if (next == Presence.OTHER && prior == Presence.EXACT || next == Presence.ABSENT && prior == Presence.ABSENT)
+                continue;
+            assertThrows(SecurityException.class, () -> MsiUpdateCommand.inspectPresence(phase,next,prior));
+        }
+        var output = new ByteArrayOutputStream();
+        var stream = new PrintStream(output);
+        for (String args : List.of("inspect-msi","inspect-msi 22 key","inspect-msi 21 ../private",
+                "inspect-msi 21 key --confirm-offline","inspect-msi 21 key --json extra"))
+            assertEquals(2,OpenVeyraCli.run(("update " + args).split(" "),stream,stream));
+        if (!LocalWindowsStudio.windows())
+            assertEquals(2,OpenVeyraCli.run("update inspect-msi 21 key --json".split(" "),stream,stream));
+        assertFalse(output.toString().contains("private"));
+    }
+
     @Test void bundleIdentityIsDifferentForEachSupportedMajorAndNotCallerSupplied() {
         for (String major : List.of("8","11","17","21","25"))
             assertEquals(String.format(Locale.ROOT,"{D4B2C9A1-5A18-4F6D-9B72-3C8C4E12%04d}", Integer.parseInt(major)),
