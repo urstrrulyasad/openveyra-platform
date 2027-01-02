@@ -958,3 +958,38 @@ test('preference handoff refuses hidden scope, unavailable history, shell input 
  assert.equal(prepareMaintenance(preferenceReport({source:'USER_DEFAULT',version:'21.0.5'}),'SELECT','21.0.5'),null);
  assert.equal(prepareMaintenance(preferenceReport(),'PIN','1.8.0_392')?.target,'1.8.0_392');
 });
+
+import {recoveryHandoff,reviewRecovery} from '../src/local-ai.ts';
+function recoveryStatus(state:string,provider='ollama'){
+ return decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',provider,state,guidance:'discarded'}),provider);
+}
+function recoveryCheck(source:'BACKUP'|'ACTIVE',provider='ollama'){
+ return decodeProfileCheck(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-check',provider,source,state:'LOCAL_VERIFIED'}),provider,source);
+}
+test('guided offline recovery requires independently reported absence and backup verification',()=>{
+ for(const provider of ['ollama','llama-cpp','lm-studio']){
+  const plan=recoveryHandoff(provider,recoveryStatus('ABSENT',provider),recoveryCheck('BACKUP',provider));
+  assert.deepEqual(plan,[
+   'openveyra manage ai status '+provider+' --json',
+   'openveyra manage ai check '+provider+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',
+   'openveyra manage ai restore '+provider+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',
+   'openveyra manage ai status '+provider+' --json',
+   'openveyra manage ai check '+provider+' --json'
+  ]);
+ }
+ for(const state of ['BUSY_OR_INTERRUPTED','INCOMPLETE','PRESENT_UNVERIFIED'])assert.equal(recoveryHandoff('ollama',recoveryStatus(state),recoveryCheck('BACKUP')),null);
+ assert.equal(recoveryHandoff('ollama',null,recoveryCheck('BACKUP')),null);
+ assert.equal(recoveryHandoff('ollama',recoveryStatus('ABSENT'),null),null);
+ assert.equal(recoveryHandoff('ollama',recoveryStatus('ABSENT'),recoveryCheck('ACTIVE')),null);
+ assert.equal(recoveryHandoff('openai',recoveryStatus('ABSENT','openai'),recoveryCheck('BACKUP','openai')),null);
+ assert.equal(recoveryHandoff('ollama;invalid',recoveryStatus('ABSENT'),recoveryCheck('BACKUP')),null);
+});
+test('offline after-review distinguishes incomplete evidence, conflicts and preserve state',()=>{
+ assert.equal(reviewRecovery(null,recoveryCheck('ACTIVE')),'MISSING');
+ assert.equal(reviewRecovery(recoveryStatus('PRESENT_UNVERIFIED'),null),'MISSING');
+ assert.equal(reviewRecovery(recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('BACKUP')),'MISSING');
+ assert.equal(reviewRecovery(recoveryStatus('ABSENT'),recoveryCheck('ACTIVE')),'CONFLICT');
+ assert.equal(reviewRecovery(recoveryStatus('ABSENT'),null),'STILL_ABSENT');
+ for(const state of ['BUSY_OR_INTERRUPTED','INCOMPLETE'])assert.equal(reviewRecovery(recoveryStatus(state),recoveryCheck('ACTIVE')),'PRESERVE');
+ assert.equal(reviewRecovery(recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('ACTIVE')),'REPORTED');
+});

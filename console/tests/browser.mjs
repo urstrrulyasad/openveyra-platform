@@ -555,6 +555,71 @@ try{
  await sourcePicker.selectOption('BACKUP');
  await loadCheck();
  await checkReport.waitFor();
+ // Run the actual hidden-prompt terminal CLI against throwaway profiles on
+ // hosted Linux. No provider or model is invoked. Windows browser-only runs
+ // use the equivalent redacted fixture shape; live PTY acceptance is Linux.
+ const receiptStatus=state=>({schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state,guidance:'discard'});
+ const receiptCheck=source=>({schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source,state:'LOCAL_VERIFIED'});
+ const recoveryReceipts=process.platform==='win32'?
+  {absent:receiptStatus('ABSENT'),backup:receiptCheck('BACKUP'),present:receiptStatus('PRESENT_UNVERIFIED'),active:receiptCheck('ACTIVE')}:
+  JSON.parse(execFileSync('python3',[resolve('tests/fixtures/profile-recovery-receipts.py'),
+    resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{timeout:120000,maxBuffer:16384}));
+ const recoveryPrepare=localAi.getByRole('button',{name:'Prepare offline recovery handoff'});
+ const recoveryHandoff=localAi.getByRole('region',{name:'Offline profile recovery handoff'});
+ const afterRecovery=localAi.getByRole('region',{name:'Post-recovery checks'});
+ const afterVerified=localAi.getByRole('heading',{name:'Reported present and locally verified'});
+ const importRecoveryStatus=receipt=>statusFile.setInputFiles({name:'recovery-status.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(receipt))});
+ const importRecoveryCheck=receipt=>loadCheck(JSON.stringify(receipt));
+ // Existing busy or interrupted evidence must not enable the handoff.
+ assert(await recoveryPrepare.isDisabled());
+ await importRecoveryStatus(recoveryReceipts.absent);
+ await importRecoveryCheck(recoveryReceipts.backup);
+ await recoveryPrepare.click();
+ await recoveryHandoff.getByText('openveyra manage ai restore ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',{exact:true}).waitFor();
+ await recoveryHandoff.getByText(/ABSENT alone cannot establish/).waitFor();
+ // A newly imported conflicting status invalidates the prepared handoff.
+ await importRecoveryStatus(receiptStatus('INCOMPLETE'));await recoveryHandoff.waitFor({state:'detached'});
+ assert(await recoveryPrepare.isDisabled());
+ await importRecoveryStatus(recoveryReceipts.absent);await recoveryPrepare.click();
+ await recoveryHandoff.getByRole('button',{name:'Review fresh post-recovery reports'}).click();
+ await afterRecovery.getByText('openveyra manage ai check ollama --json',{exact:true}).waitFor();
+ assert.equal(await sourcePicker.inputValue(),'ACTIVE');assert.equal(await checkReport.count(),0);
+ assert.equal(await afterVerified.count(),0);
+ await importRecoveryStatus(recoveryReceipts.absent);
+ await afterRecovery.getByText(/still reported absent/).waitFor();
+ await importRecoveryCheck(recoveryReceipts.active);await afterRecovery.getByText(/absence status disagree/).waitFor();
+ await importRecoveryStatus(receiptStatus('BUSY_OR_INTERRUPTED'));await afterRecovery.getByText(/Preserve the existing files/).waitFor();
+ await importRecoveryStatus(recoveryReceipts.present);await afterVerified.waitFor();
+ await importRecoveryCheck(recoveryReceipts.backup);await localAi.getByText(/Profile check refused/).waitFor();assert.equal(await afterVerified.count(),0);
+ await importRecoveryCheck(recoveryReceipts.active);await afterVerified.waitFor();
+ await afterRecovery.getByText(/not proof of a restore/).waitFor();
+ // Keep successful review independent from provider and input scope changes.
+ await sourcePicker.selectOption('BACKUP');await afterRecovery.waitFor({state:'detached'});
+ await profilePicker.selectOption('openai');assert.equal(await recoveryPrepare.count(),0);
+ await profilePicker.selectOption('ollama');assert(await recoveryPrepare.isDisabled());
+ await sourcePicker.selectOption('BACKUP');await importRecoveryStatus(recoveryReceipts.absent);
+ await importRecoveryCheck(recoveryReceipts.backup);await recoveryPrepare.click();
+ await recoveryHandoff.getByRole('button',{name:'Review fresh post-recovery reports'}).click();
+ await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.active);await afterVerified.waitFor();
+ const recoveryWorkflowAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(recoveryWorkflowAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'AI recovery mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ // Clear must cancel a late verification read and erase prior observations.
+ await checkFile.evaluate(async(input,body)=>{
+  const file=new File([body],'late-active-check.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRecoveryRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(recoveryReceipts.active));
+ await localAi.getByText(/Reading profile check/).waitFor();
+ await localAi.getByRole('button',{name:'Clear offline recovery review'}).click();
+ await checkFile.evaluate(async input=>{input.finishRecoveryRead();delete input.finishRecoveryRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await afterVerified.count(),0);assert.equal(await afterRecovery.count(),0);
+ assert.equal(await localAi.getByText('Ollama · Active local verification reported',{exact:true}).count(),0);
+ // Restore unrelated existing status and backup UI fixtures for remaining tests.
+ await loadStatus();await statusAdvice.waitFor();
+ await sourcePicker.selectOption('BACKUP');await loadCheck();await checkReport.waitFor();
  const aiFile=localAi.getByLabel('AI usage JSON (up to 1 KiB)');
  const aiSummary=localAi.getByRole('heading',{name:'Daily attempts · 2027-01-02 UTC'});
  const aiUsageBody=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-usage',utcDate:'2027-01-02',
@@ -619,7 +684,7 @@ try{
  assert.equal(await evaluationSummary.count(),0);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!url.includes('private-triage-secret')&&!url.includes('private-evaluation-secret')&&!url.includes('synthetic-summary')&&!url.includes('openveyra-ai-evaluation-comparison')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!url.includes('private-triage-secret')&&!url.includes('private-evaluation-secret')&&!url.includes('recovery-status')&&!url.includes('synthetic-summary')&&!url.includes('openveyra-ai-evaluation-comparison')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
@@ -1444,6 +1509,9 @@ try{
  await aiSummary.waitFor();
  await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  await evaluationProvider.selectOption('ollama');await pasteEvaluation(actualEvaluation.toString());await evaluationSummary.waitFor();
+ await sourcePicker.selectOption('BACKUP');await importRecoveryStatus(recoveryReceipts.absent);await importRecoveryCheck(recoveryReceipts.backup);
+ await recoveryPrepare.click();await recoveryHandoff.getByRole('button',{name:'Review fresh post-recovery reports'}).click();
+ await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.active);await afterVerified.waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await localAi.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -1456,6 +1524,7 @@ try{
  await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
  assert.equal(await evaluationSummary.count(),0);
  assert.equal(await evaluationProvider.inputValue(),'');assert.equal(await evaluationPaste.inputValue(),'');
+ assert.equal(await afterRecovery.count(),0);assert.equal(await afterVerified.count(),0);
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');

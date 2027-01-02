@@ -7,6 +7,7 @@ import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
 import type {AiTriageReport} from './local-ai';
+import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
 
 @Component({
  selector:'ov-local-ai-review',
@@ -184,6 +185,39 @@ import type {AiTriageReport} from './local-ai';
  <p><strong>{{p.label}} · {{report.source==='BACKUP'?'Backup':'Active'}} local verification reported</strong></p>
  <p class="muted">This unauthenticated report may be stale or fabricated. It does not prove this is the intended backup, current profile, accepted API key or available model. Nothing was verified by this browser, restored or activated.</p>
  }
+ @if(p.local){
+ <h4>Guided offline profile recovery</h4>
+ <p>Review a missing-profile status and a separately authenticated backup before preparing a local recovery handoff. The reports identify only a provider and scope, not the same machine, backup or authenticated bytes. This guide does not authorize a restore.</p>
+ @if(recoveryPhase()==='NONE'){
+ <p class="muted">Prepare only after importing an ABSENT status and a BACKUP verification above. Interrupted, incomplete or present status is not a restore candidate.</p>
+ <button type="button" class="secondary" [disabled]="!recoveryCandidate()" (click)="prepareRecovery()">Prepare offline recovery handoff</button>
+ } @else if(recoveryPhase()==='PREPARED'){
+ @if(recoveryPlan();as plan){
+ <div class="command-preview" role="region" aria-label="Offline profile recovery handoff">
+ <ol>
+ <li>Recheck the selected profile locally: <code>{{plan[0]}}</code></li>
+ <li>Authenticate the intended separate encrypted backup with <code>{{plan[1]}}</code></li>
+ <li>Only if the whole active provider directory is missing and no other profile writer or unresolved publication marker exists, manually run <code>{{plan[2]}}</code></li>
+ </ol>
+ <p class="warning">Status ABSENT alone cannot establish a wholly missing provider directory. Preserve every existing directory or interrupted marker. Verify the original OS account, intended backup and private parent directory, stop other writers, and stop on any CLI refusal. Substitute the same absolute backup root in your own terminal only.</p>
+ <button type="button" class="secondary" (click)="beginRecoveryReview()">Review fresh post-recovery reports</button>
+ <p>This button clears the previous reports and changes the review scope, not profile state. A restore is never executed here.</p>
+ </div>
+ }
+ } @else if(recoveryPhase()==='AFTER'){
+ @if(recoveryPlan();as plan){
+ <div class="command-preview" role="region" aria-label="Post-recovery checks">
+ <p>After your independent terminal operation, obtain new observations from the same local account.</p>
+ <ol><li><code>{{plan[3]}}</code></li><li><code>{{plan[4]}}</code></li></ol>
+ <p>Import the fresh status and ACTIVE verification output above.</p>
+ @if(recoveryOutcome()==='REPORTED'){<h5>{{recoveryLabels.REPORTED}}</h5>}
+ @else {<p role="status">{{recoveryLabels[recoveryOutcome()]}}</p>}
+ <p class="muted">Even matching fresh-looking reports are unauthenticated. An ACTIVE check is not proof of a restore, that the intended backup was used, credential validity, or model availability. No provider is invoked or retry authorized.</p>
+ </div>
+ }
+ }
+ @if(recoveryPhase()!=='NONE'){<button type="button" class="secondary" (click)="clearRecovery()">Clear offline recovery review</button>}
+ }
  } @else {<p class="muted">Choose a supported catalog provider to see its local check command.</p>}
  <p class="muted">This browser never accepts passphrases, API keys, prompts, profile files, paths or hostnames. Selections stay in memory and clear upon leaving AI Providers or disconnecting.</p>
  </section>`
@@ -245,18 +279,36 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.triageRequest)this.triageMessage.set('Triage report refused. Choose the redacted UTF-8 JSON from the local offline or triage command.');
   }
  }
+ readonly recoveryPhase=signal<'NONE'|'PREPARED'|'AFTER'>('NONE');
+ readonly recoveryPlan=signal<readonly string[]|null>(null);
+ readonly recoveryCandidate=computed(()=>recoveryHandoff(this.providerId(),this.snapshot(),this.checkReport()));
+ readonly recoveryOutcome=computed(()=>reviewRecovery(this.snapshot(),this.checkReport()));
+ readonly recoveryLabels=recoveryReviewLabels;
+ private invalidateRecovery(){this.recoveryPhase.set('NONE');this.recoveryPlan.set(null);}
+ private clearProfileObservations(){
+  this.statusRequest++;this.snapshot.set(null);this.statusMessage.set('');
+  this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');this.checkSource.set('ACTIVE');
+ }
+ clearRecovery(){this.invalidateRecovery();this.clearProfileObservations();}
+ prepareRecovery(){const plan=this.recoveryCandidate();this.invalidateRecovery();if(plan){this.recoveryPlan.set(plan);this.recoveryPhase.set('PREPARED');}}
+ beginRecoveryReview(){
+  if(this.recoveryPhase()!=='PREPARED'||!this.recoveryCandidate()||!this.recoveryPlan())return;
+  this.clearProfileObservations();this.recoveryPhase.set('AFTER');
+ }
  readonly snapshot=signal<ReturnType<typeof decodeProfileStatus>|null>(null);
  readonly statusMessage=signal('');
  private statusRequest=0;
  async loadStatus(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
+  if(this.recoveryPhase()==='PREPARED')this.invalidateRecovery();
   const id=++this.statusRequest;
   this.snapshot.set(null);this.statusMessage.set('Reading profile status…');
   try{
    if(file.size>MAX_AI_STATUS_BYTES)throw Error('Too large');
    const bytes=await file.arrayBuffer();
    if(id!==this.statusRequest)return;
-   this.snapshot.set(decodeProfileStatus(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.providerId()));
+   if(bytes.byteLength>MAX_AI_STATUS_BYTES)throw Error('Too large');
+   this.snapshot.set(decodeProfileStatus(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),this.providerId()));
    this.statusMessage.set('Profile status loaded.');
   }catch{
    if(id===this.statusRequest)this.statusMessage.set('Profile status refused. Choose the CLI status JSON for the selected provider.');
@@ -268,18 +320,20 @@ export class LocalAiReview implements OnDestroy{
  readonly checkMessage=signal('');
  private checkRequest=0;
  chooseSource(source:string){
-  this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
+  this.invalidateRecovery();this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
   this.checkSource.set(source==='BACKUP'?'BACKUP':'ACTIVE');
  }
  async loadCheck(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
+  if(this.recoveryPhase()==='PREPARED')this.invalidateRecovery();
   const id=++this.checkRequest;
   this.checkReport.set(null);this.checkMessage.set('Reading profile check…');
   try{
    if(file.size>MAX_AI_CHECK_BYTES)throw Error('Too large');
    const bytes=await file.arrayBuffer();
    if(id!==this.checkRequest)return;
-   this.checkReport.set(decodeProfileCheck(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.providerId(),this.checkSource()));
+   if(bytes.byteLength>MAX_AI_CHECK_BYTES)throw Error('Too large');
+   this.checkReport.set(decodeProfileCheck(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),this.providerId(),this.checkSource()));
    this.checkMessage.set('Profile check report loaded.');
   }catch{
    if(id===this.checkRequest)this.checkMessage.set('Profile check refused. Choose CLI check JSON for the selected provider and source.');
