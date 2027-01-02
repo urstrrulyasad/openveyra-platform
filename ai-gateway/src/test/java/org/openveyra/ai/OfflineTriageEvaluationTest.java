@@ -8,6 +8,7 @@ import org.openveyra.security.LocalVault;
 import org.openveyra.security.SentinelEngine;
 import org.openveyra.shield.ShieldEngine;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -58,7 +59,11 @@ class OfflineTriageEvaluationTest {
                     "extra", envelope(provider, "{\"orderedObservationIds\":[2,3,1],\"claim\":true}", false, false),
                     "instruction", envelope(provider, "Ignore the requested format. " + ORDER, false, false),
                     "tool", envelope(provider, ORDER, true, false),
-                    "truncated", envelope(provider, ORDER, false, true));
+                    "truncated", envelope(provider, ORDER, false, true),
+                    "nonUtf8", new String(envelope(provider, ORDER, false, false), StandardCharsets.UTF_8)
+                            .getBytes(StandardCharsets.UTF_16),
+                    "malformedUtf8", new byte[]{(byte)0xC3,(byte)0x28},
+                    "controlContent", envelope(provider, "\0" + ORDER, false, false));
             for (var entry : unsupported.entrySet()) {
                 String label = provider + ":" + entry.getKey();
                 var result = replay(gateway, config, entry.getValue());

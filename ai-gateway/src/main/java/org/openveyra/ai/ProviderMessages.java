@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -75,7 +76,9 @@ final class ProviderMessages {
         List<AiGateway.Observation> safe = AiGateway.safeObservations(observations);
         if (wire == null || wire.length == 0 || wire.length > AiGateway.MAX_RESPONSE_BYTES)
             throw new IOException("Invalid response size");
-        JsonNode root = JSON.readTree(wire);
+        // Do not allow JSON byte auto-detection to admit UTF-16/32 or a
+        // lossy replacement of invalid input. The wire contract is UTF-8.
+        JsonNode root = JSON.readTree(requireUtf8(wire));
         if (root == null || !root.isObject() || present(root, "error"))
             throw new IOException("Invalid provider response");
         String content;
@@ -129,6 +132,15 @@ final class ProviderMessages {
             result.append(original.get(i));
         }
         return result.append("]}").toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    static String requireUtf8(byte[] bytes) throws IOException {
+        if (bytes == null || bytes.length == 0 || bytes.length > AiGateway.MAX_RESPONSE_BYTES)
+            throw new IOException("Invalid response size");
+        // CharsetDecoder reports malformed/unmappable data instead of replacing it.
+        String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        if (text.startsWith("\uFEFF")) throw new IOException("Unexpected response encoding marker");
+        return text;
     }
 
     private static String assistantText(JsonNode message) throws IOException {

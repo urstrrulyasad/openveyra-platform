@@ -122,43 +122,58 @@ public final class AiGateway {
 
         try {
             byte[] raw = transport.call(config, apiKey, safe);
-            if (raw == null || raw.length > MAX_RESPONSE_BYTES) {
+            if (raw == null || raw.length == 0 || raw.length > MAX_RESPONSE_BYTES) {
+                audit.append(now.toEpochMilli(), token.agentId(), "AI_TRIAGE", "FALLBACK", "response byte bound refused");
                 return new TriageResult("deterministic-fallback", deterministicOrder, true, "oversized or empty AI response");
             }
-            String body = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+            String body = ProviderMessages.requireUtf8(raw);
             List<Integer> parsed = parseAndValidateOrder(body, deterministicOrder);
             audit.append(now.toEpochMilli(), token.agentId(), "AI_TRIAGE", "ALLOW", "provider=" + config.providerId());
             return new TriageResult("ai-ordered", parsed, false, "validated model ordering");
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             audit.append(now.toEpochMilli(), token.agentId(), "AI_TRIAGE", "FALLBACK", e.getClass().getSimpleName());
-            return new TriageResult("deterministic-fallback", deterministicOrder, true, "invalid or malicious AI output");
+            return new TriageResult("deterministic-fallback", deterministicOrder, true, "provider response unavailable or invalid");
         }
     }
 
     /** Strict parser accepting ONLY {"orderedObservationIds":[...exact permutation...]} — rejects extra claims/hallucinations. */
     static List<Integer> parseAndValidateOrder(String json, List<Integer> expectedIds) {
-        String trimmed = json.trim();
-        if (!trimmed.startsWith("{\"orderedObservationIds\":[") || !trimmed.endsWith("]}")) {
+        if (json == null || json.length() > MAX_RESPONSE_BYTES || expectedIds == null
+                || expectedIds.isEmpty() || expectedIds.size() > MAX_OBSERVATIONS)
+            throw new IllegalArgumentException("Invalid AI response bounds");
+        // Independently validate the canonical minimal codec response. Unlike
+        // String.trim(), only JSON whitespace is allowed; NUL and other control
+        // bytes cannot quietly disappear before validation.
+        String trimmed = trimJsonWhitespace(json);
+        if (!trimmed.startsWith("{\"orderedObservationIds\":[") || !trimmed.endsWith("]}"))
             throw new IllegalArgumentException("Unexpected AI response schema");
-        }
-        String inside = trimmed.substring("{\"orderedObservationIds\":[".length(), trimmed.length() - 2).trim();
-        if (inside.isEmpty()) {
-            throw new IllegalArgumentException("Empty AI ordering");
-        }
-        String[] parts = inside.split(",", -1);
+        String inside = trimJsonWhitespace(trimmed.substring("{\"orderedObservationIds\":[".length(), trimmed.length() - 2));
+        String[] parts = inside.split(",", expectedIds.size() + 1);
+        Set<Integer> expectedSet = new HashSet<>(expectedIds);
+        if (parts.length != expectedIds.size() || expectedSet.size() != expectedIds.size())
+            throw new IllegalArgumentException("Invalid AI permutation size");
         List<Integer> result = new java.util.ArrayList<>(parts.length);
         for (String p : parts) {
-            String value = p.trim();
+            String value = trimJsonWhitespace(p);
             if (!value.matches("[1-9][0-9]{0,9}")) throw new IllegalArgumentException("Invalid observation ID");
-            result.add(Integer.parseInt(value));
+            int id = Integer.parseInt(value);
+            if (!expectedSet.remove(id))
+                throw new IllegalArgumentException("AI omitted, duplicated, or invented observation IDs");
+            result.add(id);
         }
-        Set<Integer> expectedSet = new HashSet<>(expectedIds);
-        if (result.size() != expectedIds.size() || expectedSet.size() != expectedIds.size()
-                || !new HashSet<>(result).equals(expectedSet)) {
-            throw new IllegalArgumentException("AI omitted, duplicated, or invented observation IDs");
-        }
-        return result;
+        return List.copyOf(result);
+    }
+
+    private static String trimJsonWhitespace(String value) {
+        int start = 0, end = value.length();
+        while (start < end && isJsonWhitespace(value.charAt(start))) start++;
+        while (end > start && isJsonWhitespace(value.charAt(end - 1))) end--;
+        return value.substring(start, end);
+    }
+
+    private static boolean isJsonWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     }
 
     private static List<Integer> validateIds(List<Observation> observations) {

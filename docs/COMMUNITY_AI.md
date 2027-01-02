@@ -57,8 +57,20 @@ Only allowlisted diagnostic signal names and temporary ordinal IDs are sent;
 no application IDs, metrics, source, raw prompts, or tool schemas are sent.
 The result must be a strict permutation of the supplied signals; invalid,
 oversized, timed-out or refused responses use deterministic order and return
-exit 2. No runtime actions are executed by a model. This is operator-supplied
-signal ordering, not automatic fleet diagnosis.
+exit 2. The returned fallback order is still the original input order. The
+CLI also prints a separately labeled fixed-priority offline review checklist,
+with at most one item per known signal and no reply text or additional
+provider invocation. For an otherwise authorized, locally authenticated
+profile, an exhausted external attempt budget likewise returns exit 2 and
+the offline checklist without a provider call. A valid
+model reply does not print this fallback review. Kill-switch, Banking Mode,
+missing external opt-in and profile authentication refusals remain refusals;
+they do not invoke another provider or bypass local policy. Cancellation
+returns no advisory or retry. The provider
+response must be valid UTF-8 JSON (no alternate encoding or replacement of
+malformed bytes), and both the wire codec and the gateway enforce an exact
+JSON permutation schema. No runtime actions are executed by a model. This
+is operator-supplied signal ordering, not automatic fleet diagnosis.
 
 External AI transport restricts requests to the catalog or an explicitly enrolled resource host,
 resolves DNS once, refuses nonpublic/mixed DNS answers, connects to the checked
