@@ -21,11 +21,12 @@ import java.util.Set;
 final class BundleEvidence {
     private static final String GUID = "\\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\\}";
     private static final String ZERO = "{00000000-0000-0000-0000-000000000000}";
-    private record Identity(String bundle, String product, String executable, String msi, String engine) {}
+    record Identity(String bundle, String product, String executable, String msi, String engine, String version) {}
+    record Pair(Identity previous, Identity candidate) {}
 
     @FunctionalInterface
     interface InstalledCheck {
-        void verify(String bundle, String product, String version, String engine) throws Exception;
+        void verify(Pair pair, boolean candidate) throws Exception;
     }
 
     private BundleEvidence() {}
@@ -57,7 +58,7 @@ final class BundleEvidence {
             var windows = new WindowsMsi(args[2]);
             Path root = windows.protectedBundleRoot();
             verifyPair(args[2], root.resolve("candidate"), root.resolve("previous"), root.resolve("release.der"),
-                    args[3], root.resolve("state"), clock, windows::checkBurnCache);
+                    args[3], root.resolve("state"), clock, windows::checkBundle);
             if (json) out.println("{\"installedBundleMatched\":true,\"activated\":false}");
             else out.println("Installed registration, MSI identity and cached engine match the signed prior inventory. No activation.");
             return 0;
@@ -82,7 +83,7 @@ final class BundleEvidence {
             var windows = new WindowsMsi(args[2]);
             Path root = windows.protectedBundleRoot();
             reconcile(step, args[2], root.resolve("candidate"), root.resolve("previous"),
-                    root.resolve("release.der"), args[3], root.resolve("state"), clock, windows::checkBurnCache);
+                    root.resolve("release.der"), args[3], root.resolve("state"), clock, windows::checkBundle);
             out.println(switch (step) {
                 case PREPARE -> "Original verified. Windows bundle maintenance recorded as pending. No installer started.";
                 case CONFIRM_CANDIDATE -> "New Windows bundle verified and sequence committed. No installer started.";
@@ -103,17 +104,16 @@ final class BundleEvidence {
         var store = new PersistentAntiRollbackStore(state);
         store.recordBundleStep(next, prior, key, clock, step, () -> {
             boolean candidate = step == BundleStep.CONFIRM_CANDIDATE;
-            var selected = candidate ? next : prior;
-            var identity = inspectPair(next, prior, major, candidate);
+            var pair = inspectPair(next, prior, major);
             try {
-                probe.verify(identity.bundle, identity.product, selected.manifest().versionLabel(), identity.engine);
+                probe.verify(pair, candidate);
             } catch (Exception unavailable) {
                 throw new IOException("Installed Windows bundle not confirmed", unavailable);
             }
         });
     }
 
-    private static Identity inspectPair(SignedPackage next, SignedPackage prior, String major, boolean candidate)
+    private static Pair inspectPair(SignedPackage next, SignedPackage prior, String major)
             throws IOException {
         if (MsiUpdateCommand.version(next.manifest().versionLabel())
                 <= MsiUpdateCommand.version(prior.manifest().versionLabel())) throw new SecurityException();
@@ -122,7 +122,7 @@ final class BundleEvidence {
         if (Set.of(before.bundle, before.product, after.bundle, after.product).size() != 4
                 || before.executable.equals(after.executable) || before.msi.equals(after.msi))
             throw new SecurityException();
-        return candidate ? after : before;
+        return new Pair(before, after);
     }
 
     static void verifyPair(String major, Path nextDir, Path priorDir, Path keyFile, String keyId, Path state,
@@ -132,9 +132,8 @@ final class BundleEvidence {
         var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyFile, 4096));
         var store = new PersistentAntiRollbackStore(state);
         store.verifySignedPair(next, prior, key, clock);
-        var before = inspectPair(next, prior, major, false);
-        if (check != null)
-            check.verify(before.bundle, before.product, prior.manifest().versionLabel(), before.engine);
+        var pair = inspectPair(next, prior, major);
+        if (check != null) check.verify(pair, false);
         // Recheck both signatures, expiry, revocation, pending work and floor after long reads.
         store.verifySignedPair(next, prior, key, clock);
     }
@@ -170,7 +169,7 @@ final class BundleEvidence {
         verify(stage.payload().resolveSibling("bundle.exe"),exe);
         verify(stage.payload().resolveSibling("engine.exe"),engine);
         verify(stage.payload().resolveSibling("embedded.msi"),msi);
-        return new Identity(bundle,product,exe,msi,engine);
+        return new Identity(bundle,product,exe,msi,engine,stage.manifest().versionLabel());
     }
 
     private static String field(String line, String key, String pattern) {
