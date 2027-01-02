@@ -257,11 +257,42 @@ final class H2BackupService {
     enum StagingPhase { EXTRACTION, INITIAL_SCHEMA_CHECK, HISTORY_CHECK, MIGRATION, MIGRATION_VALIDATION,
         CURRENT_HISTORY_CHECK, FINAL_SCHEMA_CHECK, FINAL_BOUNDARY }
 
+    // These are observation points, never attribution to a writer or diagnosis
+    // of the trace contents. A trace can originate from an unrelated H2 watcher.
+    enum MigrationObservation { KEEPER_OPENED, FLYWAY_RETURNED, SCOPE_CLOSED, KEEPER_CLOSED }
+
     /** Fixed-category and fixed-phase diagnostics only. Never include names, URLs or trace contents. */
     static final class UnexpectedStagingContents extends SQLException {
         private UnexpectedStagingContents(java.util.EnumSet<StagingIssue> issues, StagingPhase phase) {
-            super("Unexpected staging contents: " + issues + (phase == null ? "" : "; phase=" + phase));
+            this(issues, phase, null);
         }
+
+        private UnexpectedStagingContents(java.util.EnumSet<StagingIssue> issues, StagingPhase phase,
+                                          MigrationObservation observation) {
+            super("Unexpected staging contents: " + issues + (phase == null ? "" : "; phase=" + phase)
+                    + (observation == null ? "" : "; observed=" + observation));
+        }
+    }
+
+    /** During migration, inspect only the expected trace path, not live temporary files. */
+    static void requireNoMigrationTrace(Path dbFile, StagingPhase phase, MigrationObservation observation)
+            throws IOException, SQLException {
+        Path trace = dbFile.resolveSibling(dbFile.getFileName().toString().replaceFirst("\\.mv\\.db$", "") + ".trace.db");
+        java.nio.file.attribute.BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(trace, java.nio.file.attribute.BasicFileAttributes.class,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (java.nio.file.NoSuchFileException absent) {
+            // Absence is the only normal result. An indeterminate observation
+            // is not success. Keep underlying file names out of diagnostics.
+            return;
+        } catch (IOException unavailable) {
+            throw new IOException("Staged H2 trace observation unavailable; phase=" + phase + "; observed=" + observation);
+        }
+        var issue = attrs.isRegularFile() ? StagingIssue.TRACE : StagingIssue.UNKNOWN;
+        // Even a trace that might disappear before the final closed-file
+        // boundary is grounds to refuse publication. Resources still close.
+        throw new UnexpectedStagingContents(java.util.EnumSet.of(issue), phase, observation);
     }
 
     static void requireExactStagingContents(Path database, Path dbFile) throws IOException, SQLException {
@@ -310,8 +341,7 @@ final class H2BackupService {
         source.setURL(url);
         source.setUser(user);
         source.setPassword(password);
-        var history = migrationStep(source, dbFile, flyway -> flyway.info().applied());
-        requireClosedStagingContents(database, dbFile, StagingPhase.HISTORY_CHECK);
+        var history = migrationStep(source, database, dbFile, StagingPhase.HISTORY_CHECK, flyway -> flyway.info().applied());
         if (history.length < 1 || history.length > 2) throw new SQLException("Unsupported history");
         for (int i = 0; i < history.length; i++) {
             var row = history[i];
@@ -319,23 +349,22 @@ final class H2BackupService {
                     || !Integer.toString(i + 1).equals(row.getVersion().getVersion())
                     || row.getChecksum() == null) throw new SQLException("Unexpected migration");
         }
-        migrationStep(source, dbFile, Flyway::migrate);
-        requireClosedStagingContents(database, dbFile, StagingPhase.MIGRATION);
-        migrationStep(source, dbFile, flyway -> { flyway.validate(); return null; });
-        requireClosedStagingContents(database, dbFile, StagingPhase.MIGRATION_VALIDATION);
-        var current = migrationStep(source, dbFile, flyway -> flyway.info().current());
-        requireClosedStagingContents(database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK);
+        migrationStep(source, database, dbFile, StagingPhase.MIGRATION, Flyway::migrate);
+        migrationStep(source, database, dbFile, StagingPhase.MIGRATION_VALIDATION, flyway -> { flyway.validate(); return null; });
+        var current = migrationStep(source, database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK, flyway -> flyway.info().current());
         if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
                 || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
     }
 
-    private static <T> T migrationStep(javax.sql.DataSource source, Path dbFile,
+    // Package-local for deterministic fixtures using the exact migration boundary.
+    static <T> T migrationStep(javax.sql.DataSource source, Path database, Path dbFile, StagingPhase phase,
                                        java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
         // Flyway closes its own handles. Retain a dedicated staging connection
         // solely until that scope ends, then normal SHUTDOWN through the same
         // authorized, isolated database. No staged handle survives the step.
         H2StagedLifecycle.Identity[] original = {null};
         boolean[] acquired = {false};
+        T result;
         try (StagedReadClosure proof = () -> {
                  if (original[0] != null) original[0].requireClosed(dbFile);
                  else if (acquired[0]) throw new H2StagedLifecycle.UnconfirmedClosure();
@@ -345,19 +374,26 @@ final class H2BackupService {
             acquired[0] = true;
             try (var lifecycle = new H2StagedLifecycle(keeper, dbFile)) {
                 original[0] = lifecycle.identity();
-                return migrationStep(source, step);
+                requireNoMigrationTrace(dbFile, phase, MigrationObservation.KEEPER_OPENED);
+                result = migrationStep(source, dbFile, phase, step);
+                requireNoMigrationTrace(dbFile, phase, MigrationObservation.SCOPE_CLOSED);
             }
         }
+        requireNoMigrationTrace(dbFile, phase, MigrationObservation.KEEPER_CLOSED);
+        requireClosedStagingContents(database, dbFile, phase);
+        return result;
     }
 
-    private static <T> T migrationStep(javax.sql.DataSource source, java.util.function.Function<Flyway,T> step)
-            throws SQLException {
+    private static <T> T migrationStep(javax.sql.DataSource source, Path dbFile, StagingPhase phase,
+                                       java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
         try (var scope = new H2MigrationConnections(source)) {
             Flyway flyway = Flyway.configure().dataSource(scope)
                     .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
                     .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)
                     .skipDefaultCallbacks(true).validateOnMigrate(true).load();
-            return step.apply(flyway);
+            T result = step.apply(flyway);
+            requireNoMigrationTrace(dbFile, phase, MigrationObservation.FLYWAY_RETURNED);
+            return result;
         }
     }
 

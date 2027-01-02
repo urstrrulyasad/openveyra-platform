@@ -226,8 +226,24 @@ actual acquired JDBC handles until the step ends. All handles are explicitly
 closed before checking the staging directory, including when Flyway reports a
 failure. A failed close prevents publication; it is not treated as a successful
 schema check. Trace and other unexpected staging sidecars remain hard refusals.
-This addresses the dependency lifecycle boundary; it does not establish the
-cause of any particular intermittent H2 trace.
+During a migration step, the CLI additionally checks only the expected trace
+entry at four lifecycle observations. A detected sidecar is refused immediately,
+even if it might disappear during later connection closure; normal cleanup and
+the strict final staging-file and closure gates still run on their existing
+paths. The optional fixed diagnostic suffix describes the first observation
+that detected the entry:
+
+- `KEEPER_OPENED`: the staged keeper connection and identity are established.
+- `FLYWAY_RETURNED`: Flyway returned, before closing remaining scoped handles.
+- `SCOPE_CLOSED`: the acquired JDBC connection scope has closed.
+- `KEEPER_CLOSED`: the keeper and its closure proof have completed.
+
+These are observation points, not evidence of which process or engine operation
+wrote the trace. H2 can report an abandoned connection from another database
+when opening its next connection in the JVM. No trace file content, path,
+SQL text or credentials are inspected or printed by these observations.
+A trace detected only by the existing final staging boundary still fails.
+The underlying intermittent H2 trace cause remains unconfirmed.
 
 ## Authenticated staged database closure
 

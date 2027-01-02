@@ -100,6 +100,80 @@ class H2UpgradeCopyTest {
         }
     }
 
+    @Test void traceObservationDistinguishesFourMigrationBoundariesWithoutReadingPayload() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("private-stage"));
+        Path db = Files.writeString(stage.resolve("private-db.mv.db"), "synthetic store");
+        Path trace = stage.resolve("private-db.trace.db");
+        Path liveTemporary = Files.writeString(stage.resolve("private-db.temp.db"), "synthetic temporary");
+        for (var point : H2BackupService.MigrationObservation.values()) {
+            var phase = H2BackupService.StagingPhase.MIGRATION_VALIDATION;
+            H2BackupService.requireNoMigrationTrace(db, phase, point);
+            Files.writeString(trace, "synthetic trace not read by observation");
+            var refusal = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                    () -> H2BackupService.requireNoMigrationTrace(db, phase, point));
+            assertEquals("Unexpected staging contents: [TRACE]; phase=MIGRATION_VALIDATION; observed=" + point,
+                    refusal.getMessage());
+            assertEquals("synthetic trace not read by observation", Files.readString(trace));
+            Files.delete(trace);
+            Files.createDirectory(trace);
+            assertEquals("Unexpected staging contents: [UNKNOWN]; phase=MIGRATION_VALIDATION; observed=" + point,
+                    assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                            () -> H2BackupService.requireNoMigrationTrace(db, phase, point)).getMessage());
+            Files.delete(trace);
+        }
+        // Existing closed-stage guard still rejects live-only temporary files.
+        assertEquals("Unexpected staging contents: [TEMP]",
+                assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                        () -> H2BackupService.requireExactStagingContents(stage, db)).getMessage());
+        assertTrue(Files.isRegularFile(liveTemporary));
+    }
+
+    @Test void transientTraceAfterRealFlywayValidationRefusesEvenWhenKeeperCloseRemovesIt() throws Exception {
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-fixture"));
+        Path base = stage.resolve("synthetic");
+        Path db = stage.resolve("synthetic.mv.db");
+        Path trace = stage.resolve("synthetic.trace.db");
+        var ds = database(base);
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").target("2").load().migrate();
+        var source = new org.springframework.jdbc.datasource.AbstractDataSource() {
+            private boolean keeper = true;
+            @Override public java.sql.Connection getConnection() throws SQLException {
+                var conn = ds.getConnection();
+                if (!keeper) return conn;
+                keeper = false;
+                // Model a transient sidecar which disappears with keeper closure.
+                // Only the fixture deletes it; real migration code never does.
+                return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                        java.sql.Connection.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class},
+                        (proxy, method, args) -> {
+                            try {
+                                return method.invoke(conn, args);
+                            } catch (java.lang.reflect.InvocationTargetException delegated) {
+                                throw delegated.getCause();
+                            } finally {
+                                if ("close".equals(method.getName())) Files.deleteIfExists(trace);
+                            }
+                        });
+            }
+            @Override public java.sql.Connection getConnection(String user, String password) throws SQLException {
+                return getConnection();
+            }
+        };
+        var refusal = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                () -> H2BackupService.migrationStep(source, stage, db,
+                        H2BackupService.StagingPhase.MIGRATION_VALIDATION, flyway -> {
+                            flyway.validate();
+                            try { Files.writeString(trace, "synthetic trace"); }
+                            catch (java.io.IOException unavailable) { throw new java.io.UncheckedIOException(unavailable); }
+                            return null;
+                        }));
+        assertEquals("Unexpected staging contents: [TRACE]; phase=MIGRATION_VALIDATION; observed=FLYWAY_RETURNED",
+                refusal.getMessage());
+        assertFalse(Files.exists(trace));
+        H2StagedLifecycle.requireClosedFile(db);
+        H2BackupService.requireExactStagingContents(stage, db);
+    }
+
     @Test void refusesDirectoryOrEmptyFileUnderTheExpectedName() throws Exception {
         Path stage = Files.createDirectory(root.resolve("isolated"));
         Path db = Files.createDirectory(stage.resolve("private.mv.db"));
