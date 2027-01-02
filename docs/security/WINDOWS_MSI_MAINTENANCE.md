@@ -15,6 +15,14 @@ it is not a production signing or Windows qualification claim.
    Java 17+ CLI installation **outside** the target. Do not run from the
    target directory. Keep other installers and directory writers out of the
    maintenance window. This command cannot coordinate with arbitrary installers.
+   Activation and recovery also refuse a detectable running executable under
+   the selected JDK's installation directory (including its private Studio JVM).
+   A sibling JDK's executable does not itself block maintenance. Rechecks before
+   package execution and before confirming state retain the journal when a target
+   executable appears mid-transaction. No process is stopped or terminated.
+   These checks use available executable paths only: missing process metadata,
+   redirected paths, externally hosted code and processes starting later are not
+   ruled out. Exclusive operator downtime and backups remain mandatory.
 2. Use standard x64 Windows paths on local NTFS. Under
    C:\Program Files\OpenVeyra Maintenance\jdk-21 (use the selected major),
    provision an administrator-controlled tree with no writable access for
@@ -79,7 +87,7 @@ both valid signed MSI payloads, the same per-JDK protected maintenance
 root and trusted key, and the same external elevated CLI. It checks both
 MSI product identities, the candidate rollback guard, current sequence
 and consistent observations from two installed-family queries; it refuses related
-Burn registrations. It does not inspect or change customer databases,
+Burn registrations. It is not blocked merely by a detectable live target executable; it does not confirm maintenance downtime. It does not inspect or change customer databases,
 run any installer, advance the floor, or clear the pending marker.
 
 - CONFIRM_PREVIOUS: previous product matches while the prior floor remains.

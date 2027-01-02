@@ -15,6 +15,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     enum Presence { EXACT, ABSENT, OTHER }
     interface Installer {
         boolean relatedBundle() throws IOException;
+        void requireNoKnownTargetProcess() throws IOException;
         String productCode(SignedPackage item, boolean requireRollback) throws IOException;
         Presence presence(SignedPackage item, String code) throws IOException;
         int install(SignedPackage item) throws IOException;
@@ -127,44 +128,58 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         if (installer.relatedBundle()) throw new IOException("Related Windows EXE registration");
     }
 
-    @Override public void preflight() throws IOException {
+    private void requireQuiescentDirect() throws IOException {
         requireDirect();
+        installer.requireNoKnownTargetProcess();
+    }
+
+    @Override public void preflight() throws IOException {
+        requireQuiescentDirect();
         nextCode = installer.productCode(candidate, true);
         String previousCode = installer.productCode(previous, false);
         if (nextCode.equals(previousCode) || installer.presence(previous, previousCode) != Presence.EXACT)
             throw new SecurityException("Expected installed prior product");
+        installer.requireNoKnownTargetProcess();
     }
 
     @Override public boolean applyAndCheck() throws IOException {
         if (nextCode == null) throw new SecurityException("Missing MSI preflight");
-        requireDirect();
+        requireQuiescentDirect();
         int code = installer.install(candidate);
-        requireDirect();
+        requireQuiescentDirect();
         // 1603: completed fatal error. Native rollback must still be independently confirmed.
         if (code == 1603) return false;
         if (code != 0) throw new IOException("Installer outcome requires operator review");
-        return installer.presence(candidate, nextCode) == Presence.EXACT;
+        boolean exact = installer.presence(candidate, nextCode) == Presence.EXACT;
+        installer.requireNoKnownTargetProcess();
+        return exact;
     }
 
     @Override public boolean restoreAndCheck() throws IOException {
         // The store authenticates only the previous package before this recovery branch.
         // Never open candidate MSI metadata here, uninstall a product or bypass a downgrade guard.
-        requireDirect();
+        requireQuiescentDirect();
         String previousCode = installer.productCode(previous, false);
-        return switch (installer.presence(previous, previousCode)) {
+        Presence presence = installer.presence(previous, previousCode);
+        installer.requireNoKnownTargetProcess();
+        boolean restored = switch (presence) {
             case EXACT -> true;
             case ABSENT -> {
-                requireDirect();
+                requireQuiescentDirect();
                 int result = installer.install(previous);
-                requireDirect();
+                requireQuiescentDirect();
                 yield result == 0 && installer.presence(previous, previousCode) == Presence.EXACT;
             }
             case OTHER -> false;
         };
+        installer.requireNoKnownTargetProcess();
+        return restored;
     }
 
     @Override public boolean committedVersionPresent() throws IOException {
-        requireDirect();
-        return installer.presence(candidate, installer.productCode(candidate, true)) == Presence.EXACT;
+        requireQuiescentDirect();
+        boolean exact = installer.presence(candidate, installer.productCode(candidate, true)) == Presence.EXACT;
+        installer.requireNoKnownTargetProcess();
+        return exact;
     }
 }
