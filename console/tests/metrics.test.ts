@@ -1019,3 +1019,18 @@ test('directory status distinguishes absent files from missing directory and rej
  assert.throws(()=>decodeProfileStatus(body.replace('{','{"directoryState":"MISSING",'),'ollama'));
  assert.equal(recoveryStatus('BUSY_OR_INTERRUPTED','ollama','MISSING').state,'BUSY_OR_INTERRUPTED');
 });
+
+import {fallbackOfflineSelection,offlineCommand as fallbackCommand} from '../src/local-ai.ts';
+test('failed provider receipt can prepare distinct fixed offline signals without mutating observations',()=>{
+ for(const mode of ['PROVIDER_FALLBACK','BUDGET_DENIED'] as const){
+  const receipt=decodeTriageReport(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals:['high_gc','deadlock','high_gc']}));
+  const selected=fallbackOfflineSelection(receipt);
+  assert.deepEqual(selected,['deadlock','high_gc']);
+  assert.equal(fallbackCommand(selected!),'openveyra manage ai offline deadlock,high_gc');
+  assert.deepEqual(receipt.orderedSignals,['high_gc','deadlock','high_gc']);
+ }
+ for(const mode of ['OFFLINE_RULES','MODEL_ORDERED'] as const)assert.equal(fallbackOfflineSelection({mode,orderedSignals:['deadlock']}),null);
+ assert.equal(fallbackOfflineSelection(null),null);
+ assert.equal(fallbackOfflineSelection({mode:'PROVIDER_FALLBACK',orderedSignals:[]}),null);
+ assert.equal(fallbackOfflineSelection({mode:'PROVIDER_FALLBACK',orderedSignals:['deadlock;unexpected' as never]}),null);
+});

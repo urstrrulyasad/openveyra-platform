@@ -109,6 +109,9 @@ imports a bounded 4 KiB UTF-8 JSON report. It shows the reported order and a
 fixed checklist; the offline report preserves the CLI's distinct priority
 order. You may compare the distinct codes with the current Studio selection;
 this compares only code names, not telemetry, host, authorization or origin.
+Supported triage paste events consume the clipboard without inserting raw text;
+where only an input event is provided, the input is cleared immediately. Do not
+paste prompts, terminal logs, credentials or other sensitive text.
 The report is held in memory and cleared on replacement, explicit clear, tab
 exit or disconnect. No profile, model, provider or terminal is accessed by
 Studio.
@@ -119,7 +122,15 @@ four fields (`schemaVersion`, `kind`, `mode`, `orderedSignals`), distinguishing
 `MODEL_ORDERED`, `PROVIDER_FALLBACK` and `BUDGET_DENIED`. The latter two
 return exit 2 with the original selected input order; duplicates remain
 separate observations, while the fixed checklist in Studio shows each code
-once. `MODEL_ORDERED` returns exit 0 with model order, not a diagnosis. A
+once. When a fallback or budget denial report is selected, choose **Use
+reported signals for offline command** to replace the Studio checkbox draft
+with its distinct codes. Review the new fixed `manage ai offline ... --json`
+command and independently run it in your terminal if authorized. The imported
+report and repeated observations remain unchanged until explicitly replaced or
+cleared. A new offline receipt is a separate deterministic observation, not a
+successful model retry. The CLI kill switch still applies; do not retry a
+provider because of an imported receipt.
+`MODEL_ORDERED` returns exit 0 with model order, not a diagnosis. A
 policy or profile authentication refusal, invalid input or cancellation
 returns exit 2 without a report. This flag never changes external opt-in,
 Banking Mode, the kill switch, attempt accounting or profile credentials.

@@ -322,12 +322,19 @@ try{
  await offlineJsonCommand.getByText('openveyra manage ai offline high_gc --json',{exact:true}).waitFor();
  const triageFile=localAi.getByLabel('AI triage JSON (up to 4 KiB)');
  const triagePaste=localAi.getByLabel('Paste a single redacted triage JSON line');
- const pasteTriage=body=>triagePaste.evaluate((input,value)=>{
-  const event=new InputEvent('beforeinput',{data:value,inputType:'insertFromPaste',bubbles:true,cancelable:true});
-  if(input.dispatchEvent(event)){
-   input.value=value;input.dispatchEvent(new InputEvent('input',{data:value,inputType:'insertFromPaste',bubbles:true}));
+ const pasteTriage=(body,mode='clipboard')=>triagePaste.evaluate((input,{value,mode})=>{
+  if(mode==='clipboard'){
+   const data=new DataTransfer();data.setData('text/plain',value);
+   if(input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})))
+    throw Error('Clipboard event did not prevent insertion');
+  }else if(mode==='beforeinput'){
+   if(input.dispatchEvent(new InputEvent('beforeinput',{data:value,inputType:'insertFromPaste',bubbles:true,cancelable:true})))
+    throw Error('beforeinput did not prevent insertion');
+  }else{
+   input.value=value;input.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
   }
- },body);
+  if(input.value!=='')throw Error('Raw triage text remained in input');
+ },{value:body,mode});
  const triageBody=(mode='PROVIDER_FALLBACK',orderedSignals=['high_gc','deadlock','high_gc'])=>JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals});
  const importTriage=(body=triageBody())=>triageFile.setInputFiles({name:'synthetic-triage.json',mimeType:'application/json',buffer:Buffer.from(body)});
  // Exercise the real packaged management entry point, under a new empty synthetic OS-user home.
@@ -348,13 +355,47 @@ try{
  assert.deepEqual(await reportedOrder.locator('li').allTextContents(),['High GC activity (high_gc)','Deadlock (deadlock)','High GC activity (high_gc)']);
  assert.equal(await fixedReview.locator('li').count(),2);
  assert.match(await fixedReview.locator('li').first().textContent(),/Deadlock/);
- await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
+ const useFallback=localAi.getByRole('button',{name:'Use reported signals for offline command'});
+ const fallbackCommand=localAi.getByRole('region',{name:'Fallback offline command'});
+ assert(await useFallback.isEnabled());assert.equal(await fallbackCommand.count(),0);
+ await localAi.getByRole('checkbox',{name:'Heap pressure',exact:true}).check();
+ await useFallback.click();
+ await localAi.getByText(/Distinct signal codes match your current selection/).waitFor();
+ assert(await useFallback.isDisabled());
+ assert.equal(await localAi.getByRole('checkbox',{name:'Heap pressure',exact:true}).isChecked(),false);
+ const fallbackExpectedCommand='openveyra manage ai offline deadlock,high_gc --json';
+ await fallbackCommand.getByText(fallbackExpectedCommand,{exact:true}).waitFor();
+ await offlineJsonCommand.getByText(fallbackExpectedCommand,{exact:true}).waitFor();
+ // The clicked handoff does not execute or rewrite the original repeated observations.
+ assert.deepEqual(await reportedOrder.locator('li').allTextContents(),['High GC activity (high_gc)','Deadlock (deadlock)','High GC activity (high_gc)']);
+ // Invoke only this exact allowlisted command in a fresh test home. No model,
+ // profile, usage ledger, or network is needed even with Banking Mode on.
+ const fallbackHome=mkdtempSync(resolve(tmpdir(),'ov-studio-offline-replay-'));
+ let replay;
+ try{
+  const runFallback=env=>spawnSync('java',['-Duser.home='+fallbackHome,'-jar',resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar'),
+   '--openveyra-local-ai','offline','deadlock,high_gc','--json'],
+   {env:{...process.env,OPENVEYRA_BANKING_MODE:'true',...env},timeout:30000,maxBuffer:16384});
+  const denied=runFallback({OPENVEYRA_AI_KILL_SWITCH:'true'});assert.equal(denied.status,2);assert.equal(denied.stdout.length,0);
+  const OK=runFallback({OPENVEYRA_AI_KILL_SWITCH:'false'});assert.equal(OK.status,0);replay=OK.stdout;
+  assert.deepEqual(JSON.parse(replay).orderedSignals,['deadlock','high_gc']);
+  assert.deepEqual(readdirSync(fallbackHome),[]);
+ }finally{rmSync(fallbackHome,{recursive:true,force:true});}
+ await importTriage(replay);await localAi.getByRole('heading',{name:'Reported offline rules review'}).waitFor();
+ assert.equal(await useFallback.count(),0);
  await localAi.getByText(/Distinct signal codes match your current selection/).waitFor();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).uncheck();
  await importTriage(triageBody('BUDGET_DENIED'));await localAi.getByRole('heading',{name:'Reported external budget denial'}).waitFor();
  await localAi.getByText(/does not authorize a retry/).waitFor();
+ await useFallback.click();await fallbackCommand.getByText(fallbackExpectedCommand,{exact:true}).waitFor();
+ await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).uncheck();
  await importTriage(triageBody('MODEL_ORDERED'));await localAi.getByRole('heading',{name:'Reported model ordering'}).waitFor();
- assert.equal(await fixedReview.count(),0);
+ assert.equal(await fixedReview.count(),0);assert.equal(await useFallback.count(),0);
+ for(const mode of ['clipboard','beforeinput','input']){
+  await pasteTriage(triageBody('PROVIDER_FALLBACK'),mode);await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
+  await pasteTriage('private-single-line-terminal-prompt',mode);await localAi.getByText(/Triage report refused/).waitFor();
+  assert.equal(await triagePaste.inputValue(),'');assert.equal(await reportedOrder.count(),0);
+ }
  await pasteTriage(triageBody('PROVIDER_FALLBACK'));await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  assert.equal(await triagePaste.inputValue(),'');assert.equal(await triagePaste.evaluate(el=>el.tagName),'TEXTAREA');
  for(const raw of ['private-terminal-prompt '+triageBody(),triageBody()+'\nprivate-terminal-text',triageBody()+'\n',triageBody().replace(',',',\n')]){
