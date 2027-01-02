@@ -93,6 +93,7 @@ public final class OpenVeyraCli {
         out.println("  optimize --compare <experiment.json> [--json]   Review paired measurements; no changes");
         out.println("  update prepare-bundle|confirm-bundle|confirm-bundle-rollback <major> <key-id> --confirm-offline");
         out.println("         Windows admin: record or reconcile an external EXE operation; never runs the installer");
+        out.println("  update inspect-bundle <major> <key-id> [--json]  Read-only Windows EXE recovery guidance");
         out.println("  update verify-installed-bundle <major> <key-id> [--json]  Windows admin, read only");
         out.println("  update verify-bundle-pair <major> <candidate> <previous> <public-key> <key-id> <state> [--json]");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
@@ -521,6 +522,8 @@ public final class OpenVeyraCli {
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
         if (args.length > 1 && java.util.Set.of("prepare-bundle","confirm-bundle","confirm-bundle-rollback").contains(args[1]))
             return BundleEvidence.maintenance(args, out, err, java.time.Clock.systemUTC());
+        if (args.length > 1 && "inspect-bundle".equals(args[1]))
+            return BundleEvidence.inspectPending(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && "verify-installed-bundle".equals(args[1]))
             return BundleEvidence.installed(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && "verify-bundle-pair".equals(args[1]))

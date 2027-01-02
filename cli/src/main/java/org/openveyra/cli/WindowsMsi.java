@@ -1,6 +1,7 @@
 package org.openveyra.cli;
 
 import org.openveyra.security.PersistentAntiRollbackStore.SignedPackage;
+import org.openveyra.security.PersistentAntiRollbackStore.BundleStep;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -338,9 +339,8 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
                 return MsiUpdateCommand.Presence.OTHER;
         }
         var props = new java.util.Properties();
-        try (var in = Files.newInputStream(target.resolve("openveyra-runtime.properties"), NOFOLLOW)) {
-            props.load(in);
-        }
+        byte[] metadata = OfflineUpdateCommand.readBounded(target.resolve("openveyra-runtime.properties"), 65536);
+        props.load(new java.io.ByteArrayInputStream(metadata));
         return major.equals(props.getProperty("selectedJdkMajor"))
                 && version.equals(props.getProperty("packageVersion"))
                 ? state : MsiUpdateCommand.Presence.OTHER;
@@ -415,6 +415,26 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         if (!pair.previous().product().equals(database.product("previous", pair.previous(), false))
                 || !pair.candidate().product().equals(database.product("candidate", pair.candidate(), true)))
             throw new SecurityException("Retained MSI product mismatch");
+    }
+
+    BundleStep inspectInstalled(BundleEvidence.Pair pair) throws Exception {
+        // Only select the role from MSI state. Recheck the complete identity, including
+        // registration, both retained databases and cached engine, before advising.
+        var next = pair.candidate();
+        var prior = pair.previous();
+        BundleStep role = installedRole(presence(next.version(), next.product()),
+                presence(prior.version(), prior.product()));
+        checkBundle(pair, role == BundleStep.CONFIRM_CANDIDATE);
+        return role;
+    }
+
+    static BundleStep installedRole(MsiUpdateCommand.Presence next, MsiUpdateCommand.Presence prior) {
+        // Both queries cover the same upgrade family, so ABSENT is never consistent with EXACT.
+        if (next == MsiUpdateCommand.Presence.EXACT && prior == MsiUpdateCommand.Presence.OTHER)
+            return BundleStep.CONFIRM_CANDIDATE;
+        if (next == MsiUpdateCommand.Presence.OTHER && prior == MsiUpdateCommand.Presence.EXACT)
+            return BundleStep.CONFIRM_PREVIOUS;
+        throw new SecurityException("Ambiguous or absent installation");
     }
 
     void checkBundle(BundleEvidence.Pair pair, boolean candidate) throws Exception {

@@ -180,15 +180,31 @@ public final class PersistentAntiRollbackStore {
             PublicKey key, Clock clock, BundleStep step, BundleCheck check) throws IOException {
         java.util.Objects.requireNonNull(step);
         java.util.Objects.requireNonNull(check);
-        locked(current -> {
+        bundleTransaction(candidate, previous, key, clock, java.util.Optional.of(step),
+                () -> { check.verify(); return step; });
+    }
+
+    @FunctionalInterface public interface BundleProbe { BundleStep inspect() throws IOException; }
+
+    /** Read-only inspection of a matching pending EXE transaction. The probe must check
+     * installed identity without changing the system or calling back into this store. */
+    public BundleStep inspectBundle(SignedPackage candidate, SignedPackage previous, PublicKey key,
+                                    Clock clock, BundleProbe probe) throws IOException {
+        return bundleTransaction(candidate, previous, key, clock, java.util.Optional.empty(), probe);
+    }
+
+    private BundleStep bundleTransaction(SignedPackage candidate, SignedPackage previous, PublicKey key,
+            Clock clock, java.util.Optional<BundleStep> requestedWrite, BundleProbe check)
+            throws IOException {
+        return locked(current -> {
             var prior = previous.manifest();
             var next = candidate.manifest();
-            boolean starting = step == BundleStep.PREPARE;
-            boolean committing = step == BundleStep.CONFIRM_CANDIDATE;
+            boolean starting = requestedWrite.filter(step -> step == BundleStep.PREPARE).isPresent();
+            boolean mayConfirmCandidate = requestedWrite.orElse(BundleStep.CONFIRM_CANDIDATE) == BundleStep.CONFIRM_CANDIDATE;
             boolean alreadyCommitted = current.sequence() == next.versionSequence();
             if (prior.versionSequence() <= 0 || next.versionSequence() <= prior.versionSequence()
                     || !validKey(prior.keyId()) || !prior.keyId().equals(next.keyId())
-                    || (current.sequence() != prior.versionSequence() && !(committing && alreadyCommitted)))
+                    || (current.sequence() != prior.versionSequence() && !(mayConfirmCandidate && alreadyCommitted)))
                 throw new SecurityException("Bundle sequence or key mismatch");
             Path pending = pendingFile();
             if (starting && !Files.notExists(pending, NOFOLLOW))
@@ -202,7 +218,10 @@ public final class PersistentAntiRollbackStore {
                     + next.keyId() + "\nBURN_V1:" + fingerprint(key.getEncoded()) + "\n")
                     .getBytes(StandardCharsets.US_ASCII);
             if (!starting) requireIntent(pending,intent);
-            check.verify();
+            BundleStep result = check.inspect();
+            if (result == null || starting != (result == BundleStep.PREPARE)
+                    || (alreadyCommitted && result != BundleStep.CONFIRM_CANDIDATE))
+                throw new SecurityException("Inconsistent bundle observation");
             // A large package inspection may outlive a signature or encounter
             // changed files. Do not advance or remove the marker on uncertainty.
             requireSigned(previous, key, current.revokedKeys(), clock);
@@ -214,12 +233,13 @@ public final class PersistentAntiRollbackStore {
                 FileVaultStore.writePrivateAtomic(pending, intent, false);
             } else {
                 requireIntent(pending,intent);
-                if (committing && !alreadyCommitted)
+                if (requestedWrite.isEmpty()) return result;
+                if (result == BundleStep.CONFIRM_CANDIDATE && !alreadyCommitted)
                     persist(new Snapshot(next.versionSequence(), current.revokedKeys()), true);
                 // After a crash here only the same candidate may be confirmed.
                 Files.delete(pending);
             }
-            return null;
+            return result;
         });
     }
 

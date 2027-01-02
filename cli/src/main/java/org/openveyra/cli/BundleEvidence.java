@@ -69,6 +69,48 @@ final class BundleEvidence {
         }
     }
 
+    static int inspectPending(String[] args, PrintStream out, PrintStream err, Clock clock) {
+        boolean json = args.length == 5 && "--json".equals(args[4]);
+        try {
+            if (!LocalWindowsStudio.windows() || (args.length != 4 && !json)
+                    || !args[2].matches("8|11|17|21|25") || args[3].startsWith("--") || !args[3].matches("[A-Za-z0-9_.-]{1,64}"))
+                throw new IllegalArgumentException();
+            var windows = new WindowsMsi(args[2]);
+            var result = inspectPending(args[2], windows.protectedBundleRoot(), args[3], clock, windows::inspectInstalled);
+            String action = switch (result) {
+                case CONFIRM_CANDIDATE -> "confirm-bundle";
+                case CONFIRM_PREVIOUS -> "confirm-bundle-rollback";
+                default -> throw new SecurityException();
+            };
+            if (json) out.println("{\"nextAction\":\"" + action + "\",\"activated\":false,\"journalChanged\":false}");
+            else out.println("Verified installed identity. Eligible confirmation: " + action
+                    + ". No installer started. Journal unchanged.");
+            return 0;
+        } catch (Exception refused) {
+            if (json) out.println("{\"nextAction\":\"MANUAL_REVIEW\",\"activated\":false,\"journalChanged\":false}");
+            else err.println("No safe confirmation identified. Preserve both inventories and the journal for manual review.");
+            return 2;
+        }
+    }
+
+    @FunctionalInterface interface InstalledProbe { BundleStep inspect(Pair pair) throws Exception; }
+
+    static BundleStep inspectPending(String major, Path root, String keyId, Clock clock, InstalledProbe probe)
+            throws Exception {
+        var next = stage(root.resolve("candidate"), keyId);
+        var prior = stage(root.resolve("previous"), keyId);
+        var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(root.resolve("release.der"), 4096));
+        var store = new PersistentAntiRollbackStore(root.resolve("state"));
+        return store.inspectBundle(next, prior, key, clock, () -> {
+            var pair = inspectPair(next, prior, major);
+            try {
+                return probe.inspect(pair);
+            } catch (Exception unavailable) {
+                throw new IOException("Installed Windows bundle not confirmed", unavailable);
+            }
+        });
+    }
+
     static int maintenance(String[] args, PrintStream out, PrintStream err, Clock clock) {
         try {
             if (args.length != 5 || !"update".equals(args[0]) || !args[2].matches("8|11|17|21|25")
