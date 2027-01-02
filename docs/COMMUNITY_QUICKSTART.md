@@ -193,8 +193,8 @@ not a path or a user default. Use `--root <trusted-dir>` to narrow discovery;
 repeat that option with `jdk home` or `jdk run` for nonstandard locations.
 Missing or ambiguous matches, malformed release metadata, existing pins (including
 links), and filesystems without hard-link support prevent creation. A nested
-project pin overrides an inherited pin without modifying its parent. This checks
-metadata only, not the executable or publisher.
+project pin overrides an inherited pin without modifying its parent. This checks metadata and the physical launcher path, not executable contents
+or the publisher.
 
     openveyra jdk explain --project . --json
     openveyra jdk select-installed 21
@@ -207,16 +207,22 @@ do not post it publicly without reviewing it.
 
 Unlike the preference-only use/rollback commands, select-installed and
 rollback-installed require a unique match in local discovery metadata.
-These checked preference changes refuse malformed or linked release metadata,
-including conflicting JAVA_VERSION declarations, rather than silently
-choosing the first declaration. Narrow the trusted search root if a different
+These checked preference changes and explicit application resolution refuse
+malformed or linked release metadata, including conflicting JAVA_VERSION
+declarations. The selected bin directory and Java launcher must resolve to
+their physical paths inside the chosen JDK. A link to another runtime, such as
+the private management runtime, cannot change or consume the preference.
+Unix multiply-linked launchers are refused, as in selected launcher integrity
+review. Canonical aliases of the entire trusted JDK home remain supported.
+These checks assume a trusted installation and no concurrent writers;
+they do not authenticate its executable contents. Narrow the trusted search root if a different
 installation has damaged metadata; the ordinary inventory remains best-effort.
 Selection records the exact version; rollback restores the previous preference
 as originally specified (exact version or major). A missing or ambiguous rollback destination leaves
 the current and previous preferences intact. A project pin still wins.
 All three commands accept --root followed by a trusted search directory
 for that invocation only. The root is not persisted. No Java process is
-launched by these metadata checks. The separate jdk run command probes the
+launched by these checked preference operations. The separate jdk run command probes the
 selected binary before running it. These commands never change OS PATH,
 system alternatives or JAVA_HOME.
 

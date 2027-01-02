@@ -93,7 +93,7 @@ public final class JdkManager {
 
     /** Resolve the effective preference to exactly one locally discovered application JDK. */
     public JdkInstallation resolveInstallation(Path project, List<Path> roots) throws IOException {
-        return unique(matching(resolveEffectiveVersion(project), roots));
+        return checkedSelection(unique(matching(resolveEffectiveVersion(project), roots)));
     }
 
     private List<JdkInstallation> matching(String desired, List<Path> roots) throws IOException {
@@ -110,6 +110,25 @@ public final class JdkManager {
                 ? "No installed application JDK matches the selected version"
                 : "Multiple installed JDKs match; pin an exact version or select a trusted --root");
         return matches.get(0);
+    }
+
+    /** A directory inventory is not proof that its launcher belongs to that
+     * application JDK. In particular a bin or java link can point at a private
+     * management runtime, even with otherwise well-formed release metadata.
+     * Checked selection and explicit launch/home resolution must share this boundary.
+     */
+    private static JdkInstallation checkedSelection(JdkInstallation selected) throws IOException {
+        verifiedRelease(selected);
+        launcherAttributes(physicalLauncher(selected));
+        return selected;
+    }
+
+    private static Path physicalLauncher(JdkInstallation selected) throws IOException {
+        Path bin = selected.home().resolve("bin"), launcher = bin.resolve(javaExecutable());
+        if (!Files.isDirectory(bin, LinkOption.NOFOLLOW_LINKS) || !bin.equals(bin.toRealPath())
+                || !Files.isRegularFile(launcher, LinkOption.NOFOLLOW_LINKS) || !launcher.equals(launcher.toRealPath()))
+            throw new SecurityException("Unsafe selected launcher");
+        return launcher;
     }
 
     /** Redacted result of hashing the fixed selected application launcher only. */
@@ -142,10 +161,7 @@ public final class JdkManager {
         JdkInstallation chosen = before.candidates().get(0);
         if (!strictVersion(chosen.version())) throw new SecurityException("Invalid release version");
         String release = verifiedRelease(chosen);
-        Path bin = chosen.home().resolve("bin"), launcher = bin.resolve(javaExecutable());
-        if (!Files.isDirectory(bin,LinkOption.NOFOLLOW_LINKS) || !bin.equals(bin.toRealPath())
-                || !Files.isRegularFile(launcher,LinkOption.NOFOLLOW_LINKS) || !launcher.equals(launcher.toRealPath()))
-            throw new SecurityException("Unsafe selected launcher");
+        Path launcher = physicalLauncher(chosen);
         var original = launcherAttributes(launcher);
         MessageDigest md;
         try { md=MessageDigest.getInstance("SHA-256"); }
@@ -240,6 +256,8 @@ public final class JdkManager {
                 || !(preference.matches("[0-9]+") ? preference.equals(Integer.toString(parseMajor(actual)))
                 : preference.equals(actual)))
             throw new IllegalStateException("Selected application JDK did not pass the live version probe");
+        if (!selected.equals(resolveInstallation(project, roots)))
+            throw new IllegalStateException("JDK selection changed during version probe");
         List<String> command = new ArrayList<>();
         command.add(executable.toString());
         command.addAll(arguments);
@@ -271,7 +289,7 @@ public final class JdkManager {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
                 || !project.toRealPath().equals(directory.toRealPath(LinkOption.NOFOLLOW_LINKS)))
             throw new IOException("An existing physical project directory is required");
-        String resolved = unique(matching(version.trim(), roots, true)).version();
+        String resolved = checkedSelection(unique(matching(version.trim(), roots, true))).version();
         Path pin = directory.resolve(PROJECT_PIN_FILE);
         try {
             atomicWrite(pin, resolved + "\n", true);
@@ -313,7 +331,7 @@ public final class JdkManager {
     public String selectInstalled(String version, List<Path> roots) throws IOException {
         validateVersionToken(version);
         return withSelectionLock(() -> {
-            String resolved = unique(matching(version.trim(), roots, true)).version();
+            String resolved = checkedSelection(unique(matching(version.trim(), roots, true))).version();
             Selection current = readSelection();
             String active = current.active() == null ? DEFAULT_MAJOR : current.active();
             if (!resolved.equals(active)) writeSelection(new Selection(resolved, active));
@@ -328,7 +346,7 @@ public final class JdkManager {
             if (current.previous() == null || current.previous().equals(current.active()))
                 throw new IllegalStateException("No previous JDK selection recorded for rollback");
             // Validate the old preference but restore its original scope (major vs exact).
-            unique(matching(current.previous(), roots, true));
+            checkedSelection(unique(matching(current.previous(), roots, true)));
             writeSelection(new Selection(current.previous(), null));
             return current.previous();
         });
