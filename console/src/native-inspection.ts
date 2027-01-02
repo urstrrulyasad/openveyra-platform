@@ -7,7 +7,8 @@ export type NativeInspection={jdkMajor:8|11|17|21|25;nextAction:NativeRecoveryAc
 const majors=[8,11,17,21,25] as const;
 const actions:Record<NativePackageKind,readonly NativeRecoveryAction[]>={
  MSI:['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED'],
- DEB:['REINSTALL_PREVIOUS','CONFIRM_COMMITTED']
+ // REINSTALL_PREVIOUS is a historical DEB observation, not current guidance.
+ DEB:['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED']
 };
 export function decodeNativeInspection(text:string,kind:NativePackageKind):NativeInspection {
  // The CLI emits exactly three fields, ASCII enums and a canonical integer major.
@@ -23,11 +24,12 @@ export function decodeNativeInspection(text:string,kind:NativePackageKind):Nativ
 }
 /** The two legacy reports have no shared transaction identifier, adaptor,
  * timestamp or sequence. Only reject contradictions in their reported enums. */
-export type NativeComparison='NO_NATIVE'|'NEEDS_STATE'|'MIXED_ADAPTERS'|'CONFLICT'|'COMPATIBLE';
+export type NativeComparison='NO_NATIVE'|'NEEDS_STATE'|'MIXED_ADAPTERS'|'LEGACY_DEB'|'CONFLICT'|'COMPATIBLE';
 export function compareNativeRecovery(state:UpdateRecoveryReport|null,kind:NativePackageKind|'',
  inspection:NativeInspection|null,hasBundle:boolean):NativeComparison{
  if(!inspection||!kind)return 'NO_NATIVE';
  if(hasBundle)return 'MIXED_ADAPTERS';
+ if(kind==='DEB'&&inspection.nextAction==='REINSTALL_PREVIOUS')return 'LEGACY_DEB';
  if(!state)return 'NEEDS_STATE';
  if(!Object.hasOwn(actions,kind)||!actions[kind].includes(inspection.nextAction))return 'CONFLICT';
  if(state.phase==='RESTORE_PREVIOUS'&&
@@ -49,7 +51,8 @@ export const nativeGuidance:Record<NativePackageKind,Partial<Record<NativeRecove
   CONFIRM_COMMITTED:committed
  },
  DEB:{
-  REINSTALL_PREVIOUS:{title:'DEB previous installation reported',description:'The previous signed installation was reported verified present while the prior floor remains. A separate explicit recover-deb operation would reinstall the previous package even in this case; the inspection did not reinstall or confirm anything.'},
+  CONFIRM_PREVIOUS:{title:'DEB previous identity reported',description:'The inspection reports that the previous installation matches the retained package. A separate recover-deb operation rechecks the installation and can confirm a matching previous version without running dpkg to reinstall it. This report did not confirm or change anything.'},
+  REINSTALL_PREVIOUS:{title:'Legacy DEB inspection reported',description:'Older DEB tools reported REINSTALL_PREVIOUS even when the prior package was present. Do not reinstall from this observation. Repeat inspect-deb with the current independent maintenance CLI.'},
   CONFIRM_COMMITTED:committed
  }
 };

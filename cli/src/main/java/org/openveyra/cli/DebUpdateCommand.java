@@ -20,6 +20,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     private final SignedPackage next, prior;
 
     private DebUpdateLayout previousLayout;
+    private boolean completedCandidateAttempt;
 
     private DebUpdateCommand(String major, SignedPackage next, SignedPackage prior) {
         this.major = major;
@@ -58,7 +59,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             var store = new PersistentAntiRollbackStore(state);
             var result = store.installSignedPair(next, prior, key, Clock.systemUTC(), installer, recover);
             if (result == PersistentAntiRollbackStore.Outcome.RESTORED) {
-                out.println("Prior signed package restored. Sequence unchanged. Service not started.");
+                out.println("Prior signed package verified. Sequence unchanged. Service not started.");
                 return recover ? 0 : 3;
             }
             out.println("Signed package verified and committed. Service not started.");
@@ -135,7 +136,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         // absent or partially configured installation. Existing explicit recovery
         // remains available after independent operator review.
         if (phase == RecoveryPhase.RESTORE_PREVIOUS && priorInstalled && !nextInstalled)
-            return NativeRecoveryStep.REINSTALL_PREVIOUS;
+            return NativeRecoveryStep.CONFIRM_PREVIOUS;
         if (phase == RecoveryPhase.CHECK_COMMITTED && nextInstalled && !priorInstalled)
             return NativeRecoveryStep.CONFIRM_COMMITTED;
         throw new SecurityException("Uncertain installed package");
@@ -236,8 +237,12 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         return output("/usr/bin/dpkg-deb", "-f", item.payload().toString(), "X-OpenVeyra-Collector-SHA256");
     }
 
+    private String installedStatus() throws IOException {
+        return output("/usr/bin/dpkg-query", "-W", "-f=${Status}|${Architecture}|${Version}", name);
+    }
+
     private DebUpdateLayout installed(SignedPackage item) throws IOException {
-        String status = output("/usr/bin/dpkg-query", "-W", "-f=${Status}|${Architecture}|${Version}", name);
+        String status = installedStatus();
         if (!status.equals("install ok installed|amd64|" + item.manifest().versionLabel())
                 || !output("/usr/bin/dpkg", "--verify", name).isEmpty()) return null;
         Path base = Path.of("/opt/openveyra/jdk-" + major);
@@ -272,12 +277,19 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     }
 
     private boolean install(SignedPackage item) throws IOException {
+        return install(item,null);
+    }
+
+    private boolean install(SignedPackage item, String expectedRestoreStatus) throws IOException {
         checkPackage(item);
         // Applies to candidate, automatic restore and explicit interrupted recovery.
         // An uncertain state leaves the pending marker for an operator.
         LinuxServiceState.requireOffline(major);
+        if (expectedRestoreStatus != null && !expectedRestoreStatus.equals(installedStatus()))
+            throw new IOException("Installed package changed before restoration");
         int code = awaitNativeInstall(command("/usr/bin/dpkg", "--install", item.payload().toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start());
+        if (item == next) completedCandidateAttempt = true;
         if (code != 0) {
             LinuxServiceState.requireOffline(major);
             return false;
@@ -292,7 +304,107 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         if (previousLayout == null) throw new SecurityException("Missing prior database layout");
         return install(next);
     }
-    @Override public boolean restoreAndCheck() throws IOException { return install(prior); }
+    /** Exact prior confirmation, or a signed candidate known to this transaction. */
+    enum RestorationObservation { EXACT_PRIOR, VERIFIED_CANDIDATE, COMPLETED_CANDIDATE_ATTEMPT, UNKNOWN }
+
+    record RestorationDecision(RestorationObservation observation, String status) {}
+
+    interface Restoration {
+        void requireOffline() throws IOException;
+        void checkPrior() throws IOException;
+        RestorationDecision observe() throws IOException;
+        String installedStatus() throws IOException;
+        boolean reinstallPrior(String expectedStatus) throws IOException;
+    }
+
+    static boolean restorePrevious(Restoration restoration) throws IOException {
+        restoration.requireOffline();
+        restoration.checkPrior();
+        var decision = restoration.observe();
+        restoration.requireOffline();
+        if (!decision.status().equals(restoration.installedStatus()))
+            throw new IOException("Installed package changed during recovery check");
+        return switch (decision.observation()) {
+            case EXACT_PRIOR -> true;
+            case VERIFIED_CANDIDATE, COMPLETED_CANDIDATE_ATTEMPT -> restoration.reinstallPrior(decision.status());
+            case UNKNOWN -> throw new SecurityException("Uncertain installed package; preserve recovery evidence");
+        };
+    }
+
+    private static final java.util.Set<String> KNOWN_ATTEMPT_STATES = java.util.Set.of(
+            "install ok installed", "install ok unpacked", "install ok half-configured",
+            "install ok half-installed", "install reinstreq half-installed",
+            "install ok triggers-awaited", "install ok triggers-pending");
+
+    static boolean knownCandidateAttempt(String status, String version) {
+        String suffix = "|amd64|" + version;
+        return status.endsWith(suffix)
+                && KNOWN_ATTEMPT_STATES.contains(status.substring(0, status.length() - suffix.length()));
+    }
+
+    interface RestorationEvidence {
+        String installedStatus() throws IOException;
+        boolean priorInstalled() throws IOException;
+        void authenticateCandidate() throws IOException;
+        boolean candidateInstalled() throws IOException;
+    }
+
+    static RestorationDecision observeRestoration(String priorVersion, String candidateVersion,
+            boolean completedCandidateAttempt, RestorationEvidence evidence) throws IOException {
+        String status = evidence.installedStatus();
+        if (status.equals("install ok installed|amd64|" + priorVersion)) {
+            return new RestorationDecision(evidence.priorInstalled()
+                    ? RestorationObservation.EXACT_PRIOR : RestorationObservation.UNKNOWN,status);
+        }
+        // Automatic rollback within this invocation can restore its own
+        // completed, authenticated candidate attempt even if its health check
+        // failed. Unknown package identity or an interrupted wait is refused.
+        if (completedCandidateAttempt && knownCandidateAttempt(status,candidateVersion))
+            return new RestorationDecision(RestorationObservation.COMPLETED_CANDIDATE_ATTEMPT,status);
+        if (!status.equals("install ok installed|amd64|" + candidateVersion))
+            return new RestorationDecision(RestorationObservation.UNKNOWN,status);
+        // In interrupted recovery, an installed candidate is a downgrade
+        // decision, not prior-only confirmation. Authenticate the retained
+        // candidate under the original store lock, then verify its installed
+        // identity and archive. A missing/untrusted candidate is not evidence.
+        evidence.authenticateCandidate();
+        if (!evidence.candidateInstalled()) return new RestorationDecision(RestorationObservation.UNKNOWN,status);
+        evidence.authenticateCandidate();
+        return new RestorationDecision(RestorationObservation.VERIFIED_CANDIDATE,status);
+    }
+
+    @Override public boolean restoreAndCheck() throws IOException {
+        // The actual store always supplies a locked verification callback.
+        // A direct invocation cannot authorize an interrupted candidate downgrade.
+        return restoreAndCheck(() -> { throw new SecurityException("Missing candidate authentication"); });
+    }
+
+    @Override public boolean restoreAndCheck(PersistentAntiRollbackStore.RecoveryCandidateCheck candidateCheck)
+            throws IOException {
+        return restorePrevious(new Restoration() {
+            public void requireOffline() throws IOException { LinuxServiceState.requireOffline(major); }
+            public void checkPrior() throws IOException {
+                checkPackage(prior);
+                if (!collectorHash(prior).matches("[a-f0-9]{64}"))
+                    throw new SecurityException("Missing prior package collector digest");
+            }
+            public RestorationDecision observe() throws IOException {
+                return observeRestoration(prior.manifest().versionLabel(),next.manifest().versionLabel(),
+                        completedCandidateAttempt,new RestorationEvidence() {
+                    public String installedStatus() throws IOException { return DebUpdateCommand.this.installedStatus(); }
+                    public boolean priorInstalled() throws IOException { return installed(prior) != null; }
+                    public void authenticateCandidate() throws IOException { candidateCheck.verify(); }
+                    public boolean candidateInstalled() throws IOException {
+                        checkPackage(next);
+                        requireVersionOrder();
+                        return installed(next) != null;
+                    }
+                });
+            }
+            public String installedStatus() throws IOException { return DebUpdateCommand.this.installedStatus(); }
+            public boolean reinstallPrior(String expectedStatus) throws IOException { return install(prior,expectedStatus); }
+        });
+    }
     @Override public boolean committedVersionPresent() throws IOException {
         boolean verified = installed(next) != null;
         LinuxServiceState.requireOffline(major);

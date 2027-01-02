@@ -490,16 +490,17 @@ test('EXE inspection accepts only three redacted read-only CLI outcomes',()=>{
 import {decodeNativeInspection,MAX_NATIVE_INSPECTION_BYTES,nativeGuidance} from '../src/native-inspection.ts';
 test('native package inspection accepts the exact platform-specific redacted CLI shape',()=>{
  for(const kind of ['MSI','DEB'] as const)for(const jdkMajor of [8,11,17,21,25]){
-  for(const nextAction of ['REINSTALL_PREVIOUS','CONFIRM_COMMITTED']){
+  for(const nextAction of ['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED']){
    const report={jdkMajor,nextAction,activationPerformed:false};
    assert.deepEqual(decodeNativeInspection(JSON.stringify(report),kind),report);
   }
  }
  const previous={jdkMajor:21,nextAction:'CONFIRM_PREVIOUS',activationPerformed:false};
  assert.deepEqual(decodeNativeInspection(JSON.stringify(previous),'MSI'),previous);
- assert.throws(()=>decodeNativeInspection(JSON.stringify(previous),'DEB'));
+ assert.deepEqual(decodeNativeInspection(JSON.stringify(previous),'DEB'),previous);
  assert.match(nativeGuidance.MSI.REINSTALL_PREVIOUS!.description,/reported absent/);
- assert.match(nativeGuidance.DEB.REINSTALL_PREVIOUS!.description,/verified present/);
+ assert.match(nativeGuidance.DEB.REINSTALL_PREVIOUS!.description,/Do not reinstall/);
+ assert.match(nativeGuidance.DEB.CONFIRM_PREVIOUS!.description,/without running dpkg/);
  assert.match(nativeGuidance.DEB.CONFIRM_COMMITTED!.description,/Never downgrade/);
 });
 test('native inspection rejects non-CLI fields, duplicate keys, noncanonical numbers, actions and unsafe content',()=>{
@@ -1042,9 +1043,10 @@ test('native comparison checks only reported phase and action, not exact sequenc
   for(const kind of ['MSI','DEB'] as const){
    for(const nextAction of ['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED'] as const){
     const receipt={jdkMajor:21 as const,nextAction,activationPerformed:false as const};
-    const compatible=!(kind==='DEB'&&nextAction==='CONFIRM_PREVIOUS')&&
+    const legacy=kind==='DEB'&&nextAction==='REINSTALL_PREVIOUS';
+    const compatible=
       (phase==='RESTORE_PREVIOUS'&&nextAction!=='CONFIRM_COMMITTED'||phase==='CHECK_COMMITTED'&&nextAction==='CONFIRM_COMMITTED');
-    assert.equal(compareNativeRecovery(state,kind,receipt,false),compatible?'COMPATIBLE':'CONFLICT');
+    assert.equal(compareNativeRecovery(state,kind,receipt,false),legacy?'LEGACY_DEB':compatible?'COMPATIBLE':'CONFLICT');
     assert.equal(compareNativeRecovery(state,kind,receipt,true),'MIXED_ADAPTERS');
    }
   }
@@ -1053,6 +1055,7 @@ test('native comparison checks only reported phase and action, not exact sequenc
  const receipt=decodeNativeInspection('{"jdkMajor":8,"nextAction":"CONFIRM_COMMITTED","activationPerformed":false}','DEB');
  assert.equal(compareNativeRecovery(state,'DEB',receipt,false),'COMPATIBLE');
  assert.equal(compareNativeRecovery(null,'DEB',receipt,false),'NEEDS_STATE');
+ assert.equal(compareNativeRecovery(null,'DEB',{...receipt,nextAction:'REINSTALL_PREVIOUS'},false),'LEGACY_DEB');
  assert.equal(compareNativeRecovery(state,'DEB',null,false),'NO_NATIVE');
  assert.equal(compareNativeRecovery(null,'DEB',receipt,true),'MIXED_ADAPTERS');
  assert.match(nativeComparisonCopy.COMPATIBLE,/cannot be matched/);

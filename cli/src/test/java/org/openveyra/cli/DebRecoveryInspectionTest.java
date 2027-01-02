@@ -168,7 +168,7 @@ class DebRecoveryInspectionTest {
         assertThrows(IOException.class, () -> store.installSignedPair(next,prior,key,clock,new Interrupted(),false));
         Path marker = home.resolve(".state.pending");
         byte[] intent = Files.readAllBytes(marker), floor = Files.readAllBytes(home.resolve("state"));
-        assertEquals(NativeRecoveryStep.REINSTALL_PREVIOUS,store.inspectNativeRecovery(next,prior,key,clock,probe));
+        assertEquals(NativeRecoveryStep.CONFIRM_PREVIOUS,store.inspectNativeRecovery(next,prior,key,clock,probe));
         assertEquals(List.of("offline","package-2","package-1","versions","installed-2","installed-1","offline"),f.events);
         f.events.clear();
         f.priorInstalled = false; f.nextInstalled = true;
@@ -245,11 +245,153 @@ class DebRecoveryInspectionTest {
         // The selected JDK is now a package-only fixture; sibling evidence is
         // retained and must not block this read-only inspection.
         f.events.clear();
-        assertEquals(NativeRecoveryStep.REINSTALL_PREVIOUS,store.inspectNativeRecovery(next,prior,key,clock,probe));
+        assertEquals(NativeRecoveryStep.CONFIRM_PREVIOUS,store.inspectNativeRecovery(next,prior,key,clock,probe));
         assertEquals(List.of("offline","package-2","package-1","versions","installed-2","installed-1","offline"),f.events);
         assertEquals("synthetic sibling",Files.readString(siblingConf));
         assertArrayEquals(intent,Files.readAllBytes(marker));
         assertArrayEquals(floor,Files.readAllBytes(home.resolve("state")));
+    }
+
+    private static final class RestorationFixture implements DebUpdateCommand.Restoration, DebUpdateCommand.RestorationEvidence {
+        final List<String> events = new ArrayList<>();
+        PersistentAntiRollbackStore.RecoveryCandidateCheck candidateCheck;
+        String status = "install ok installed|amd64|1.0.0";
+        String laterStatus;
+        int statusReads, offlineChecks;
+        boolean exactPrior = true, exactCandidate = true, completedAttempt, uncertain, failOfflineLate;
+        Path changePayloadDuringProbe;
+        public void requireOffline() throws IOException {
+            events.add("offline");
+            if (++offlineChecks == 2 && failOfflineLate) throw new IOException("Service changed");
+        }
+        public void checkPrior() { events.add("prior-package"); }
+        public DebUpdateCommand.RestorationDecision observe() throws IOException {
+            return DebUpdateCommand.observeRestoration("1.0.0","1.0.1",completedAttempt,this);
+        }
+        public String installedStatus() throws IOException {
+            events.add("status");
+            if (uncertain) throw new IOException("Unknown status");
+            return ++statusReads > 1 && laterStatus != null ? laterStatus : status;
+        }
+        public boolean priorInstalled() { events.add("prior-layout"); return exactPrior; }
+        public void authenticateCandidate() throws IOException {
+            events.add("candidate-auth"); candidateCheck.verify();
+        }
+        public boolean candidateInstalled() throws IOException {
+            events.add("candidate-layout");
+            if (changePayloadDuringProbe != null) Files.writeString(changePayloadDuringProbe,"changed");
+            return exactCandidate;
+        }
+        public boolean reinstallPrior(String expectedStatus) {
+            events.add("native-prior");
+            assertEquals(status,expectedStatus);
+            return true;
+        }
+        PersistentAntiRollbackStore.OfflineInstaller operation(boolean activation) {
+            return new PersistentAntiRollbackStore.OfflineInstaller() {
+                public void preflight() { assertTrue(activation); }
+                public boolean applyAndCheck() { assertTrue(activation); completedAttempt=true; return false; }
+                public boolean restoreAndCheck() { return fail("Must receive locked candidate verifier"); }
+                public boolean restoreAndCheck(PersistentAntiRollbackStore.RecoveryCandidateCheck check) throws IOException {
+                    candidateCheck=check;
+                    return DebUpdateCommand.restorePrevious(RestorationFixture.this);
+                }
+                public boolean committedVersionPresent() { return fail("Never confirm candidate at prior floor"); }
+            };
+        }
+    }
+
+    @Test void exactPriorRecoveryConfirmsWithoutReplayEvenWhenCandidatePayloadIsMissing() throws Exception {
+        var prior = item(1,"1.0.0"); var next = item(2,"1.0.1");
+        var store = PersistentAntiRollbackStore.initialize(home.resolve("state"),1);
+        var sibling = PersistentAntiRollbackStore.initialize(home.resolve("sibling17"),7);
+        Path data = Files.writeString(home.resolve("selected-h2.fixture"),"old snapshot");
+        Path siblingData = Files.writeString(home.resolve("sibling-h2.fixture"),"sibling snapshot");
+        assertThrows(IOException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,new Interrupted(),false));
+        Files.delete(next.payload());
+        var f = new RestorationFixture();
+        assertEquals(PersistentAntiRollbackStore.Outcome.RESTORED,
+                store.installSignedPair(next,prior,signing.getPublic(),clock,f.operation(false),true));
+        assertEquals(List.of("offline","prior-package","status","prior-layout","offline","status"),f.events);
+        assertEquals(1,store.currentSequence());
+        assertFalse(store.recoveryRequired());
+        assertEquals(7,sibling.currentSequence());
+        assertFalse(sibling.recoveryRequired());
+        assertEquals("old snapshot",Files.readString(data));
+        assertEquals("sibling snapshot",Files.readString(siblingData));
+    }
+
+    @Test void candidateDowngradeRequiresAuthenticatedExactRetainedEvidenceAndStableState() throws Exception {
+        var prior = item(1,"1.0.0"); var next = item(2,"1.0.1");
+        var store = PersistentAntiRollbackStore.initialize(home.resolve("state"),1);
+        assertThrows(IOException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,new Interrupted(),false));
+        Path marker=home.resolve(".state.pending");
+        byte[] journal=Files.readAllBytes(marker);
+        byte[] original=Files.readAllBytes(next.payload());
+        byte[] originalPrior=Files.readAllBytes(prior.payload());
+        Path data=Files.writeString(home.resolve("selected-h2.fixture"),"old snapshot");
+        for (String status : List.of("install ok installed|amd64|1.0.0",
+                "install ok installed|amd64|9.9.9","install ok installed|arm64|1.0.1",
+                "install ok unpacked|amd64|1.0.1")) {
+            var f=new RestorationFixture();
+            f.status=status; f.exactPrior=false;
+            assertThrows(SecurityException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,f.operation(false),true));
+            assertFalse(f.events.contains("native-prior"));
+            assertFalse(f.events.contains("candidate-auth"));
+            assertArrayEquals(journal,Files.readAllBytes(marker));
+        }
+        for (int mode=0;mode<7;mode++) {
+            var f = new RestorationFixture();
+            f.status="install ok installed|amd64|1.0.1";
+            if (mode == 0) Files.delete(next.payload());
+            if (mode == 1) Files.writeString(next.payload(),"tampered");
+            if (mode == 2) f.exactCandidate=false;
+            if (mode == 3) f.changePayloadDuringProbe=next.payload();
+            if (mode == 4) f.failOfflineLate=true;
+            if (mode == 5) f.laterStatus="install ok installed|amd64|9.9.9";
+            if (mode == 6) f.changePayloadDuringProbe=prior.payload();
+            Class<? extends Exception> expected = mode == 4 || mode == 5 ? IOException.class : SecurityException.class;
+            assertThrows(expected,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,f.operation(false),true));
+            assertFalse(f.events.contains("native-prior"));
+            assertArrayEquals(journal,Files.readAllBytes(marker));
+            assertEquals(1,store.currentSequence());
+            FileVaultStore.restrictOwnerOnly(Files.write(next.payload(),original));
+            FileVaultStore.restrictOwnerOnly(Files.write(prior.payload(),originalPrior));
+        }
+        var unknown = new RestorationFixture();
+        unknown.uncertain=true;
+        assertThrows(IOException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,unknown.operation(false),true));
+        assertFalse(unknown.events.contains("native-prior"));
+        assertArrayEquals(journal,Files.readAllBytes(marker));
+        assertEquals("old snapshot",Files.readString(data));
+
+        var exact = new RestorationFixture();
+        exact.status="install ok installed|amd64|1.0.1";
+        assertEquals(PersistentAntiRollbackStore.Outcome.RESTORED,
+                store.installSignedPair(next,prior,signing.getPublic(),clock,exact.operation(false),true));
+        assertEquals(List.of("offline","prior-package","status","candidate-auth","candidate-layout",
+                "candidate-auth","offline","status","native-prior"),exact.events);
+        assertEquals(1,store.currentSequence());
+        assertFalse(store.recoveryRequired());
+        assertThrows(SecurityException.class,exact.candidateCheck::verify);
+    }
+
+    @Test void automaticRollbackOnlyRestoresItsOwnCompletedKnownCandidateAttempt() throws Exception {
+        var prior = item(1,"1.0.0"); var next = item(2,"1.0.1");
+        var store = PersistentAntiRollbackStore.initialize(home.resolve("state"),1);
+        var failure = new RestorationFixture();
+        failure.status="install ok unpacked|amd64|1.0.1";
+        failure.exactCandidate=false;
+        assertEquals(PersistentAntiRollbackStore.Outcome.RESTORED,
+                store.installSignedPair(next,prior,signing.getPublic(),clock,failure.operation(true),false));
+        assertTrue(failure.events.contains("native-prior"));
+        assertFalse(failure.events.contains("candidate-layout"));
+        var unknown = new RestorationFixture();
+        unknown.status="install ok installed|amd64|9.9.9";
+        assertThrows(SecurityException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,unknown.operation(true),false));
+        assertFalse(unknown.events.contains("native-prior"));
+        assertEquals(1,store.currentSequence());
+        assertTrue(store.recoveryRequired());
     }
 
     @Test void committedObservationNeverAdvisesReinstallationAndRejectsAmbiguity() throws Exception {

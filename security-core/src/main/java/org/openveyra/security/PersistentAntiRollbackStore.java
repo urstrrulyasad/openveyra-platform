@@ -89,8 +89,17 @@ public final class PersistentAntiRollbackStore {
         void preflight() throws IOException;
         boolean applyAndCheck() throws IOException;
         boolean restoreAndCheck() throws IOException;
+
+        /** Optional stronger evidence for a native adapter that may replace an
+         * observed candidate during interrupted recovery. The callback runs
+         * under the original protected lock, checking the exact pending intent. */
+        default boolean restoreAndCheck(RecoveryCandidateCheck candidateCheck) throws IOException {
+            return restoreAndCheck();
+        }
         boolean committedVersionPresent() throws IOException;
     }
+
+    @FunctionalInterface public interface RecoveryCandidateCheck { void verify() throws IOException; }
 
     public record SignedPackage(UpdateVerifier.Manifest manifest, Path payload) {}
     public enum Outcome { COMMITTED, RESTORED }
@@ -176,7 +185,22 @@ public final class PersistentAntiRollbackStore {
                 requireSigned(previous, key, current.revokedKeys(), clock);
             }
             requireIntent(pending, intent);
-            if (!installer.restoreAndCheck()) throw new IOException("Previous package recovery failed");
+            Thread owner = Thread.currentThread();
+            boolean[] active = {true};
+            try {
+                if (!installer.restoreAndCheck(() -> {
+                    if (Thread.currentThread() != owner || !active[0])
+                        throw new SecurityException("Recovery verification scope closed");
+                    requireSigned(previous, key, current.revokedKeys(), clock);
+                    requireSigned(candidate, key, current.revokedKeys(), clock);
+                    var now = clock.instant();
+                    if (!now.isBefore(prior.expiresAt()) || !now.isBefore(next.expiresAt()))
+                        throw new SecurityException("Expired recovery pair");
+                    requireIntent(pending, intent);
+                })) throw new IOException("Previous package recovery failed");
+            } finally {
+                active[0] = false;
+            }
             // Preserve the prior-only recovery contract; the candidate may
             // be missing or unusable. Confirm only the verified prior bytes.
             requireSigned(previous, key, current.revokedKeys(), clock);
