@@ -969,8 +969,8 @@ test('preference handoff refuses hidden scope, unavailable history, shell input 
 });
 
 import {recoveryHandoff,reviewRecovery} from '../src/local-ai.ts';
-function recoveryStatus(state:string,provider='ollama'){
- return decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',provider,state,guidance:'discarded'}),provider);
+function recoveryStatus(state:string,provider='ollama',directoryState=state==='ABSENT'?'MISSING':'PRESENT'){
+ return decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-directory-status',provider,state,directoryState,guidance:'discarded'}),provider);
 }
 function recoveryCheck(source:'BACKUP'|'ACTIVE',provider='ollama'){
  return decodeProfileCheck(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-check',provider,source,state:'LOCAL_VERIFIED'}),provider,source);
@@ -979,15 +979,19 @@ test('guided offline recovery requires independently reported absence and backup
  for(const provider of ['ollama','llama-cpp','lm-studio']){
   const plan=recoveryHandoff(provider,recoveryStatus('ABSENT',provider),recoveryCheck('BACKUP',provider));
   assert.deepEqual(plan,[
-   'openveyra manage ai status '+provider+' --json',
+   'openveyra manage ai status '+provider+' --directory-state --json',
    'openveyra manage ai check '+provider+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',
    'openveyra manage ai restore '+provider+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',
-   'openveyra manage ai status '+provider+' --json',
+   'openveyra manage ai status '+provider+' --directory-state --json',
    'openveyra manage ai check '+provider+' --json'
   ]);
  }
  for(const state of ['BUSY_OR_INTERRUPTED','INCOMPLETE','PRESENT_UNVERIFIED'])assert.equal(recoveryHandoff('ollama',recoveryStatus(state),recoveryCheck('BACKUP')),null);
  assert.equal(recoveryHandoff('ollama',null,recoveryCheck('BACKUP')),null);
+ assert.equal(recoveryHandoff('ollama',recoveryStatus('ABSENT','ollama','PRESENT'),recoveryCheck('BACKUP')),null);
+ const older=decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',state:'ABSENT',provider:'ollama',guidance:'discard'}),'ollama');
+ assert.equal(older.directoryState,'UNKNOWN');assert.match(older.advice,/inconclusive/);
+ assert.equal(recoveryHandoff('ollama',older,recoveryCheck('BACKUP')),null);
  assert.equal(recoveryHandoff('ollama',recoveryStatus('ABSENT'),null),null);
  assert.equal(recoveryHandoff('ollama',recoveryStatus('ABSENT'),recoveryCheck('ACTIVE')),null);
  assert.equal(recoveryHandoff('openai',recoveryStatus('ABSENT','openai'),recoveryCheck('BACKUP','openai')),null);
@@ -999,6 +1003,19 @@ test('offline after-review distinguishes incomplete evidence, conflicts and pres
  assert.equal(reviewRecovery(recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('BACKUP')),'MISSING');
  assert.equal(reviewRecovery(recoveryStatus('ABSENT'),recoveryCheck('ACTIVE')),'CONFLICT');
  assert.equal(reviewRecovery(recoveryStatus('ABSENT'),null),'STILL_ABSENT');
+ assert.equal(reviewRecovery(recoveryStatus('ABSENT','ollama','PRESENT'),null),'PRESERVE');
  for(const state of ['BUSY_OR_INTERRUPTED','INCOMPLETE'])assert.equal(reviewRecovery(recoveryStatus(state),recoveryCheck('ACTIVE')),'PRESERVE');
  assert.equal(reviewRecovery(recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('ACTIVE')),'REPORTED');
+});
+
+test('directory status distinguishes absent files from missing directory and rejects contradictions',()=>{
+ const sample={schemaVersion:1,kind:'openveyra-ai-directory-status',provider:'ollama',state:'ABSENT',directoryState:'PRESENT',guidance:'discard'};
+ const body=JSON.stringify(sample);
+ const report=decodeProfileStatus(body,'ollama');
+ assert.equal(report.directoryState,'PRESENT');assert.match(report.advice,/Preserve/);
+ for(const patch of [{directoryState:'UNKNOWN'},{directoryState:null},{kind:'openveyra-ai-status'},
+  {kind:'new'},{state:'INCOMPLETE',directoryState:'MISSING'},{state:'PRESENT_UNVERIFIED',directoryState:'MISSING'},
+  {path:'/private/path'}])assert.throws(()=>decodeProfileStatus(JSON.stringify({...sample,...patch}),'ollama'));
+ assert.throws(()=>decodeProfileStatus(body.replace('{','{"directoryState":"MISSING",'),'ollama'));
+ assert.equal(recoveryStatus('BUSY_OR_INTERRUPTED','ollama','MISSING').state,'BUSY_OR_INTERRUPTED');
 });

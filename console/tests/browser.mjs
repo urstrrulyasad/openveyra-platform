@@ -488,19 +488,19 @@ try{
  await profilePicker.selectOption('ollama');
  const backupCommand=localAi.getByRole('region',{name:'Profile backup command'});
  const restoreCommand=localAi.getByRole('region',{name:'Profile restore command'});
- await restoreCommand.getByText('openveyra manage ai restore ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',{exact:true}).waitFor();
+ assert.equal(await restoreCommand.count(),0);
  await backupCommand.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
  await check.getByText('openveyra manage ai check ollama',{exact:true}).waitFor();
  await profilePicker.selectOption('azure-openai');
  await check.getByText('openveyra manage ai check azure-openai --host CONFIGURED_DNS_HOST',{exact:true}).waitFor();
  await backupCommand.getByText('openveyra manage ai backup azure-openai --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --host CONFIGURED_DNS_HOST --json',{exact:true}).waitFor();
- await restoreCommand.getByText('openveyra manage ai restore azure-openai --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --host CONFIGURED_DNS_HOST --json',{exact:true}).waitFor();
+ assert.equal(await restoreCommand.count(),0);
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea:not(#ai-triage-paste):not(#ai-evaluation-paste)').count(),0);
  assert.equal(await localAi.locator('input[type=file]').count(),5);
  await profilePicker.selectOption('ollama');
- await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();
+ await localAi.getByText('openveyra manage ai status ollama --directory-state --json',{exact:true}).waitFor();
  const statusFile=localAi.getByLabel('Profile status JSON (up to 1 KiB)');
  const statusAdvice=localAi.getByText(/Do not delete the marker/);
  const loadStatus=(provider='ollama')=>statusFile.setInputFiles({name:'profile-state.json',mimeType:'application/json',
@@ -559,9 +559,10 @@ try{
  // hosted Linux. No provider or model is invoked. Windows browser-only runs
  // use the equivalent redacted fixture shape; live PTY acceptance is Linux.
  const receiptStatus=state=>({schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state,guidance:'discard'});
+ const detailedStatus=(state,directoryState)=>({...receiptStatus(state),kind:'openveyra-ai-directory-status',directoryState});
  const receiptCheck=source=>({schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source,state:'LOCAL_VERIFIED'});
  const recoveryReceipts=process.platform==='win32'?
-  {absent:receiptStatus('ABSENT'),backup:receiptCheck('BACKUP'),present:receiptStatus('PRESENT_UNVERIFIED'),active:receiptCheck('ACTIVE')}:
+  {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE')}:
   JSON.parse(execFileSync('python3',[resolve('tests/fixtures/profile-recovery-receipts.py'),
     resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{timeout:120000,maxBuffer:16384}));
  const recoveryPrepare=localAi.getByRole('button',{name:'Prepare offline recovery handoff'});
@@ -572,13 +573,20 @@ try{
  const importRecoveryCheck=receipt=>loadCheck(JSON.stringify(receipt));
  // Existing busy or interrupted evidence must not enable the handoff.
  assert(await recoveryPrepare.isDisabled());
- await importRecoveryStatus(recoveryReceipts.absent);
+ await importRecoveryStatus(recoveryReceipts.older);
  await importRecoveryCheck(recoveryReceipts.backup);
+ await localAi.getByText(/older status is inconclusive/).waitFor();
+ assert(await recoveryPrepare.isDisabled());assert.equal(await restoreCommand.count(),0);
+ await importRecoveryStatus(recoveryReceipts.empty);
+ await localAi.getByText(/provider directory exists but neither profile file/).waitFor();
+ assert(await recoveryPrepare.isDisabled());assert.equal(await restoreCommand.count(),0);
+ await importRecoveryStatus(recoveryReceipts.absent);
+ await restoreCommand.getByText('openveyra manage ai restore ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',{exact:true}).waitFor();
  await recoveryPrepare.click();
  await recoveryHandoff.getByText('openveyra manage ai restore ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json',{exact:true}).waitFor();
- await recoveryHandoff.getByText(/ABSENT alone cannot establish/).waitFor();
+ await recoveryHandoff.getByText(/point-in-time observation, not a lock/).waitFor();
  // A newly imported conflicting status invalidates the prepared handoff.
- await importRecoveryStatus(receiptStatus('INCOMPLETE'));await recoveryHandoff.waitFor({state:'detached'});
+ await importRecoveryStatus(recoveryReceipts.empty);await recoveryHandoff.waitFor({state:'detached'});
  assert(await recoveryPrepare.isDisabled());
  await importRecoveryStatus(recoveryReceipts.absent);await recoveryPrepare.click();
  await recoveryHandoff.getByRole('button',{name:'Review fresh post-recovery reports'}).click();

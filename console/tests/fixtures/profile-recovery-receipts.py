@@ -90,22 +90,26 @@ with tempfile.TemporaryDirectory(prefix="ov-recovery-fixture-") as directory:
     original = files(source / ".openveyra" / "ai")
     cli(source, ["backup", "ollama", "--to", str(backup), "--json"], prompts=1)
     retained = files(backup)
-    absent = cli(active, ["status", "ollama", "--json"])
+    older = cli(active, ["status", "ollama", "--json"])
+    absent = cli(active, ["status", "ollama", "--directory-state", "--json"])
+    assert not (active / ".openveyra").exists()
     verified_backup = cli(active, ["check", "ollama", "--backup-root", str(backup), "--json"], prompts=1)
     # An existing empty directory can still report ABSENT; it is not a
     # wholly missing provider and must not be treated as permission to restore.
     provider_directory = active / ".openveyra" / "ai" / "ollama"
     provider_directory.mkdir(parents=True, mode=0o700)
-    empty_status = cli(active, ["status", "ollama", "--json"])
-    assert empty_status["state"] == "ABSENT"
+    empty_status = cli(active, ["status", "ollama", "--directory-state", "--json"])
+    assert empty_status["state"] == "ABSENT" and empty_status["directoryState"] == "PRESENT"
+    assert older == cli(active, ["status", "ollama", "--json"])
     cli(active, ["restore", "ollama", "--backup-root", str(backup), "--confirm-offline", "--json"], expected=2)
     assert not list(provider_directory.iterdir())
     provider_directory.rmdir()
     restored = cli(active, ["restore", "ollama", "--backup-root", str(backup), "--confirm-offline", "--json"], prompts=1)
-    present = cli(active, ["status", "ollama", "--json"])
+    present = cli(active, ["status", "ollama", "--directory-state", "--json"])
     verified_active = cli(active, ["check", "ollama", "--json"], prompts=1)
-    assert absent["state"] == "ABSENT" and present["state"] == "PRESENT_UNVERIFIED"
+    assert absent["state"] == "ABSENT" and absent["directoryState"] == "MISSING"
+    assert present["state"] == "PRESENT_UNVERIFIED" and present["directoryState"] == "PRESENT"
     assert verified_backup["source"] == "BACKUP" and restored["source"] == verified_active["source"] == "ACTIVE"
     assert files(source / ".openveyra" / "ai") == original == retained == files(backup) == files(active / ".openveyra" / "ai")
     assert not (active / ".openveyra" / "ai" / "usage.state").exists()
-    print(json.dumps({"absent": absent, "backup": verified_backup, "present": present, "active": verified_active}))
+    print(json.dumps({"absent": absent, "older": older, "empty": empty_status, "backup": verified_backup, "present": present, "active": verified_active}))

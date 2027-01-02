@@ -291,7 +291,7 @@ immutable audit trail, or control over applications calling a provider directly.
 
 In AI Providers → Local AI review, choose the provider you intended to
 configure. Run the displayed status command under the original OS account,
-for example `openveyra manage ai status ollama --json`. Select only the
+for example `openveyra manage ai status ollama --directory-state --json`. Select only the
 redacted JSON output (UTF-8, at most 1 KiB), never the key or vault.
 A denied or failed command is not evidence of a missing profile.
 
@@ -326,13 +326,14 @@ permission to call a provider. Treat usage totals as private information.
 
     openveyra manage ai status ollama
     openveyra manage ai status ollama --json
+    openveyra manage ai status ollama --directory-state --json
 
 Inspect one catalog provider under the current OS account. No terminal,
 passphrase, resource host or network is needed. Status checks file metadata
 only; it does not list credentials, read file contents, modify files or
 remove a marker. The AI kill switch and Banking Mode still apply.
 
-- `ABSENT`: neither file was found.
+- `ABSENT`: neither file was found. The original report does not distinguish an empty existing provider directory from a wholly missing directory.
 - `INCOMPLETE`: only one file was found. Preserve it and review a matching backup.
 - `BUSY_OR_INTERRUPTED`: a configuration marker was observed. Wait for any
   writer to finish, then retry. If it persists, preserve the directory for
@@ -343,7 +344,16 @@ remove a marker. The AI kill switch and Banking Mode still apply.
 This is a point-in-time observation, not a lock. Exit 0 means the observation
 succeeded, not that the profile is usable. JSON includes schemaVersion (1),
 kind (openveyra-ai-status), provider, state and guidance. Branch on state,
-not guidance. Policy denial, invalid arguments, symbolic links encountered
+not guidance. The opt-in `--directory-state --json` form emits kind
+(openveyra-ai-directory-status) with the same fields and an additional
+`directoryState`: `MISSING` for a wholly missing provider directory, or
+`PRESENT` for an existing physical directory (not necessarily empty).
+The original JSON shape remains unchanged. A missing directory with a
+publication marker can still be BUSY_OR_INTERRUPTED. Only an ABSENT +
+MISSING observation enables the Studio recovery command or guided handoff;
+older ABSENT reports are inconclusive, and existing directories must be
+preserved. Neither kind authenticates a snapshot or authorizes a restore.
+Policy denial, invalid arguments, symbolic links encountered
 during inspection and permission errors return 2, not an absence report.
 
 ## Developer check: offline ordering replay (OV-AI-002)
@@ -463,14 +473,17 @@ both the preview and comparison.
 ### Guided recovery of a missing local profile in Studio
 
 For Ollama, llama.cpp and LM Studio, select the provider in **Local AI
-review**. Import a local ABSENT status report and an independent BACKUP
+review**. Import the local directory-status report with ABSENT and MISSING
+and an independent BACKUP
 verification report, then choose **Prepare offline recovery handoff**.
 The guide repeats the checked CLI steps; it does not activate a restore,
 prove the intended backup or authorize a model call. Recheck both locally
 in the same exclusive maintenance window and verify the entire provider
 directory is missing before using the explicit create-only restore.
-An existing empty directory can report ABSENT but is still refused by
-the restore command. Never remove a directory or interrupted marker to
+An existing provider directory without either profile file reports ABSENT
+and PRESENT; neither it nor an older inconclusive report enables the
+recovery command or guided handoff. The CLI still independently refuses
+any existing provider directory. Never remove a directory or interrupted marker to
 make this guide proceed.
 
 After an independent terminal restore, choose **Review fresh

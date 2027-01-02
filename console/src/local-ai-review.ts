@@ -140,13 +140,14 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  </select>
  @if(provider();as p){
  <h4>Review setup status</h4>
- <p>Run <code>openveyra manage ai status {{p.id}} --json</code> locally. Choose only its redacted UTF-8 output for {{p.label}}, never a profile or key file. Local policy applies.</p>
+ <p>Run <code>openveyra manage ai status {{p.id}} --directory-state --json</code> locally. Choose only its redacted UTF-8 output for {{p.label}}, never a profile or key file. Local policy applies.</p>
  <label for="ai-status-file">Profile status JSON (up to 1 KiB)</label>
  <input id="ai-status-file" type="file" accept=".json,application/json" (change)="loadStatus($any($event.target))">
  @if(statusMessage()){<p role="status">{{statusMessage()}}</p>}
  @if(snapshot();as report){
  <p><strong>{{p.label}} · {{report.state}}</strong></p>
  <p>{{report.advice}}</p>
+ <p>Directory observation: <strong>{{report.directoryState==='UNKNOWN'?'Inconclusive (older report)':report.directoryState}}</strong></p>
  <p class="muted">Unauthenticated metadata only. This snapshot may be outdated and cannot confirm credentials or availability.</p>
  }
  <h4>Verify profile contents</h4>
@@ -164,8 +165,9 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <h4>Restore a wholly missing profile</h4>
  @if(restoreCommand();as command){
  <div class="command-preview" role="region" aria-label="Profile restore command"><code>{{command}}</code></div>
- <p>Use only if the active provider directory is entirely missing, after excluding other profile writers. An ABSENT status report alone does not establish this. Substitute the absolute private backup root in your local terminal; never enter paths or passphrases here. The CLI refuses existing directories, even empty or interrupted ones, and authenticates the copied encrypted pair. No provider is contacted. Select Active below to review its success JSON.</p>
+ <p>Use only if the active provider directory is entirely missing, after excluding other profile writers. Recheck an ABSENT and MISSING directory-status report before proceeding. Substitute the absolute private backup root in your local terminal; never enter paths or passphrases here. The CLI refuses existing directories, even empty or interrupted ones, and authenticates the copied encrypted pair. No provider is contacted. Select Active below to review its success JSON.</p>
  }
+ @if(!restoreCommand()){<p class="muted">A restore command is shown only with a new ABSENT and MISSING directory-status observation.</p>}
  <h4>Review a local verification report</h4>
  <label for="ai-check-source">Profile check source</label>
  <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
@@ -189,7 +191,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <h4>Guided offline profile recovery</h4>
  <p>Review a missing-profile status and a separately authenticated backup before preparing a local recovery handoff. The reports identify only a provider and scope, not the same machine, backup or authenticated bytes. This guide does not authorize a restore.</p>
  @if(recoveryPhase()==='NONE'){
- <p class="muted">Prepare only after importing an ABSENT status and a BACKUP verification above. Interrupted, incomplete or present status is not a restore candidate.</p>
+ <p class="muted">Prepare only after importing a directory-status report with ABSENT and MISSING and a BACKUP verification above. Interrupted, incomplete or present status is not a restore candidate.</p>
  <button type="button" class="secondary" [disabled]="!recoveryCandidate()" (click)="prepareRecovery()">Prepare offline recovery handoff</button>
  } @else if(recoveryPhase()==='PREPARED'){
  @if(recoveryPlan();as plan){
@@ -199,7 +201,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <li>Authenticate the intended separate encrypted backup with <code>{{plan[1]}}</code></li>
  <li>Only if the whole active provider directory is missing and no other profile writer or unresolved publication marker exists, manually run <code>{{plan[2]}}</code></li>
  </ol>
- <p class="warning">Status ABSENT alone cannot establish a wholly missing provider directory. Preserve every existing directory or interrupted marker. Verify the original OS account, intended backup and private parent directory, stop other writers, and stop on any CLI refusal. Substitute the same absolute backup root in your own terminal only.</p>
+ <p class="warning">An ABSENT and MISSING report is a point-in-time observation, not a lock or permission to restore. Preserve every existing directory or interrupted marker. Verify the original OS account, intended backup and private parent directory, stop other writers, and stop on any CLI refusal. Substitute the same absolute backup root in your own terminal only.</p>
  <button type="button" class="secondary" (click)="beginRecoveryReview()">Review fresh post-recovery reports</button>
  <p>This button clears the previous reports and changes the review scope, not profile state. A restore is never executed here.</p>
  </div>
@@ -230,7 +232,7 @@ export class LocalAiReview implements OnDestroy{
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
  readonly backupCommand=computed(()=>profileBackupCommand(this.providerId()));
- readonly restoreCommand=computed(()=>profileRestoreCommand(this.providerId()));
+ readonly restoreCommand=computed(()=>this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
