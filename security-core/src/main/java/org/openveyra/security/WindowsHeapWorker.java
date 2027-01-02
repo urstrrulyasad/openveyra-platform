@@ -62,15 +62,47 @@ final class WindowsHeapWorker {
         builder.directory(launcher.getParent().toFile());
         builder.environment().keySet().removeIf(k -> !ENV.contains(k.toLowerCase(java.util.Locale.ROOT)));
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
-        Process process = builder.start();
-        try {
+        return await(builder.start());
+    }
+
+    @FunctionalInterface private interface Cleanup extends AutoCloseable {
+        @Override void close() throws IOException;
+    }
+
+    /** Monitor an already launched, fixed native heap helper. No process is started here. */
+    static int await(Process process) throws IOException, InterruptedException {
+        // Keep original timeout/interruption failures. try-with-resources records
+        // an unconfirmed cleanup as a suppressed exception before identity handles close.
+        try (Cleanup cleanup = () -> terminateConfirmed(process)) {
             process.getOutputStream().close();
-            if (!process.waitFor(25, TimeUnit.SECONDS)) throw new IOException("Heap worker deadline");
+            if (!process.waitFor(25, TimeUnit.SECONDS) || process.isAlive())
+                throw new IOException("Heap worker deadline");
             int code = process.exitValue();
             if (code < 2000 || code > 2100) throw new IOException("Windows heap worker refused");
             return code - 2000;
+        }
+    }
+
+    private static void terminateConfirmed(Process process) throws IOException {
+        if (!process.isAlive()) return;
+        long started = System.nanoTime();
+        long budget = TimeUnit.SECONDS.toNanos(5);
+        boolean interrupted = false;
+        try {
+            process.destroyForcibly();
+            while (process.isAlive()) {
+                long remaining = budget - (System.nanoTime() - started);
+                if (remaining <= 0) throw new IOException("Heap worker termination not confirmed");
+                try {
+                    if (!process.waitFor(remaining, TimeUnit.NANOSECONDS) || process.isAlive())
+                        throw new IOException("Heap worker termination not confirmed");
+                } catch (InterruptedException ignored) {
+                    // Repeated cancellation must not skip the bounded cleanup attempt.
+                    interrupted = true;
+                }
+            }
         } finally {
-            if (process.isAlive()) process.destroyForcibly();
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
