@@ -132,7 +132,21 @@ state commands, not Windows Installer or other administrators.
    substitute for approval, service checks, backups and a rollback plan.
 3. Once Windows has settled, no installer is active, any required reboot
    is complete, and the administrator has independently checked the outcome,
-   select **one** operation based on what actually remains installed:
+   inspect the pending transaction from the same external admin runtime:
+
+       openveyra update inspect-bundle 21 release-key-1 --json
+
+   This read-only command requires the protected EXE journal. Under the
+   state lock it authenticates the original pair, checks both MSI roles,
+   and requires one exact installed identity with matching Burn registration,
+   cached engine and runtime metadata. Exit 0 reports an eligible
+   `nextAction`, **not** a completed confirmation. On exit 2, stop for
+   manual review. An absent or mismatched journal, untrusted evidence,
+   ambiguous installation or original product after commitment cannot
+   authorize a confirmation. No installer starts and no marker is cleared.
+   The lock cannot freeze Windows; confirmation repeats the checks.
+
+4. Select **one** operation based on what actually remains installed:
 
    - Exact new candidate: use
      **openveyra update confirm-bundle 21 release-key-1 --confirm-offline**.

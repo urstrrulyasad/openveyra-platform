@@ -204,6 +204,71 @@ class BundleEvidenceTest {
         assertEquals(1,store.currentSequence());
     }
 
+    @Test void requireOneExactConsistentMsiRole() {
+        var exact = MsiUpdateCommand.Presence.EXACT;
+        var other = MsiUpdateCommand.Presence.OTHER;
+        for (var next : MsiUpdateCommand.Presence.values()) {
+            for (var prior : MsiUpdateCommand.Presence.values()) {
+                if (next == exact && prior == other) assertEquals(CONFIRM_CANDIDATE,WindowsMsi.installedRole(next,prior));
+                else if (next == other && prior == exact) assertEquals(CONFIRM_PREVIOUS,WindowsMsi.installedRole(next,prior));
+                else assertThrows(SecurityException.class, () -> WindowsMsi.installedRole(next,prior));
+            }
+        }
+    }
+
+    private BundleStep inspect(BundleEvidence.InstalledProbe probe) throws Exception {
+        return BundleEvidence.inspectPending("21",root,"fixture",Clock.systemUTC(),probe);
+    }
+
+    @Test void inspectWithoutCommittingOrCancellingEvenAfterInterruptedCleanup() throws Exception {
+        original = Files.move(original,root.resolve("previous"));
+        replacement = Files.move(replacement,root.resolve("candidate"));
+        assertThrows(SecurityException.class, () -> inspect(pair -> fail("no journal")));
+        reconcile(PREPARE,installedVersion(1));
+        Path pending = root.resolve(".state.pending");
+        byte[] marker = Files.readAllBytes(pending);
+        assertEquals(CONFIRM_PREVIOUS, inspect(pair -> {
+            installedVersion(1).verify(pair,false);
+            return CONFIRM_PREVIOUS;
+        }));
+        assertEquals(CONFIRM_CANDIDATE, inspect(pair -> {
+            installedVersion(2).verify(pair,true);
+            return CONFIRM_CANDIDATE;
+        }));
+        assertThrows(SecurityException.class, () -> inspect(pair -> PREPARE));
+        assertThrows(IOException.class, () -> inspect(pair -> { throw new IOException("unknown"); }));
+        assertArrayEquals(marker,Files.readAllBytes(pending));
+        assertEquals(1,store.currentSequence());
+
+        reconcile(CONFIRM_CANDIDATE,installedVersion(2));
+        FileVaultStore.restrictOwnerOnly(Files.write(pending,marker));
+        assertThrows(SecurityException.class, () -> inspect(pair -> CONFIRM_PREVIOUS));
+        assertEquals(CONFIRM_CANDIDATE,inspect(pair -> CONFIRM_CANDIDATE));
+        assertEquals(2,store.currentSequence());
+        assertArrayEquals(marker,Files.readAllBytes(pending));
+    }
+
+    @Test void inspectRefusesUntrustedEvidenceBeforeNativeProbe() throws Exception {
+        original = Files.move(original,root.resolve("previous"));
+        replacement = Files.move(replacement,root.resolve("candidate"));
+        reconcile(PREPARE,installedVersion(1));
+        Files.writeString(replacement.resolve("engine.exe"),"changed");
+        assertThrows(SecurityException.class, () -> inspect(pair -> fail("changed engine")));
+        Files.writeString(replacement.resolve("engine.exe"),"engine");
+        store.revokeKey("fixture");
+        assertThrows(SecurityException.class, () -> inspect(pair -> fail("revoked key")));
+        assertTrue(store.recoveryRequired());
+        assertEquals(1,store.currentSequence());
+    }
+
+    @Test void inspectRejectsCallerPathsAndReturnsOnlyManualReview() {
+        var output = new ByteArrayOutputStream();
+        assertEquals(2,OpenVeyraCli.run(new String[]{"update","inspect-bundle","21","--state","--json"},
+                new PrintStream(output),System.err));
+        assertEquals("{\"nextAction\":\"MANUAL_REVIEW\",\"activated\":false,\"journalChanged\":false}",
+                output.toString().trim());
+    }
+
     @Test void onlyAdvanceAfterExactCandidateAndRecoverInterruptedCleanup() throws Exception {
         assertThrows(IOException.class,() -> reconcile(PREPARE,installedVersion(2)));
         assertFalse(store.recoveryRequired());
