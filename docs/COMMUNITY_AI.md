@@ -103,6 +103,23 @@ charge the local usage budget. Neither offline command accepts
 **--allow-external**. Exit 0 means the local operation succeeded; exit 2
 means refusal or invalid input.
 
+For a separately retained backup, keep the original provider subdirectory
+(with its matching encrypted `master.key` and `profile.vault`) in an
+OS-user-controlled private backup root outside the live AI profile tree.
+Before restoring anything, verify the idle backup from a terminal:
+
+    openveyra manage ai check ollama --backup-root /absolute/private/backup
+
+For resource-specific providers append `--host RESOURCE.openai.azure.com`
+(or the original provider DNS hostname). On Windows supply the absolute
+local backup path, quoting paths with spaces. The command accepts only a
+separate root, requires an existing complete pair with protected files
+and no configuring or key-creation marker, and prompts for the backup's
+passphrase. It authenticates that pair, not the live profile; a live
+interrupted marker is untouched. No restore, changes, network call,
+or freshness/availability guarantee is provided. Use a stable backup
+with no concurrent writer.
+
 Banking Mode permits offline signal review and local-provider checks only.
 The AI kill switch refuses both commands. Studio → AI Providers can display
 these commands using fixed selections, never run them. The collector's
