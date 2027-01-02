@@ -35,6 +35,23 @@ class SignedActivationTest {
                 hash, expiry, Base64.getEncoder().encodeToString(signer.sign())), payload);
     }
 
+    private SignedPackage resign(SignedPackage original, KeyPair signerKey, String label, Instant expiry) throws Exception {
+        var old = original.manifest();
+        var manifest = new UpdateVerifier.Manifest(old.product(), old.versionSequence(), label,
+                old.keyId(), old.payloadSha256(), expiry, "");
+        var signer = Signature.getInstance("Ed25519");
+        signer.initSign(signerKey.getPrivate());
+        signer.update(manifest.canonicalBytes());
+        var signed = new UpdateVerifier.Manifest(manifest.product(), manifest.versionSequence(),
+                manifest.versionLabel(), manifest.keyId(), manifest.payloadSha256(), manifest.expiresAt(),
+                Base64.getEncoder().encodeToString(signer.sign()));
+        // Prove this is a valid statement for the same payload under the supplied key,
+        // not a malformed or cryptographically invalid substitution.
+        assertTrue(new UpdateVerifier(signerKey.getPublic(), java.util.Set.of()).verifyFile(signed,
+                original.payload(), signed.versionSequence()-1, NOW.instant()).valid());
+        return new SignedPackage(signed, original.payload());
+    }
+
     private static class Fixture implements PersistentAntiRollbackStore.OfflineInstaller {
         int checks, installs, restores;
         boolean apply = true, restore = true, interrupt;
@@ -170,6 +187,88 @@ class SignedActivationTest {
         Files.write(after.payload(), candidate);
         assertEquals(Outcome.COMMITTED, db.installSignedPair(after, before, pair.getPublic(), NOW, new Fixture(), true));
         assertFalse(db.recoveryRequired());
+    }
+
+    private void refuseDifferentTransaction(PersistentAntiRollbackStore db, SignedPackage candidate,
+                                            SignedPackage previous, PublicKey publicKey, long floor,
+                                            byte[] marker) throws Exception {
+        Fixture untouched = new Fixture() {
+            @Override public boolean committedVersionPresent() { return fail("Unexpected committed check"); }
+        };
+        assertThrows(SecurityException.class, () -> db.inspectNativeRecovery(candidate, previous, publicKey,
+                NOW, phase -> fail("Unexpected inspection")));
+        assertThrows(SecurityException.class, () -> db.installSignedPair(candidate, previous, publicKey,
+                NOW, untouched, true));
+        assertEquals(0, untouched.checks + untouched.installs + untouched.restores);
+        assertEquals(floor, db.currentSequence());
+        assertArrayEquals(marker, Files.readAllBytes(root.resolve(".state.pending")));
+    }
+
+    @Test void nativeJournalRequiresOriginalSignedStatementsAndVerificationKeyAtBothFloors() throws Exception {
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var before = item(1);
+        var after = item(2);
+        Path pending = root.resolve(".state.pending");
+        var differentlyTrusted = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        var extendedBefore = resign(before,pair,before.manifest().versionLabel(),NOW.instant().plusSeconds(301));
+        var extendedAfter = resign(after,pair,after.manifest().versionLabel(),NOW.instant().plusSeconds(301));
+        var relabeledBefore = resign(before,pair,"2.1",before.manifest().expiresAt());
+        var relabeledAfter = resign(after,pair,"2.2",after.manifest().expiresAt());
+        var otherBefore = resign(before,differentlyTrusted,before.manifest().versionLabel(),before.manifest().expiresAt());
+        var otherAfter = resign(after,differentlyTrusted,after.manifest().versionLabel(),after.manifest().expiresAt());
+        Fixture interrupted = new Fixture();
+        interrupted.interrupt = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(after,before,pair.getPublic(),NOW,interrupted,false));
+        byte[] marker = Files.readAllBytes(pending);
+        assertTrue(new String(marker,java.nio.charset.StandardCharsets.US_ASCII).matches(
+                "1:[0-9a-f]{64}\n2:[0-9a-f]{64}\ntest\nNATIVE_V2:[0-9a-f]{64}\n"));
+
+        for (long floor : java.util.List.of(1L,2L)) {
+            refuseDifferentTransaction(db,extendedAfter,before,pair.getPublic(),floor,marker);
+            refuseDifferentTransaction(db,after,extendedBefore,pair.getPublic(),floor,marker);
+            refuseDifferentTransaction(db,relabeledAfter,before,pair.getPublic(),floor,marker);
+            refuseDifferentTransaction(db,after,relabeledBefore,pair.getPublic(),floor,marker);
+            refuseDifferentTransaction(db,otherAfter,otherBefore,differentlyTrusted.getPublic(),floor,marker);
+            assertEquals(floor == 1 ? PersistentAntiRollbackStore.NativeRecoveryStep.REINSTALL_PREVIOUS
+                    : PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_COMMITTED,
+                    db.inspectNativeRecovery(after,before,pair.getPublic(),NOW,phase ->
+                        phase == PersistentAntiRollbackStore.RecoveryPhase.RESTORE_PREVIOUS
+                                ? PersistentAntiRollbackStore.NativeRecoveryStep.REINSTALL_PREVIOUS
+                                : PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_COMMITTED));
+            if (floor == 1) {
+                assertEquals(Outcome.RESTORED,db.installSignedPair(after,before,pair.getPublic(),NOW,new Fixture(),true));
+                assertEquals(Outcome.COMMITTED,db.installSignedPair(after,before,pair.getPublic(),NOW,new Fixture(),false));
+                FileVaultStore.restrictOwnerOnly(Files.write(pending,marker));
+            } else {
+                assertEquals(Outcome.COMMITTED,db.installSignedPair(after,before,pair.getPublic(),NOW,new Fixture(),true));
+            }
+            assertEquals(floor == 1 ? 2 : floor,db.currentSequence());
+        }
+        assertFalse(db.recoveryRequired());
+    }
+
+    @Test void legacyNativeJournalIsVisibleButCannotBeInspectedRecoveredOrReinitialized() throws Exception {
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var before=item(1);
+        var after=item(2);
+        Path pending=root.resolve(".state.pending");
+        byte[] marker=("1:"+before.manifest().payloadSha256()+"\n2:"+after.manifest().payloadSha256()+"\ntest\n")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        for (int floor : java.util.List.of(1,2)) {
+            if (floor == 2) {
+                // Use independent synthetic cleanup of the fixture to reconstruct
+                // the legacy crash window after the floor changed.
+                Files.delete(pending);
+                db.advanceSequence(2);
+            }
+            FileVaultStore.restrictOwnerOnly(Files.write(pending,marker));
+            assertEquals(PersistentAntiRollbackStore.RecoveryPhase.LEGACY_NATIVE,db.recoveryStatus().phase());
+            refuseDifferentTransaction(db,after,before,pair.getPublic(),floor,marker);
+            assertThrows(SecurityException.class, () -> db.advanceSequence(3));
+            assertThrows(SecurityException.class, () -> PersistentAntiRollbackStore.initialize(root.resolve("state"),floor));
+            assertThrows(SecurityException.class, () -> db.installSignedPair(after,before,pair.getPublic(),NOW,new Fixture(),false));
+            assertArrayEquals(marker,Files.readAllBytes(pending));
+        }
     }
 
     @Test void failedCheckRollsBackAndInterruptedTransactionMustRecoverBeforeRetry() throws Exception {

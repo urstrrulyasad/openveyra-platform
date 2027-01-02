@@ -59,6 +59,7 @@ final class UpdateStateCommand {
                         case CHECK_COMMITTED -> "New sequence committed. Verify with the matching DEB or direct MSI adapter; do not downgrade.";
                         case BUNDLE_PENDING -> "Windows EXE work pending. Use update inspect-bundle before confirming the candidate or the original. Do not run direct MSI recovery.";
                         case BUNDLE_COMMITTED -> "Windows EXE sequence committed. Use update inspect-bundle; only confirm-bundle is eligible. Never downgrade.";
+                        case LEGACY_NATIVE -> "Legacy native journal. Preserve state and original signed material. Review with the trusted maintenance CLI version that created it; this version cannot confirm recovery.";
                         case MANUAL_REVIEW -> "Inconsistent, unsafe or revoked recovery information. Preserve files for operator review.";
                     });
                 }

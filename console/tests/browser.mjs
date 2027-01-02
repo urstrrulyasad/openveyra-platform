@@ -940,6 +940,10 @@ try{
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
  await rec.getByText(/Do not downgrade/).waitFor();
+ await importRecovery('LEGACY_NATIVE');
+ await rec.getByRole('heading',{name:'Legacy native journal requires review'}).waitFor();
+ await rec.getByText(/trusted maintenance CLI version that recorded/).waitFor();
+ await rec.getByText(/Do not replace the journal, reset state, downgrade/).waitFor();
  await importRecovery('BUNDLE_PENDING');
  await rec.getByRole('heading',{name:'Windows EXE maintenance pending'}).waitFor();
  await rec.getByText(/prepare-bundle operation creates/).waitFor();
