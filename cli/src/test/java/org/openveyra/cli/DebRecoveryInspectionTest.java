@@ -260,6 +260,9 @@ class DebRecoveryInspectionTest {
         int statusReads, offlineChecks;
         boolean exactPrior = true, exactCandidate = true, completedAttempt, uncertain, failOfflineLate;
         Path changePayloadDuringProbe;
+        String priorHash="a".repeat(64), candidateHash=priorHash;
+        Path priorArchive;
+        DebUpdateLayout candidateLayout=new DebUpdateLayout("engine",List.of("V1__initial.sql:fixture"));
         public void requireOffline() throws IOException {
             events.add("offline");
             if (++offlineChecks == 2 && failOfflineLate) throw new IOException("Service changed");
@@ -281,6 +284,10 @@ class DebRecoveryInspectionTest {
             events.add("candidate-layout");
             if (changePayloadDuringProbe != null) Files.writeString(changePayloadDuringProbe,"changed");
             return exactCandidate;
+        }
+        public void requireCandidateSchemaCompatible() throws IOException {
+            events.add("candidate-schema");
+            DebUpdateLayout.requireUnchangedSchema(priorHash,candidateHash,priorArchive,candidateLayout);
         }
         public boolean reinstallPrior(String expectedStatus) {
             events.add("native-prior");
@@ -370,10 +377,56 @@ class DebRecoveryInspectionTest {
         assertEquals(PersistentAntiRollbackStore.Outcome.RESTORED,
                 store.installSignedPair(next,prior,signing.getPublic(),clock,exact.operation(false),true));
         assertEquals(List.of("offline","prior-package","status","candidate-auth","candidate-layout",
-                "candidate-auth","offline","status","native-prior"),exact.events);
+                "candidate-schema","candidate-auth","offline","status","native-prior"),exact.events);
         assertEquals(1,store.currentSequence());
         assertFalse(store.recoveryRequired());
         assertThrows(SecurityException.class,exact.candidateCheck::verify);
+    }
+
+    @Test void changedCandidateSchemaLeavesOriginalJournalAndBothDataFixturesUntouched() throws Exception {
+        var prior = item(1,"1.0.0"); var next = item(2,"1.0.1");
+        var store = PersistentAntiRollbackStore.initialize(home.resolve("state"),1);
+        var sibling = PersistentAntiRollbackStore.initialize(home.resolve("sibling17"),7);
+        Path data=Files.writeString(home.resolve("selected-h2.fixture"),"candidate-migrated snapshot");
+        Path siblingData=Files.writeString(home.resolve("sibling-h2.fixture"),"sibling snapshot");
+        Path oldArchive=DebUpdateLayoutTest.collector(home.resolve("prior.jar"),"engine",List.of("V1__initial.sql"),"old application");
+        Path newArchive=DebUpdateLayoutTest.collector(home.resolve("candidate.jar"),"engine",List.of("V1__initial.sql","V2__index.sql"),"new application");
+        String oldDigest=DebUpdateLayoutTest.digest(oldArchive), newDigest=DebUpdateLayoutTest.digest(newArchive);
+        assertThrows(IOException.class,() -> store.installSignedPair(next,prior,signing.getPublic(),clock,new Interrupted(),false));
+        Path marker=home.resolve(".state.pending");
+        byte[] journal=Files.readAllBytes(marker);
+        for (Path archive : new Path[]{null,oldArchive}) {
+            var f=new RestorationFixture();
+            f.status="install ok installed|amd64|1.0.1";
+            f.priorHash=oldDigest; f.candidateHash=newDigest; f.priorArchive=archive;
+            f.candidateLayout=DebUpdateLayout.inspect(newArchive,newDigest);
+            assertThrows(DebUpdateLayout.SchemaUnconfirmed.class,() ->
+                    store.installSignedPair(next,prior,signing.getPublic(),clock,f.operation(false),true));
+            assertTrue(f.events.contains("candidate-auth"));
+            assertTrue(f.events.contains("candidate-schema"));
+            assertFalse(f.events.contains("native-prior"));
+            assertArrayEquals(journal,Files.readAllBytes(marker));
+            assertEquals(1,store.currentSequence());
+            assertEquals(7,sibling.currentSequence());
+            assertEquals("candidate-migrated snapshot",Files.readString(data));
+            assertEquals("sibling snapshot",Files.readString(siblingData));
+        }
+        // Cross-code recovery remains possible when the full embedded H2
+        // layout is unchanged, using the original authenticated prior JAR.
+        Path equivalent=DebUpdateLayoutTest.collector(home.resolve("equivalent.jar"),"engine",List.of("V1__initial.sql"),"new application");
+        var f=new RestorationFixture();
+        f.status="install ok installed|amd64|1.0.1";
+        f.priorHash=oldDigest; f.candidateHash=DebUpdateLayoutTest.digest(equivalent); f.priorArchive=oldArchive;
+        assertNotEquals(f.priorHash,f.candidateHash);
+        f.candidateLayout=DebUpdateLayout.inspect(equivalent,f.candidateHash);
+        assertEquals(PersistentAntiRollbackStore.Outcome.RESTORED,
+                store.installSignedPair(next,prior,signing.getPublic(),clock,f.operation(false),true));
+        assertTrue(f.events.contains("native-prior"));
+        assertFalse(store.recoveryRequired());
+        assertEquals(1,store.currentSequence());
+        assertEquals(7,sibling.currentSequence());
+        assertEquals("candidate-migrated snapshot",Files.readString(data));
+        assertEquals("sibling snapshot",Files.readString(siblingData));
     }
 
     @Test void automaticRollbackOnlyRestoresItsOwnCompletedKnownCandidateAttempt() throws Exception {

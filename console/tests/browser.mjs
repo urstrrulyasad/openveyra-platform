@@ -1134,6 +1134,8 @@ try{
  await nativeKind.selectOption('DEB');await native.getByText(/No valid native inspection loaded/).waitFor();
  await native.getByText(/inspect-deb MAJOR CANDIDATE_STAGE/).waitFor();
  await native.getByText(/independent maintenance JVM and CLI outside the installation/).waitFor();
+ await native.getByText(/retain the previous collector JAR and a verified offline database backup/).waitFor();
+ await native.getByText(/H2 engine and every migration match.*does not verify database contents/).waitFor();
  assert.equal(await native.getByRole('heading',{name:'Direct MSI absence reported'}).count(),0);
  assert.equal(await compatiblePair.count(),0);
  await importNative(nativeBody('CONFIRM_PREVIOUS'));
@@ -1196,6 +1198,7 @@ try{
  },nativeBody());
  await native.getByText(/Reading native inspection/).waitFor();
  await nativeKind.selectOption('MSI');await importNative(nativeBody('CONFIRM_PREVIOUS'));
+ assert.equal(await native.getByText(/retain the previous collector JAR/).count(),0);
  await native.getByRole('heading',{name:'Direct MSI previous identity reported'}).waitFor();
  await nativeFile.evaluate(async input=>{input.finishNativeRead();delete input.finishNativeRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await native.getByRole('heading',{name:'Legacy DEB inspection reported'}).count(),0);
