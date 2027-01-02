@@ -192,8 +192,9 @@ try{
  await tune.getByText(/Ready to reopen orders/).waitFor();
  assert.equal(await tune.getByLabel('Workload label').inputValue(),'unsaved-work');
  await replaceTune.click();
- assert.equal(await tune.getByLabel('Workload label').inputValue(),'orders');
+ // Angular renders the new input value on the same update as this confirmation.
  await tune.getByText('Imported experiment reopened for editing.',{exact:true}).waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'orders');
  await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1001');
  await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1000');
  const reviewFile=tune.getByLabel('Tuning review JSON (up to 2 KiB)',{exact:true});
