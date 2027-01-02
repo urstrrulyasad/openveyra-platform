@@ -144,6 +144,15 @@ export function signalLabel(value:OfflineSignal):string{
 export function selectedReview(signals:readonly OfflineSignal[]){
  return reviewSteps.filter(step=>signals.includes(step.id));
 }
+/** Only explicit offline recovery of an unsuccessful provider attempt may
+ * replace the current draft. Deduplicate fixed codes, not observations. */
+export function fallbackOfflineSelection(report:AiTriageReport|null):OfflineSignal[]|null{
+ if(!report||(report.mode!=='PROVIDER_FALLBACK'&&report.mode!=='BUDGET_DENIED')||
+    !Array.isArray(report.orderedSignals)||!report.orderedSignals.length||
+    report.orderedSignals.length>MAX_TRIAGE_SIGNALS||
+    !report.orderedSignals.every(id=>offlineSignals.some(([known])=>known===id)))return null;
+ return offlineSignals.filter(([id])=>report.orderedSignals.includes(id)).map(([id])=>id);
+}
 /** The terminal handoff is one complete, redacted report line, not a transcript. */
 export function decodePastedTriageReport(text:string):AiTriageReport{
  if(text.length>MAX_TRIAGE_REPORT_BYTES||!/^[ -~]+$/.test(text))throw Error('Invalid triage report');

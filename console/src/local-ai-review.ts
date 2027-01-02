@@ -5,7 +5,7 @@ import type {AiUsageSnapshot} from './ai-usage';
 import {decodeEvaluationComparison,decodePastedEvaluationComparison,evaluationCommands,evaluationProviders,MAX_AI_EVALUATION_BYTES,outcomeLabels} from './ai-evaluation';
 import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
-import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
+import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview,fallbackOfflineSelection} from './local-ai';
 import type {AiTriageReport} from './local-ai';
 import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
 
@@ -62,8 +62,9 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <input id="ai-triage-file" type="file" accept=".json,application/json" (change)="loadTriage($any($event.target))">
  <label for="ai-triage-paste">Paste a single redacted triage JSON line</label>
  <textarea id="ai-triage-paste" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-        aria-describedby="ai-triage-paste-help" (beforeinput)="checkTriagePaste($any($event))" (input)="pasteTriage($any($event))"></textarea>
- <p class="muted" id="ai-triage-paste-help">Paste once, without the line break. The protected input clears immediately; only validated signal codes and mode remain for review. Do not paste credentials or a terminal transcript.</p>
+        aria-describedby="ai-triage-paste-help" (paste)="pasteTriageClipboard($any($event))"
+        (beforeinput)="beforeTriageInput($any($event))" (input)="pasteTriage($any($event))"></textarea>
+ <p class="muted" id="ai-triage-paste-help">Paste once, without the line break. Supported paste events consume the clipboard without inserting raw text; the fallback input clears immediately. Only validated signal codes and mode remain for review. Do not paste credentials or a terminal transcript.</p>
  @if(triageMessage()){<p role="status">{{triageMessage()}}</p>}
  @if(triageReport();as report){
  <div class="section-head"><h5>{{triageCopy[report.mode].title}}</h5><button type="button" class="secondary" (click)="clearTriage()">Clear triage report</button></div>
@@ -78,6 +79,15 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <h5>Fixed offline review checklist</h5>
  <ol aria-label="Fixed offline review checklist">@for(step of reviewChecklist(report.orderedSignals);track step.id){<li><strong>{{signalName(step.id)}}:</strong> {{step.guidance}}</li>}</ol>
  <p class="muted">Each distinct signal appears once in this fixed local priority list. Guidance is built into Studio, not taken from the report. Check the observations on the maintenance host; do not treat this as a diagnosis.</p>
+ }
+ @if(fallbackSelection();as selected){
+ <h5>Continue with deterministic offline rules</h5>
+ <p>Prepare a new local CLI command with the {{selected.length}} distinct signal codes from this unsuccessful provider report. Repeated observations remain visible above. This replaces your current checkbox selection, not the imported report. The CLI kill switch still applies.</p>
+ <button type="button" class="secondary" [disabled]="triageMatchesSelection()" (click)="useFallbackSignals()">Use reported signals for offline command</button>
+ @if(triageMatchesSelection()){
+ <p role="status">Your offline command now uses the distinct reported signals. Run it independently in your local terminal only if authorized; do not retry the provider.</p>
+ <div class="command-preview" role="region" aria-label="Fallback offline command"><code>{{offline()}} --json</code></div>
+ }
  }
  <p class="warning">No runtime action, provider call or retry is authorized by this report.</p>
  } @else {<p class="muted">No valid triage report loaded.</p>}
@@ -239,6 +249,8 @@ export class LocalAiReview implements OnDestroy{
  }
  readonly triageReport=signal<AiTriageReport|null>(null);readonly triageMessage=signal('');
  readonly triageCopy=triageGuidance;readonly signalName=signalLabel;readonly reviewChecklist=selectedReview;
+ readonly fallbackSelection=computed(()=>fallbackOfflineSelection(this.triageReport()));
+ useFallbackSignals(){const selected=this.fallbackSelection();if(selected)this.selection.set(selected);}
  readonly triageMatchesSelection=computed(()=>{
   const report=this.triageReport(),selected=this.selection();
   if(!report||!selected.length)return false;
@@ -247,25 +259,25 @@ export class LocalAiReview implements OnDestroy{
  });
  private triageRequest=0;
  clearTriage(){this.triageRequest++;this.triageReport.set(null);this.triageMessage.set('');}
- checkTriagePaste(event:InputEvent){
-  // Refuse multiline content before insertion when the browser supplies it.
-  // The textarea preserves line breaks if beforeinput.data is unavailable.
-  if(event.data!==null&&/[\r\n]/.test(event.data)){
-   event.preventDefault();this.clearTriage();
-   this.triageMessage.set('Triage report refused. Paste only the single redacted JSON line.');
-  }
- }
- pasteTriage(event:InputEvent){
-  const input=event.target as HTMLTextAreaElement;
-  const text=input.value;input.value='';
+ private reviewTriageLine(text:string){
   this.clearTriage();
   try{
-   if(event.data!==null&&/[\r\n]/.test(event.data))throw Error('Invalid triage report');
    this.triageReport.set(decodePastedTriageReport(text));
    this.triageMessage.set('Local triage report loaded.');
   }catch{
    this.triageMessage.set('Triage report refused. Paste only the single redacted JSON line.');
   }
+ }
+ pasteTriageClipboard(event:ClipboardEvent){
+  // Consume supported clipboard events without ever inserting raw text.
+  if(event.clipboardData){event.preventDefault();this.reviewTriageLine(event.clipboardData.getData('text/plain'));}
+ }
+ beforeTriageInput(event:InputEvent){
+  if(event.data!==null&&event.cancelable){event.preventDefault();this.reviewTriageLine(event.data);}
+ }
+ pasteTriage(event:InputEvent){
+  const input=event.target as HTMLTextAreaElement,text=input.value;input.value='';
+  this.reviewTriageLine(event.data!==null&&/[\r\n]/.test(event.data)?event.data:text);
  }
  async loadTriage(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
