@@ -142,7 +142,10 @@ final class LocalH2RecoveryCommand {
                 return 0;
             }
         } catch (Exception e) {
-            // Database errors can include URL parameters or filesystem information.
+            // This final exception class constructs its message solely from fixed issue enums.
+            if (e instanceof H2BackupService.UnexpectedStagingContents staging)
+                err.println(staging.getMessage());
+            // Other database errors can include URL parameters or filesystem information.
             err.println("H2 recovery refused (" + phase + "). Check stopped service, paths, permissions, credentials and snapshot integrity.");
             return 2;
         } finally {

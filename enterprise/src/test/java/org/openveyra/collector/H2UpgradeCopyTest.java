@@ -66,6 +66,25 @@ class H2UpgradeCopyTest {
         assertTrue(org.openveyra.security.RecoveryManager.verifyAuthenticatedSnapshot(snap,key));
     }
 
+    @Test void stagingDiagnosticsRefuseEveryUnexpectedEntryWithoutExposingNamesOrChangingFiles() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("private-stage"));
+        Path db = Files.writeString(stage.resolve("private-db.mv.db"), "private-data");
+        H2BackupService.requireExactStagingContents(stage, db);
+        for (String name : List.of("private-db.trace.db", "private-db.934.temp.db", "private-db.mv.db.tempFile",
+                "private-db.mv.db.newFile", "private-db.lock.db", "private-unrecognized")) {
+            Files.writeString(stage.resolve(name), "private-secret");
+        }
+        var failure = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                () -> H2BackupService.requireExactStagingContents(stage, db));
+        assertEquals("Unexpected staging contents: [TRACE, TEMP, LOCK, UNKNOWN]", failure.getMessage());
+        try (var entries = Files.list(stage)) { assertEquals(7, entries.count()); }
+        assertEquals("private-data", Files.readString(db));
+        Files.delete(db);
+        assertEquals("Unexpected staging contents: [MISSING_DATABASE, TRACE, TEMP, LOCK, UNKNOWN]",
+                assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                        () -> H2BackupService.requireExactStagingContents(stage, db)).getMessage());
+    }
+
     @Test void acceptsAlreadyCurrentSnapshot() throws Exception {
         prepare(snapshot("2",null));
         assertTrue(Files.isRegularFile(root.resolve("ready/openveyra.mv.db")));

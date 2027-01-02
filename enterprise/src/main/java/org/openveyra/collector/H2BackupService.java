@@ -153,9 +153,7 @@ final class H2BackupService {
                     verifyOpenVeyraSchema(conn);
                     verifySampleIndex(conn);
                 }
-                try (var files = Files.list(database)) {
-                    if (!files.toList().equals(List.of(dbFile))) throw new SQLException("Unexpected staging contents");
-                }
+                requireExactStagingContents(database, dbFile);
                 FileVaultStore.restrictOwnerOnly(dbFile);
             }
             if (publish) RecoveryManager.publishNewDirectory(database, target);
@@ -165,6 +163,43 @@ final class H2BackupService {
             } finally {
                 deleteWorkspace(workspace);
             }
+        }
+    }
+
+    private enum StagingIssue { MISSING_DATABASE, TRACE, TEMP, LOCK, UNKNOWN }
+
+    /** Fixed-category diagnostics only. Do not include file names, URLs or trace contents. */
+    static final class UnexpectedStagingContents extends SQLException {
+        private UnexpectedStagingContents(java.util.EnumSet<StagingIssue> issues) {
+            super("Unexpected staging contents: " + issues);
+        }
+    }
+
+    static void requireExactStagingContents(Path database, Path dbFile) throws IOException, SQLException {
+        try (var files = Files.list(database)) {
+            var entries = files.toList();
+            if (entries.equals(List.of(dbFile))) return;
+            var issues = java.util.EnumSet.noneOf(StagingIssue.class);
+            if (!entries.contains(dbFile)) issues.add(StagingIssue.MISSING_DATABASE);
+            String dbName = dbFile.getFileName().toString().replaceFirst("\\.mv\\.db$", "");
+            for (Path entry : entries) {
+                if (entry.equals(dbFile)) continue;
+                String name = entry.getFileName().toString();
+                if (!Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    issues.add(StagingIssue.UNKNOWN);
+                } else if (name.equals(dbName + ".trace.db")) {
+                    issues.add(StagingIssue.TRACE);
+                } else if (name.equals(dbName + ".lock.db")) {
+                    issues.add(StagingIssue.LOCK);
+                } else if (name.equals(dbName + ".temp.db") || name.equals(dbName + ".mv.db.tempFile")
+                        || name.equals(dbName + ".mv.db.newFile")
+                        || (name.startsWith(dbName + ".") && name.endsWith(".temp.db"))) {
+                    issues.add(StagingIssue.TEMP);
+                } else {
+                    issues.add(StagingIssue.UNKNOWN);
+                }
+            }
+            throw new UnexpectedStagingContents(issues);
         }
     }
 
