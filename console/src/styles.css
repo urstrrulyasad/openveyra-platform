@@ -70,6 +70,8 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .backup-recovery input[type=checkbox]{width:auto;accent-color:#85d9bb;margin-right:10px}
 .backup-recovery .command-preview{padding:12px;border:1px solid #526675;background:#0e1b24;border-radius:6px;margin:12px 0;user-select:text;overflow-wrap:anywhere}
 
-/* One-shot triage JSON handoff: no visible raw content, no password field. */
-#ai-triage-paste { color: transparent; caret-color: transparent; -webkit-text-security: disc; }
-#ai-triage-paste::selection { color: transparent; background: transparent; }
+/* One-shot redacted JSON handoffs: no visible raw content, no password field. */
+#backup-receipt-paste, #recovery-result-paste { width:100%; max-width:100%; min-width:0; resize:none; padding:10px 12px; font:inherit; border:1px solid #526675; background:#0e1b24; border-radius:6px; }
+#backup-receipt-paste:focus-visible, #recovery-result-paste:focus-visible { outline:3px solid #ffd580; outline-offset:2px; }
+#ai-triage-paste, #backup-receipt-paste, #recovery-result-paste { color: transparent; caret-color: transparent; -webkit-text-security: disc; }
+#ai-triage-paste::selection, #backup-receipt-paste::selection, #recovery-result-paste::selection { color: transparent; background: transparent; }

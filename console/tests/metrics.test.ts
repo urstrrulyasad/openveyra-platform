@@ -390,7 +390,7 @@ test('local AI profile check instructions permit only catalog provider IDs and s
  }
 });
 
-import {decodeRecoveryReceipt,recoveryActions,actionDetails,compareRecovery,recoveryCommand,MAX_RECOVERY_RECEIPT_BYTES} from '../src/backup-recovery.ts';
+import {decodeRecoveryReceipt,decodePastedRecoveryReceipt,recoveryActions,actionDetails,compareRecovery,recoveryCommand,MAX_RECOVERY_RECEIPT_BYTES} from '../src/backup-recovery.ts';
 test('backup recovery receipts enforce action, role, selected ID and family before comparison',()=>{
  const id='a'.repeat(64),other='b'.repeat(64);
  const format=(action:string,selection:string,snapshotId:string|null)=>JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action,selection,snapshotId});
@@ -419,6 +419,23 @@ test('receipt parser refuses invalid JSON types, extra/duplicate fields, malform
  for(const invalid of [text.replace('{','{\"selection\":\"UNPINNED\",'),text.replace('"schemaVersion":1','"schemaVersion":1.0'),
   text.replace('H2_VERIFY','H2_\\u0056ERIFY'),text+' '.repeat(MAX_RECOVERY_RECEIPT_BYTES)])
   assert.throws(()=>decodeRecoveryReceipt(invalid,'result'));
+});
+test('terminal recovery handoff accepts only one bounded receipt line in the appropriate slot',()=>{
+ const id='a'.repeat(64),format=(action:string,selection:string)=>JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action,selection,snapshotId:id});
+ const backup=format('CONFIG_BACKUP','CREATED'),result=format('CONFIG_VERIFY','PINNED');
+ const created=decodePastedRecoveryReceipt(backup,'backup'),verified=decodePastedRecoveryReceipt(result,'result');
+ assert.equal(compareRecovery(created,verified),'SAME_ID');
+ assert.throws(()=>decodePastedRecoveryReceipt(backup,'result'));
+ assert.throws(()=>decodePastedRecoveryReceipt(result,'backup'));
+ // Existing JSON file import may include formatting; terminal input cannot.
+ const pretty=result.replace(',',',\n');assert.equal(decodeRecoveryReceipt(pretty,'result').snapshotId,id);
+ for(const input of [pretty,result+'\n',result+'\r',result+'\r\n','private-terminal-prompt '+result,
+  result+'\n'+backup,result+' '.repeat(MAX_RECOVERY_RECEIPT_BYTES),result.replace('"schemaVersion":1','"schemaVersion":1.0')]){
+  assert.throws(()=>decodePastedRecoveryReceipt(input,'result'));
+ }
+ const exact=result+' '.repeat(MAX_RECOVERY_RECEIPT_BYTES-result.length);
+ assert.equal(decodePastedRecoveryReceipt(exact,'result').snapshotId,id);
+ assert.throws(()=>decodePastedRecoveryReceipt(exact+' ','result'));
 });
 test('backup command templates use only fixed action and inert placeholders, never a receipt ID or a path',()=>{
  for(const action of recoveryActions){

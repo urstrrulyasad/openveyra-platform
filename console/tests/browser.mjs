@@ -783,7 +783,20 @@ try{
  await operation.selectOption('H2_VERIFY');await recoveryCommand.getByText(/--snapshot-id SAVED_ID --json/).waitFor();
  assert.equal(await recovery.getByRole('checkbox',{name:'Use a non-default H2 database user'}).count(),0);
  await operation.selectOption('CONFIG_RESTORE');await recoveryCommand.getByText('openveyra manage recovery config-restore "--REPLACE;SNAPSHOT_DIR" SAVED_ID "--REPLACE;NEW_DIRECTORY" --json',{exact:true}).waitFor();
- assert.equal(await recovery.locator('input:not([type=file]):not([type=checkbox]),textarea').count(),0);
+ assert.equal(await recovery.locator('input:not([type=file]):not([type=checkbox])').count(),0);
+ const backupPaste=recovery.getByLabel('Paste a single redacted backup creation JSON line'),resultPaste=recovery.getByLabel('Paste a single redacted recovery result JSON line');
+ assert.equal(await recovery.locator('textarea').count(),2);
+ const pasteReceipt=(locator,body)=>locator.evaluate((input,value)=>{
+  const event=new InputEvent('beforeinput',{data:value,inputType:'insertFromPaste',bubbles:true,cancelable:true});
+  if(input.dispatchEvent(event)){
+   input.value=value;input.dispatchEvent(new InputEvent('input',{data:value,inputType:'insertFromPaste',bubbles:true}));
+  }
+ },body);
+ for(const field of [backupPaste,resultPaste]){
+  assert.equal(await field.getAttribute('autocomplete'),'off');assert.equal(await field.getAttribute('spellcheck'),'false');
+  assert.equal(await field.evaluate(el=>getComputedStyle(el).webkitTextSecurity),'disc');
+  assert.equal(await field.inputValue(),'');
+ }
  const backupReceipt=recovery.getByLabel('Backup creation JSON (up to 1 KiB)'),resultReceipt=recovery.getByLabel('Recovery result JSON (up to 1 KiB)');
  const receiptId='a'.repeat(64),otherReceiptId='b'.repeat(64);
  const receiptBody=(action,selection,snapshotId)=>JSON.stringify({schemaVersion:1,kind:'openveyra-recovery-receipt',action,selection,snapshotId});
@@ -793,6 +806,33 @@ try{
  await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
  await importReceipt(resultReceipt,receiptBody('H2_VERIFY','UNPINNED',null));await recovery.getByRole('heading',{name:'No independently selected H2 ID reported'}).waitFor();
  await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ // Native one-shot text insertion and paste events both immediately clear the raw input.
+ await pasteReceipt(backupPaste,matching);await recovery.getByText(/Backup creation receipt refused/).waitFor();
+ await backupPaste.focus();await page.keyboard.insertText(created);
+ await recovery.getByText('Backup creation receipt loaded.',{exact:true}).waitFor();
+ await page.keyboard.press('Control+z');assert.equal(await backupPaste.inputValue(),'');
+ await pasteReceipt(resultPaste,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');
+ await pasteReceipt(backupPaste,receiptBody('CONFIG_BACKUP','CREATED',receiptId));
+ await recovery.getByRole('heading',{name:'Different recovery families'}).waitFor();
+ await pasteReceipt(resultPaste,receiptBody('CONFIG_VERIFY','PINNED',receiptId));
+ await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ for(const invalid of [created,matching+'\n',matching+'\r',matching+'\nprivate-recovery-secret',
+  matching.replace(',',',\n'),'private-recovery-secret '+matching,matching+' '.repeat(1025)]){
+  await pasteReceipt(resultPaste,invalid);await recovery.getByText(/Recovery result receipt refused/).waitFor();
+  await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await resultPaste.inputValue(),'');
+ }
+ // Browsers may omit beforeinput.data; the textarea preserves embedded line breaks.
+ await resultPaste.evaluate((input,value)=>{
+  input.value=value;input.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ },matching.replace(',',',\n'));
+ await recovery.getByText(/Recovery result receipt refused/).waitFor();assert.equal(await resultPaste.inputValue(),'');
+ await pasteReceipt(backupPaste,matching);await recovery.getByText(/Backup creation receipt refused/).waitFor();
+ await pasteReceipt(backupPaste,created);
+ await resultPaste.evaluate((input,value)=>{
+  input.value=value;input.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ },matching);
+ await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();assert.equal(await resultPaste.inputValue(),'');
  assert.equal(await recovery.getByText(receiptId,{exact:false}).count(),0);assert.equal((await recoveryCommand.textContent()).includes(receiptId),false);
  await importReceipt(resultReceipt,receiptBody('H2_RESTORE','PINNED',otherReceiptId));await recovery.getByRole('heading',{name:'Different reported snapshot IDs'}).waitFor();
  await importReceipt(resultReceipt,receiptBody('CONFIG_RESTORE','PINNED',receiptId));await recovery.getByRole('heading',{name:'Different recovery families'}).waitFor();
@@ -804,25 +844,33 @@ try{
  }
  await importReceipt(backupReceipt,matching);await recovery.getByText(/Backup creation receipt refused/).waitFor();
  await importReceipt(backupReceipt,created);await recovery.getByText('H2 backup reported',{exact:true}).waitFor();
- // Old delayed receipt cannot overwrite a newer comparison.
- await resultReceipt.evaluate(async(input,body)=>{
-  const file=new File([body],'slow-receipt.json'),bytes=await file.arrayBuffer();
+ // A delayed receipt cannot overwrite a newer paste or an invalid replacement.
+ const delayReceipt=(locator,body)=>locator.evaluate(async(input,value)=>{
+  const file=new File([value],'slow-receipt.json'),bytes=await file.arrayBuffer();
   file.arrayBuffer=()=>new Promise(resolve=>{input.finishReceiptRead=()=>resolve(bytes);});
   Object.defineProperty(input,'files',{value:[file],configurable:true});
   try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
- },receiptBody('H2_CHECK','PINNED',otherReceiptId));
+ },body);
+ const finishReceipt=locator=>locator.evaluate(async input=>{input.finishReceiptRead();delete input.finishReceiptRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await delayReceipt(resultReceipt,receiptBody('H2_CHECK','PINNED',otherReceiptId));
  await recovery.getByText(/Reading recovery receipt/).waitFor();
- await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
- await resultReceipt.evaluate(async input=>{input.finishReceiptRead();delete input.finishReceiptRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await pasteReceipt(resultPaste,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await finishReceipt(resultReceipt);
  assert.equal(await recovery.getByRole('heading',{name:'Different reported snapshot IDs'}).count(),0);
+ await delayReceipt(resultReceipt,matching);await recovery.getByText(/Reading recovery receipt/).waitFor();
+ await pasteReceipt(resultPaste,matching+'\n');await recovery.getByText(/Recovery result receipt refused/).waitFor();
+ await finishReceipt(resultReceipt);await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
+ await recovery.getByText('H2 backup reported',{exact:true}).waitFor();await pasteReceipt(resultPaste,matching);
+ await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
  assert.equal(await recovery.getByText('private-recovery-secret',{exact:false}).count(),0);
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'backup recovery mobile overflow');
  const recoveryAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));assert.deepEqual(recoveryAxe.violations.map(x=>x.id),[]);
  await page.setViewportSize({width:1280,height:720});
- await recovery.getByRole('button',{name:'Clear backup recovery review'}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await recoveryCommand.count(),0);
- await importReceipt(backupReceipt,created);await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await delayReceipt(backupReceipt,created);await recovery.getByText(/Reading recovery receipt/).waitFor();
+ await recovery.getByRole('button',{name:'Clear backup recovery review'}).click();await finishReceipt(backupReceipt);await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await recovery.getByText('H2 backup reported',{exact:true}).count(),0);assert.equal(await recoveryCommand.count(),0);assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');
+ await pasteReceipt(backupPaste,created);await pasteReceipt(resultPaste,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();await recovery.waitFor({state:'detached'});
- await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await operation.inputValue(),'');
+ await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();assert.equal(await operation.inputValue(),'');assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');
  page.off('request',recoveryRequest);assert(recoveryRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes(receiptId)&&!url.includes(otherReceiptId)&&!url.includes('private-recovery-secret')&&!body),'Recovery receipt review remains local');
  // Import a real CLI-generated scan of a synthetic Maven archive; no POST/file upload.
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
@@ -1120,11 +1168,11 @@ try{
  await rec.getByText(/No valid EXE inspection loaded/).waitFor();
  await native.getByText(/No valid native inspection loaded/).waitFor();assert(await nativeFile.isDisabled());
  await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
- await importReceipt(backupReceipt,created);await importReceipt(resultReceipt,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
+ await pasteReceipt(backupPaste,created);await pasteReceipt(resultPaste,matching);await recovery.getByRole('heading',{name:'Same reported snapshot ID and family'}).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await recovery.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
- assert.equal(await operation.inputValue(),'');await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
+ assert.equal(await operation.inputValue(),'');assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
  // An unavailable deferred asset fails closed with an accessible message,

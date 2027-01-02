@@ -114,7 +114,9 @@ optional final `--json` flag (after any other options). Keep stdin and stdout
 attached to a private interactive terminal so Java's hidden credential prompts
 remain available. Do not redirect or pipe stdout: the command refuses when
 its Java console is unavailable. After a successful operation, copy only the
-single JSON receipt line into a private local file, not the terminal transcript.
+single JSON receipt line into your trusted private record, not the terminal
+transcript. For immediate review in Studio you may paste that line into the
+appropriate protected field, without a line break, or import a private JSON file.
 The bounded receipt contains only
 `schemaVersion`, `kind`, `action`, `selection` and `snapshotId`. A backup
 reports `CREATED` and the exact generated ID. An operation with an
@@ -130,9 +132,13 @@ In Studio, open **Backup recovery**. Prepare an inert command template for
 the operation, optionally selecting a separately provisioned Linux key
 folder or custom H2 database user. Replace placeholders only in the local
 terminal, with the collector stopped. The browser never runs a command.
-Import a separately retained backup creation receipt and the later recovery
-result (each at most 1 KiB). Studio compares the exact ID only when the
-family matches and the result reports `PINNED`. The ID stays in memory,
+Paste or import a separately retained backup creation receipt and the later
+recovery result (each at most 1 KiB). The one-shot paste inputs clear immediately and
+reject multiline or malformed content. Invalid replacement clears only the
+selected slot, even if a previous file is still being read. Studio never reads
+the clipboard itself, uploads receipts or saves them; protect the private
+terminal and your own retained record independently. Studio compares the
+exact ID only when the family matches and the result reports `PINNED`. The ID stays in memory,
 is not displayed or inserted into a command, and data clears on exit or
 disconnect. A matching pair is only a comparison of two unauthenticated
 reports, not proof of authenticity, independent origin, current contents,
