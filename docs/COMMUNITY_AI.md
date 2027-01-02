@@ -481,6 +481,46 @@ changes only the command preview, not the provenance of an imported
 comparison. Clear local AI selection, tab exit and disconnect reset
 both the preview and comparison.
 
+### Guided local profile passphrase change in Studio
+
+For an existing loopback provider (Ollama, llama.cpp or LM Studio), use
+**AI Providers → Local AI review → Guided local profile passphrase change**.
+The initial handoff requires a detailed directory-status report of
+PRESENT_UNVERIFIED + PRESENT and an ACTIVE local check. Older status
+reports, missing or interrupted files and a BACKUP-only receipt are not
+enough to prepare the guide.
+
+After choosing **Prepare local passphrase change**, the guide discards the
+initial observations and switches to BACKUP verification. Use the displayed
+terminal commands independently: recheck status under the provider's original
+OS account, create a new separate encrypted backup and independently check
+that intended backup using the current passphrase. Import the new detailed
+status and BACKUP verification. Only then does the guide display the fixed
+`manage ai change-passphrase <provider>` command. These unauthenticated
+observations cannot prove a common profile, backup, host, provider identity
+or freshness. Verify the intended backup is recoverable and preserve its
+passphrase separately. Stop all other profile writers, recheck the actual
+active profile locally, and stop on any refusal or interrupted marker.
+
+Run the passphrase-change command manually in the terminal, with the current
+passphrase and a different new passphrase twice. It rewraps the master key,
+not the provider API key or underlying AES key, and does not authenticate
+the complete vault or emit a JSON change receipt. No provider is contacted.
+Keep old protected copies and their passphrases under the appropriate local
+retention policy: the old copies may still be unlocked with the old
+passphrase. Never remove evidence to bypass a refusal.
+
+Choose **Review fresh post-change reports** to discard the prior observations
+and switch to ACTIVE verification. Collect a new detailed status and a
+new local ACTIVE check using the new passphrase in the terminal. Matching
+reports only describe reported presence and local verification; they do not
+prove a passphrase change occurred or which passphrase was used. Once
+independently verified, create a new protected backup. Clearing the guide,
+changing provider or source, or leaving/disconnecting resets the review.
+The AI kill switch and local policy still apply. Studio never runs these
+commands, receives passphrases, prompts for provider credentials, contacts
+a model, or keeps the reports in browser storage.
+
 ### Guided recovery of a missing local profile in Studio
 
 For Ollama, llama.cpp and LM Studio, select the provider in **Local AI

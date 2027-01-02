@@ -206,3 +206,21 @@ export function reviewRecovery(status:Status,check:Check):keyof typeof recoveryR
  if(status?.state==='PRESENT_UNVERIFIED'&&active)return 'REPORTED';
  return 'MISSING';
 }
+
+/** A passphrase change rewraps a key, not the provider credential. These are
+ * unauthenticated observation gates for a manual local handoff only. */
+export function profilePassphrasePlan(provider:unknown):readonly string[]|null{
+ const choice=providerChoice(provider);
+ if(!choice?.local)return null;
+ return [
+  'openveyra manage ai status '+choice.id+' --directory-state --json',
+  profileBackupCommand(choice.id)!,
+  profileReportCommand(choice.id,'BACKUP')!,
+  'openveyra manage ai change-passphrase '+choice.id,
+  profileReportCommand(choice.id,'ACTIVE')!
+ ];
+}
+export function passphraseReviewReady(provider:unknown,status:Status,check:Check,source:CheckSource):boolean{
+ return !!profilePassphrasePlan(provider)&&status?.state==='PRESENT_UNVERIFIED'&&status.directoryState==='PRESENT'&&
+  (source==='ACTIVE'||source==='BACKUP')&&check?.source===source&&check.state==='LOCAL_VERIFIED';
+}

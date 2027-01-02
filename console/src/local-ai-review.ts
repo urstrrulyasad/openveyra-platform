@@ -7,7 +7,7 @@ import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview,fallbackOfflineSelection} from './local-ai';
 import type {AiTriageReport} from './local-ai';
-import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
+import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePlan,passphraseReviewReady} from './local-ai';
 
 @Component({
  selector:'ov-local-ai-review',
@@ -177,7 +177,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <div class="command-preview" role="region" aria-label="Profile restore command"><code>{{command}}</code></div>
  <p>Use only if the active provider directory is entirely missing, after excluding other profile writers. Recheck an ABSENT and MISSING directory-status report before proceeding. Substitute the absolute private backup root in your local terminal; never enter paths or passphrases here. The CLI refuses existing directories, even empty or interrupted ones, and authenticates the copied encrypted pair. No provider is contacted. Select Active below to review its success JSON.</p>
  }
- @if(!restoreCommand()){<p class="muted">A restore command is shown only with a new ABSENT and MISSING directory-status observation.</p>}
+ @if(!restoreCommand()){<p class="muted">A restore command is shown only with a new ABSENT and MISSING directory-status observation outside the passphrase change review.</p>}
  <h4>Review a local verification report</h4>
  <label for="ai-check-source">Profile check source</label>
  <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
@@ -201,7 +201,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  <h4>Guided offline profile recovery</h4>
  <p>Review a missing-profile status and a separately authenticated backup before preparing a local recovery handoff. The reports identify only a provider and scope, not the same machine, backup or authenticated bytes. This guide does not authorize a restore.</p>
  @if(recoveryPhase()==='NONE'){
- <p class="muted">Prepare only after importing a directory-status report with ABSENT and MISSING and a BACKUP verification above. Interrupted, incomplete or present status is not a restore candidate.</p>
+ <p class="muted">Prepare only after importing a directory-status report with ABSENT and MISSING and a BACKUP verification above, outside the passphrase change review. Interrupted, incomplete or present status is not a restore candidate.</p>
  <button type="button" class="secondary" [disabled]="!recoveryCandidate()" (click)="prepareRecovery()">Prepare offline recovery handoff</button>
  } @else if(recoveryPhase()==='PREPARED'){
  @if(recoveryPlan();as plan){
@@ -229,6 +229,53 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels} from './local-ai';
  }
  }
  @if(recoveryPhase()!=='NONE'){<button type="button" class="secondary" (click)="clearRecovery()">Clear offline recovery review</button>}
+ <h4>Guided local profile passphrase change</h4>
+ <p>This changes only the passphrase protecting the existing master key, not the provider credential or underlying key. The terminal prompts for the current passphrase and a different new passphrase twice (12–4096 characters); Studio never asks for any passphrase or accepts terminal output containing secrets. Local policy, including the AI kill switch, still applies.</p>
+ @switch(rotationPhase()){
+ @case('NONE'){
+ <p class="muted">Start only with a detailed status reporting both files and an existing directory, plus an ACTIVE verification of the intended local profile. Resolve incomplete, missing or interrupted state first.</p>
+ <button type="button" class="secondary" [disabled]="!rotationCandidate()" (click)="prepareRotation()">Prepare local passphrase change</button>
+ }
+ @case('BACKUP'){
+ @if(rotationPlan();as plan){
+ <div class="command-preview" role="region" aria-label="Passphrase change backup review">
+ <p>Keep the existing profile and its passphrase recoverable. In the original OS account, exclude other profile writers before running any command. Use a new separate private backup root, replacing placeholders locally:</p>
+ <ol><li>Recheck setup status: <code>{{plan[0]}}</code></li>
+ <li>Create a verified encrypted backup: <code>{{plan[1]}}</code></li>
+ <li>Independently check the retained backup: <code>{{plan[2]}}</code></li></ol>
+ <p>Use the same intended backup root for its verification, with the current passphrase. Import a fresh status and BACKUP check report above. Its provider and scope are reported values only: the browser cannot establish that this is the same provider profile, machine, path, backup or current observation.</p>
+ @if(rotationBackupReady()){
+ <div role="region" aria-label="Passphrase change terminal command">
+ <p class="warning">Before proceeding, recheck the detailed status and active profile locally, confirm the intended backup is recoverable and keep its passphrase separately. Stop if any writer or interrupted marker exists or any command refuses. Never change policy to proceed.</p>
+ <code>{{plan[3]}}</code>
+ <p>Run this command independently in the profile owner's local terminal only. The CLI rewraps the existing key; it does not verify the whole vault or return a JSON change receipt. The retained backup and old protected key copies may still be unlocked with the old passphrase. Do not delete them to resolve a refusal, or treat this as provider-key rotation.</p>
+ <button type="button" class="secondary" (click)="beginRotationReview()">Review fresh post-change reports</button>
+ <p>This button clears all prior observations and changes the review scope; it does not run or attest a command.</p>
+ </div>
+ } @else{
+ <p role="status">Passphrase change command withheld. A detailed present-directory status and BACKUP verification are required; preserve and investigate conflicts locally.</p>
+ }
+ </div>
+ }
+ }
+ @case('AFTER'){
+ @if(rotationPlan();as plan){
+ <div class="command-preview" role="region" aria-label="Post-passphrase change checks">
+ <p>After your independent terminal operation, collect fresh status and ACTIVE verification using the new passphrase in the original OS account:</p>
+ <ol><li><code>{{plan[0]}}</code></li><li><code>{{plan[4]}}</code></li></ol>
+ <p>Import the fresh status and ACTIVE check JSON above.</p>
+ @if(rotationCandidate()){
+ <h5>Reported present and locally verified after change review</h5>
+ <p>These reports do not prove passphrase change occurred, which passphrase was used, matching profile identity, or provider availability. After verifying independently, create a new protected backup for the new passphrase; manage old key copies under your own secure retention policy.</p>
+ <code>{{plan[1]}}</code>
+ } @else{
+ <p role="status">Fresh detailed present status and ACTIVE verification are required. Preserve any incomplete or interrupted evidence. Do not assume a change occurred.</p>
+ }
+ </div>
+ }
+ }
+ }
+ @if(rotationPhase()!=='NONE'){<button type="button" class="secondary" (click)="clearRotation()">Clear passphrase change review</button>}
  }
  } @else {<p class="muted">Choose a supported catalog provider to see its local check command.</p>}
  <p class="muted">This browser never accepts passphrases, API keys, prompts, profile files, paths or hostnames. Selections stay in memory and clear upon leaving AI Providers or disconnecting.</p>
@@ -242,7 +289,7 @@ export class LocalAiReview implements OnDestroy{
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
  readonly backupCommand=computed(()=>profileBackupCommand(this.providerId()));
- readonly restoreCommand=computed(()=>this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
+ readonly restoreCommand=computed(()=>this.rotationPhase()==='NONE'&&this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
@@ -295,7 +342,7 @@ export class LocalAiReview implements OnDestroy{
  }
  readonly recoveryPhase=signal<'NONE'|'PREPARED'|'AFTER'>('NONE');
  readonly recoveryPlan=signal<readonly string[]|null>(null);
- readonly recoveryCandidate=computed(()=>recoveryHandoff(this.providerId(),this.snapshot(),this.checkReport()));
+ readonly recoveryCandidate=computed(()=>this.rotationPhase()==='NONE'?recoveryHandoff(this.providerId(),this.snapshot(),this.checkReport()):null);
  readonly recoveryOutcome=computed(()=>reviewRecovery(this.snapshot(),this.checkReport()));
  readonly recoveryLabels=recoveryReviewLabels;
  private invalidateRecovery(){this.recoveryPhase.set('NONE');this.recoveryPlan.set(null);}
@@ -303,11 +350,26 @@ export class LocalAiReview implements OnDestroy{
   this.statusRequest++;this.snapshot.set(null);this.statusMessage.set('');
   this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');this.checkSource.set('ACTIVE');
  }
- clearRecovery(){this.invalidateRecovery();this.clearProfileObservations();}
- prepareRecovery(){const plan=this.recoveryCandidate();this.invalidateRecovery();if(plan){this.recoveryPlan.set(plan);this.recoveryPhase.set('PREPARED');}}
+ clearRecovery(){this.invalidateRecovery();this.invalidateRotation();this.clearProfileObservations();}
+ prepareRecovery(){const plan=this.recoveryCandidate();this.invalidateRecovery();if(plan){this.invalidateRotation();this.recoveryPlan.set(plan);this.recoveryPhase.set('PREPARED');}}
  beginRecoveryReview(){
   if(this.recoveryPhase()!=='PREPARED'||!this.recoveryCandidate()||!this.recoveryPlan())return;
   this.clearProfileObservations();this.recoveryPhase.set('AFTER');
+ }
+ readonly rotationPhase=signal<'NONE'|'BACKUP'|'AFTER'>('NONE');
+ readonly rotationPlan=computed(()=>profilePassphrasePlan(this.providerId()));
+ readonly rotationCandidate=computed(()=>passphraseReviewReady(this.providerId(),this.snapshot(),this.checkReport(),'ACTIVE'));
+ readonly rotationBackupReady=computed(()=>passphraseReviewReady(this.providerId(),this.snapshot(),this.checkReport(),'BACKUP'));
+ private invalidateRotation(){this.rotationPhase.set('NONE');}
+ clearRotation(){this.invalidateRotation();this.invalidateRecovery();this.clearProfileObservations();}
+ prepareRotation(){
+  if(!this.rotationCandidate())return;
+  this.invalidateRecovery();this.clearProfileObservations();this.checkSource.set('BACKUP');
+  this.rotationPhase.set('BACKUP');
+ }
+ beginRotationReview(){
+  if(this.rotationPhase()!=='BACKUP'||!this.rotationBackupReady())return;
+  this.clearProfileObservations();this.rotationPhase.set('AFTER');
  }
  readonly snapshot=signal<ReturnType<typeof decodeProfileStatus>|null>(null);
  readonly statusMessage=signal('');
@@ -334,7 +396,7 @@ export class LocalAiReview implements OnDestroy{
  readonly checkMessage=signal('');
  private checkRequest=0;
  chooseSource(source:string){
-  this.invalidateRecovery();this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
+  this.invalidateRecovery();this.invalidateRotation();this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
   this.checkSource.set(source==='BACKUP'?'BACKUP':'ACTIVE');
  }
  async loadCheck(input:HTMLInputElement){

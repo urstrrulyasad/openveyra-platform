@@ -603,7 +603,7 @@ try{
  const detailedStatus=(state,directoryState)=>({...receiptStatus(state),kind:'openveyra-ai-directory-status',directoryState});
  const receiptCheck=source=>({schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source,state:'LOCAL_VERIFIED'});
  const recoveryReceipts=process.platform==='win32'?
-  {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE')}:
+  {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE'),rotationBackup:receiptCheck('BACKUP'),rotatedStatus:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),rotatedActive:receiptCheck('ACTIVE')}:
   JSON.parse(execFileSync('python3',[resolve('tests/fixtures/profile-recovery-receipts.py'),
     resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{timeout:120000,maxBuffer:16384}));
  const recoveryPrepare=localAi.getByRole('button',{name:'Prepare offline recovery handoff'});
@@ -666,6 +666,60 @@ try{
  await checkFile.evaluate(async input=>{input.finishRecoveryRead();delete input.finishRecoveryRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await afterVerified.count(),0);assert.equal(await afterRecovery.count(),0);
  assert.equal(await localAi.getByText('Ollama · Active local verification reported',{exact:true}).count(),0);
+ // The separately guided passphrase-wrapper change requires detailed
+ // present metadata, active verification, a new independent backup check,
+ // and a separate post-change review. The Linux receipts above come from
+ // actual hidden-terminal CLI rewrap with synthetic test passphrases only.
+ const rotationPrepare=localAi.getByRole('button',{name:'Prepare local passphrase change'});
+ const rotationBackup=localAi.getByRole('region',{name:'Passphrase change backup review'});
+ const rotationCommand=localAi.getByRole('region',{name:'Passphrase change terminal command'});
+ const rotationAfter=localAi.getByRole('region',{name:'Post-passphrase change checks'});
+ const rotationVerified=localAi.getByRole('heading',{name:'Reported present and locally verified after change review'});
+ assert(await rotationPrepare.isDisabled());
+ await importRecoveryStatus(receiptStatus('PRESENT_UNVERIFIED'));await importRecoveryCheck(recoveryReceipts.active);
+ await localAi.getByText('Ollama · Active local verification reported',{exact:true}).waitFor();
+ assert(await rotationPrepare.isDisabled()); // older metadata cannot start a new handoff
+ await importRecoveryStatus(recoveryReceipts.present);await rotationPrepare.click();
+ await rotationBackup.waitFor();assert.equal(await sourcePicker.inputValue(),'BACKUP');
+ assert.equal(await localAi.getByText('Ollama · Active local verification reported',{exact:true}).count(),0);
+ assert.equal(await rotationCommand.count(),0);
+ await rotationBackup.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ await rotationBackup.getByText('openveyra manage ai check ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.rotationBackup);
+ await rotationCommand.getByText('openveyra manage ai change-passphrase ollama',{exact:true}).waitFor();
+ await rotationCommand.getByText(/old protected key copies may still be unlocked/).waitFor();
+ await importRecoveryStatus(recoveryReceipts.absent);await rotationCommand.waitFor({state:'detached'});
+ assert.equal(await restoreCommand.count(),0);assert(await recoveryPrepare.isDisabled());
+ await importRecoveryStatus(receiptStatus('BUSY_OR_INTERRUPTED'));assert.equal(await rotationCommand.count(),0);
+ await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.active);
+ await localAi.getByText(/Profile check refused/).waitFor();assert.equal(await rotationCommand.count(),0);
+ await importRecoveryCheck(recoveryReceipts.rotationBackup);await rotationCommand.waitFor();
+ await rotationCommand.getByRole('button',{name:'Review fresh post-change reports'}).click();
+ await rotationAfter.waitFor();assert.equal(await sourcePicker.inputValue(),'ACTIVE');assert.equal(await rotationCommand.count(),0);
+ assert.equal(await rotationVerified.count(),0);
+ await importRecoveryStatus(recoveryReceipts.rotatedStatus);assert.equal(await rotationVerified.count(),0);
+ await importRecoveryCheck(recoveryReceipts.rotatedActive);await rotationVerified.waitFor();
+ await rotationAfter.getByText(/do not prove passphrase change occurred/).waitFor();
+ await rotationAfter.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ const rotationAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(rotationAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'AI passphrase change mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ // A delayed ACTIVE report cannot survive provider or review reset.
+ await checkFile.evaluate(async(input,body)=>{
+  const file=new File([body],'late-rotation-check.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRotationRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(recoveryReceipts.rotatedActive));
+ await localAi.getByText(/Reading profile check/).waitFor();
+ await localAi.getByRole('button',{name:'Clear passphrase change review'}).click();
+ await checkFile.evaluate(async input=>{input.finishRotationRead();delete input.finishRotationRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await rotationAfter.count(),0);assert.equal(await rotationVerified.count(),0);assert(await rotationPrepare.isDisabled());
+ await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.active);await rotationPrepare.click();
+ await rotationBackup.waitFor();await sourcePicker.selectOption('ACTIVE');await rotationBackup.waitFor({state:'detached'});
+ await profilePicker.selectOption('openai');assert.equal(await rotationPrepare.count(),0);
+ await profilePicker.selectOption('ollama');assert(await rotationPrepare.isDisabled());
  // Restore unrelated existing status and backup UI fixtures for remaining tests.
  await loadStatus();await statusAdvice.waitFor();
  await sourcePicker.selectOption('BACKUP');await loadCheck();await checkReport.waitFor();
@@ -1647,6 +1701,13 @@ try{
  assert.equal(await evaluationSummary.count(),0);
  assert.equal(await evaluationProvider.inputValue(),'');assert.equal(await evaluationPaste.inputValue(),'');
  assert.equal(await afterRecovery.count(),0);assert.equal(await afterVerified.count(),0);
+ await profilePicker.selectOption('ollama');await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.active);
+ await rotationPrepare.click();await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.rotationBackup);await rotationCommand.waitFor();
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await localAi.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:/^AI Providers/}).click();await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
+ assert.equal(await profilePicker.inputValue(),'');assert.equal(await rotationCommand.count(),0);assert.equal(await rotationBackup.count(),0);
+ await profilePicker.selectOption('ollama');assert(await rotationPrepare.isDisabled());
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');
