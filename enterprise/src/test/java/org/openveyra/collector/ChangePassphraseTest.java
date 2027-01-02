@@ -35,13 +35,56 @@ class ChangePassphraseTest {
                 Map.of("OPENVEYRA_AI_KILL_SWITCH","true"), out, out));
         var values = List.of(OLD.toCharArray(),NEW.toCharArray(),NEW.toCharArray());
         var prompts = new ArrayDeque<>(values);
-        assertEquals(0, LocalAiCommand.run(cmd, tmp, label -> prompts.remove(), Map.of(), out, out));
+        assertEquals(0, LocalAiCommand.run(cmd, tmp, label -> {
+            assertThrows(org.openveyra.security.PrivateStateFile.Busy.class,
+                    () -> AiProfileStore.writerLock(tmp,"ollama").exclusive(session->null));
+            return prompts.remove();
+        }, Map.of(), out, out));
         for (var value : values) for (var c : value) assertEquals('\0', c);
         assertFalse(bytes.toString().contains(OLD));
         assertFalse(bytes.toString().contains(NEW));
         assertArrayEquals(sealed, Files.readAllBytes(vault));
         assertThrows(GeneralSecurityException.class, () -> store.unlock("ollama", OLD.toCharArray(), audit));
         assertEquals("local-demo", store.unlock("ollama", NEW.toCharArray(), audit).config().model());
+    }
+
+    @Test void localProfileWriterLockAndInterruptedMarkersRefuseBeforeRewrap() throws Exception {
+        var store = new AiProfileStore(tmp);
+        var stream = new PrintStream(new ByteArrayOutputStream());
+        String[] change = {"change-passphrase","ollama"};
+        // Do not initialize a writer lock or prompt for an absent profile.
+        assertEquals(2,LocalAiCommand.run(change,tmp,label->fail("must not prompt"),Map.of(),stream,stream));
+        assertFalse(Files.exists(tmp.resolve(".ollama-profile-write.lock")));
+        store.configure("ollama","synthetic-local-model",OLD.toCharArray(),null,new AuditLedger());
+        Path directory = tmp.resolve("ollama"), key = directory.resolve("master.key"), vault = directory.resolve("profile.vault");
+        byte[] beforeKey = Files.readAllBytes(key), beforeVault = Files.readAllBytes(vault);
+        // A cooperating configure or restore writer already owns this lock.
+        AiProfileStore.writerLock(tmp,"ollama").exclusive(session->{
+            assertEquals(2,LocalAiCommand.run(change,tmp,label->fail("must not prompt"),Map.of(),stream,stream));
+            return null;
+        });
+        for (Path marker : List.of(directory.resolve("configuring"),directory.resolve("master.key.creating"),
+                tmp.resolve(".ollama.openveyra-publishing"))) {
+            Files.write(marker,new byte[0]);
+            org.openveyra.security.FileVaultStore.restrictOwnerOnly(marker);
+            assertEquals(AiProfileStore.State.BUSY_OR_INTERRUPTED,store.status("ollama"));
+            assertEquals(2,LocalAiCommand.run(change,tmp,label->fail("must not prompt"),Map.of(),stream,stream));
+            // Read-only profile authentication must not consume a key while
+            // an interrupted rewrap/configuration/publication is observed.
+            assertEquals(2,LocalAiCommand.run(new String[]{"check","ollama"},tmp,label->OLD.toCharArray(),Map.of(),stream,stream));
+            assertTrue(Files.exists(marker));
+            assertArrayEquals(beforeKey,Files.readAllBytes(key));
+            assertArrayEquals(beforeVault,Files.readAllBytes(vault));
+            Files.delete(marker); // synthetic test fixture only
+        }
+        Path held = Files.move(vault,tmp.resolve("retained-vault"));
+        assertEquals(2,LocalAiCommand.run(change,tmp,label->fail("must not prompt"),Map.of(),stream,stream));
+        assertArrayEquals(beforeKey,Files.readAllBytes(key));
+        Files.move(held,vault);
+        assertEquals(0,LocalAiCommand.run(new String[]{"check","ollama"},tmp,label->OLD.toCharArray(),Map.of(),stream,stream));
+        assertArrayEquals(beforeKey,Files.readAllBytes(key));
+        assertArrayEquals(beforeVault,Files.readAllBytes(vault));
+        assertFalse(Files.exists(tmp.resolve("usage.state")));
     }
 
     @Test void backupKeyRetainedAndFailuresDoNotOverwritePriorEnvelope() throws Exception {

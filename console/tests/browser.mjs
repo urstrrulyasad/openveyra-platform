@@ -643,6 +643,25 @@ try{
  const receiptStatus=state=>({schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state,guidance:'discard'});
  const detailedStatus=(state,directoryState)=>({...receiptStatus(state),kind:'openveyra-ai-directory-status',directoryState});
  const receiptCheck=source=>({schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source,state:'LOCAL_VERIFIED'});
+ // Actual read-only CLI marker observations using only synthetic private
+ // placeholder bytes, not keys or a live profile. No writer operation runs.
+ let markerOnly=detailedStatus('BUSY_OR_INTERRUPTED','PRESENT'),markerWithPair=markerOnly;
+ if(process.platform!=='win32'){
+  const markerHome=mkdtempSync(resolve(tmpdir(),'ov-key-marker-status-'));
+  try{
+   const dir=resolve(markerHome,'.openveyra','ai','ollama');mkdirSync(dir,{recursive:true,mode:0o700});
+   const marker=resolve(dir,'master.key.creating');
+   writeFileSync(marker,'synthetic-marker-only',{mode:0o600});
+   const snapshot=()=>JSON.parse(execFileSync('java',['-Duser.home='+markerHome,'-jar',
+    resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar'),'--openveyra-local-ai',
+    'status','ollama','--directory-state','--json'],{env:{...process.env,OPENVEYRA_BANKING_MODE:'true',OPENVEYRA_AI_KILL_SWITCH:'false'},timeout:30000,maxBuffer:16384}));
+   markerOnly=snapshot();assert.equal(markerOnly.state,'BUSY_OR_INTERRUPTED');assert.equal(markerOnly.directoryState,'PRESENT');
+   for(const file of ['master.key','profile.vault'])writeFileSync(resolve(dir,file),'synthetic-not-profile',{mode:0o600});
+   markerWithPair=snapshot();assert.equal(markerWithPair.state,'BUSY_OR_INTERRUPTED');
+   assert.deepEqual(readdirSync(dir).sort(),['master.key','master.key.creating','profile.vault']);
+   assert(!JSON.stringify(markerWithPair).includes(markerHome)&&!JSON.stringify(markerWithPair).includes('synthetic-marker-only'));
+  }finally{rmSync(markerHome,{recursive:true,force:true});}
+ }
  const recoveryReceipts=process.platform==='win32'?
   {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE'),rotationBackup:receiptCheck('BACKUP'),rotatedStatus:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),rotatedActive:receiptCheck('ACTIVE')}:
   JSON.parse(execFileSync('python3',[resolve('tests/fixtures/profile-recovery-receipts.py'),
@@ -655,6 +674,8 @@ try{
  const importRecoveryCheck=receipt=>loadCheck(JSON.stringify(receipt));
  // Existing busy or interrupted evidence must not enable the handoff.
  assert(await recoveryPrepare.isDisabled());
+ await importRecoveryStatus(markerOnly);await localAi.getByText(/key creation or publication interruption/).waitFor();
+ assert(await recoveryPrepare.isDisabled());assert.equal(await restoreCommand.count(),0);assert.equal(await backupCommand.count(),0);
  await importRecoveryStatus(recoveryReceipts.older);
  await importRecoveryCheck(recoveryReceipts.backup);
  await localAi.getByText(/older status is inconclusive/).waitFor();
@@ -724,11 +745,19 @@ try{
  await rotationBackup.waitFor();assert.equal(await sourcePicker.inputValue(),'BACKUP');
  assert.equal(await localAi.getByText('Ollama · Active local verification reported',{exact:true}).count(),0);
  assert.equal(await rotationCommand.count(),0);
- await rotationBackup.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ await rotationBackup.getByText(/Backup command withheld until/).waitFor();
  await rotationBackup.getByText('openveyra manage ai check ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
- await importRecoveryStatus(recoveryReceipts.present);await importRecoveryCheck(recoveryReceipts.rotationBackup);
+ await importRecoveryStatus(recoveryReceipts.present);
+ await rotationBackup.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ await importRecoveryCheck(recoveryReceipts.rotationBackup);
  await rotationCommand.getByText('openveyra manage ai change-passphrase ollama',{exact:true}).waitFor();
  await rotationCommand.getByText(/old protected key copies may still be unlocked/).waitFor();
+ // A real CLI observation of an unresolved key writer invalidates the
+ // passphrase-change handoff even if both file placeholders are present.
+ await importRecoveryStatus(markerWithPair);await rotationCommand.waitFor({state:'detached'});
+ await rotationBackup.getByText(/Backup command withheld until/).waitFor();
+ assert.equal(await backupCommand.count(),0);assert.equal(await restoreCommand.count(),0);
+ await importRecoveryStatus(recoveryReceipts.present);await rotationCommand.waitFor();
  await importRecoveryStatus(recoveryReceipts.absent);await rotationCommand.waitFor({state:'detached'});
  assert.equal(await restoreCommand.count(),0);assert(await recoveryPrepare.isDisabled());
  await importRecoveryStatus(receiptStatus('BUSY_OR_INTERRUPTED'));assert.equal(await rotationCommand.count(),0);

@@ -50,7 +50,7 @@ export const MAX_AI_STATUS_BYTES=1024;
 const profileAdvice={
  ABSENT:'No profile files found. Confirm the OS account before configuring a new profile.',
  INCOMPLETE:'Only one file was found. Preserve the directory and review a matching key and vault backup.',
- BUSY_OR_INTERRUPTED:'Wait for any configuration process to finish, then retry status. If the marker remains, preserve the directory for local recovery. Do not delete the marker.',
+ BUSY_OR_INTERRUPTED:'Wait for any configuration, key creation, passphrase change or publication writer to finish, then retry status. If the marker remains, preserve the directory for local recovery. Do not delete the marker.',
  PRESENT_UNVERIFIED:'Both files were found. Run the profile check locally to verify their contents.'
 } as const;
 type ProfileState=keyof typeof profileAdvice;

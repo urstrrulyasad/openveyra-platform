@@ -124,7 +124,7 @@ final class LocalAiCommand {
                                 : directoryReport.directoryState() == AiProfileStore.DirectoryState.PRESENT
                                 ? "The provider directory exists. Preserve it and investigate locally. Restore is refused."
                                 : "The provider directory was reported missing. Recheck locally before considering recovery.";
-                        case BUSY_OR_INTERRUPTED -> "Preserve the directory. Check for a running writer before local recovery.";
+                        case BUSY_OR_INTERRUPTED -> "Preserve the directory and marker. Check for a running writer before local recovery.";
                         case INCOMPLETE -> "Preserve the directory. Review a matching key and vault backup.";
                         case PRESENT_UNVERIFIED -> "Metadata only. Use manage ai check for local verification.";
                     };
@@ -142,8 +142,19 @@ final class LocalAiCommand {
                     }
                     return out.checkError() ? 2 : 0;
                 }
-                return ChangePassphrase.run(profiles.resolve(id).resolve("master.key"),
-                        prompt == null ? null : prompt::read, out, err);
+                // The same stable per-provider lock serializes all cooperating
+                // configuration, restore and AI passphrase writers. Refuse
+                // incomplete/interrupted profiles before prompting or creating a lock.
+                Path keyFile = profiles.resolve(id).resolve("master.key");
+                if (prompt == null) return ChangePassphrase.run(keyFile,null,out,err);
+                var store = new AiProfileStore(profiles);
+                if (store.directoryStatus(id).state() != AiProfileStore.State.PRESENT_UNVERIFIED)
+                    throw new SecurityException("Complete idle profile required");
+                return AiProfileStore.writerLock(profiles,id).exclusive(session -> {
+                    if (store.directoryStatus(id).state() != AiProfileStore.State.PRESENT_UNVERIFIED)
+                        throw new SecurityException("Complete idle profile required");
+                    return ChangePassphrase.run(keyFile,prompt::read,out,err);
+                });
             }
             if (args.length == 1 && "providers".equals(args[0])) {
                 for (var spec : ProviderCatalog.all().values())
