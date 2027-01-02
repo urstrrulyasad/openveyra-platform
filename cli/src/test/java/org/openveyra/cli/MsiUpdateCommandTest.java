@@ -43,7 +43,8 @@ class MsiUpdateCommandTest {
     private static final class Fixture implements MsiUpdateCommand.Installer {
         final List<Long> attempts = new ArrayList<>();
         int exit;
-        int observations, bundleOnObservation;
+        int observations, bundleOnObservation, mutateOnObservation;
+        Path mutatePayload;
         long installed = 1;
         boolean sameCode, transactionChecked, bundled, running, runningAfterInstall;
         @Override public void requireNoKnownTargetProcess() throws IOException {
@@ -54,8 +55,10 @@ class MsiUpdateCommandTest {
             if (requireRollback) transactionChecked = true;
             return sameCode ? "same" : item.manifest().versionLabel();
         }
-        @Override public Presence presence(SignedPackage item, String code) {
+        @Override public Presence presence(SignedPackage item, String code) throws IOException {
             if (++observations == bundleOnObservation) bundled = true;
+            if (observations == mutateOnObservation && mutatePayload != null)
+                Files.writeString(mutatePayload, "test-only retained package changed during observation");
             return installed == 0 ? Presence.ABSENT : installed == item.manifest().versionSequence()
                     ? Presence.EXACT : Presence.OTHER;
         }
@@ -66,6 +69,34 @@ class MsiUpdateCommandTest {
             if (runningAfterInstall) running = true;
             return exit;
         }
+    }
+
+    @Test void signedMsiBytesAreRecheckedAfterPackageMetadataAndInstalledObservation() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        byte[] original = Files.readAllBytes(next.payload());
+        var preflight = new Fixture();
+        preflight.mutateOnObservation = 1;
+        preflight.mutatePayload = next.payload();
+        assertThrows(SecurityException.class,
+                () -> db.installSignedPair(next, prior, key.getPublic(), clock,
+                        new MsiUpdateCommand(preflight, next, prior), false));
+        assertTrue(preflight.attempts.isEmpty());
+        assertFalse(db.recoveryRequired());
+        assertEquals(1, db.currentSequence());
+
+        Files.write(next.payload(), original);
+        var installed = new Fixture();
+        installed.mutateOnObservation = 2;
+        installed.mutatePayload = next.payload();
+        assertThrows(SecurityException.class,
+                () -> db.installSignedPair(next, prior, key.getPublic(), clock,
+                        new MsiUpdateCommand(installed, next, prior), false));
+        assertEquals(List.of(2L), installed.attempts);
+        assertEquals(2, installed.installed); // native operation already completed
+        assertTrue(db.recoveryRequired());
+        assertEquals(1, db.currentSequence()); // not falsely committed
     }
 
     @Test void numericMsiOrderAndExplicitOperatorArguments() {

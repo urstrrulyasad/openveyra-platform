@@ -147,7 +147,14 @@ uncertain during a transaction, automatic repair is withheld. Preserve the
 pending marker, resolve service state and use the recovery procedure below.
 
 The protected lock covers both payload checks, package identity and current
-installation checks, replacement, verification and floor commit. Checks cover
+installation checks, replacement, verification and floor commit. The retained
+signed package pair is authenticated again after preflight and before a
+successful commit. Recovery rechecks only the required prior or committed
+candidate package after its installed-state check, and confirms the original
+journal before clearing it. A changed payload or journal leaves an uncertain
+operation uncommitted or the committed floor unchanged. Keep the original
+files immutable throughout maintenance: these boundary checks do not lock
+the package files against other processes. Checks cover
 dpkg status/architecture/version and file verification, package properties,
 both Java executables and the management archive. This does **not** start a
 service or prove application readiness. After a successful commit, review

@@ -40,6 +40,11 @@ it is not a production signing or Windows qualification claim.
    this private directory). Use owner-only ACLs for the payloads and state.
    Both signed manifests must identify the same independently selected key,
    use exact three-part MSI versions, and remain valid throughout maintenance.
+   The signed pair is checked again after preflight and before commit. During
+   recovery, the required retained package is reverified after the product
+   check and the original journal is rechecked before clearing it. Changed
+   files after a native action leave the journal intact rather than assigning
+   a false success; keep all package writers excluded throughout maintenance.
    This checks operator Ed25519 signatures, not Microsoft Authenticode.
 
 ## Explicit local commands

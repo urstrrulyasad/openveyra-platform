@@ -141,6 +141,8 @@ public final class PersistentAntiRollbackStore {
             if (recover && current.sequence() == next.versionSequence()) {
                 requireSigned(candidate, key, current.revokedKeys(), clock);
                 if (!installer.committedVersionPresent()) throw new IOException("Committed installation needs repair");
+                requireSigned(candidate, key, current.revokedKeys(), clock);
+                requireIntent(pending, intent);
                 Files.delete(pending);
                 return Outcome.COMMITTED;
             }
@@ -150,19 +152,35 @@ public final class PersistentAntiRollbackStore {
             if (!recover) {
                 requireSigned(candidate, key, current.revokedKeys(), clock);
                 installer.preflight();
+                // Metadata and installed-state probes can take time. Do not
+                // authorize native execution using earlier payload digests.
+                requireSigned(previous, key, current.revokedKeys(), clock);
+                requireSigned(candidate, key, current.revokedKeys(), clock);
                 if (!clock.instant().isBefore(next.expiresAt()) || !clock.instant().isBefore(prior.expiresAt()))
                     throw new SecurityException("Expired upgrade pair");
                 FileVaultStore.writePrivateAtomic(pending, intent, false);
                 // Do not race an indeterminate/aborted package process with a second installer.
                 // An IOException leaves the marker for explicit recovery.
                 if (installer.applyAndCheck() && clock.instant().isBefore(next.expiresAt())) {
+                    // An uncertain or changed retained pair must not advance
+                    // the floor. Keep the original journal for operator recovery.
+                    requireSigned(previous, key, current.revokedKeys(), clock);
+                    requireSigned(candidate, key, current.revokedKeys(), clock);
+                    requireIntent(pending, intent);
+                    if (!clock.instant().isBefore(next.expiresAt()) || !clock.instant().isBefore(prior.expiresAt()))
+                        throw new SecurityException("Expired upgrade pair");
                     persist(new Snapshot(next.versionSequence(), current.revokedKeys()), true);
                     Files.delete(pending);
                     return Outcome.COMMITTED;
                 }
                 requireSigned(previous, key, current.revokedKeys(), clock);
             }
+            requireIntent(pending, intent);
             if (!installer.restoreAndCheck()) throw new IOException("Previous package recovery failed");
+            // Preserve the prior-only recovery contract; the candidate may
+            // be missing or unusable. Confirm only the verified prior bytes.
+            requireSigned(previous, key, current.revokedKeys(), clock);
+            requireIntent(pending, intent);
             Files.delete(pending);
             return Outcome.RESTORED;
         });
