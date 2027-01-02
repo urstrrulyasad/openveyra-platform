@@ -77,3 +77,23 @@ discarded after parsing. Studio never uploads the file, invokes a command or
 changes a JDK. Clearing the review, choosing an invalid report, leaving the
 tab or disconnecting removes the displayed result. Perform any changes locally
 using the [JDK management CLI](COMMUNITY_QUICKSTART.md).
+
+### On-demand capability views
+
+Fleet remains the initial read-only view. JVM comparison (Observe), interval
+trends (Performance), and offline archive review are independent deferred
+Angular components. Their implementation chunks are fetched only on the
+first opening of each tab. Existing tuning, JDK review, custom agent,
+local AI and update recovery components also remain deferred. No external
+script host or CSP relaxation is needed, and the component chunk contains
+code only, not collector credentials or data.
+
+Opening these views does not create an extra fleet poll or new API. Observe
+and Performance reuse the currently retained fleet snapshot; the comparison
+filter/lens and trend selection are local to their view lifetime. Archive
+reports stay in memory, not storage or an upload. Leaving the tab or
+disconnecting destroys the report and invalidates any outstanding file
+read; re-opening starts fresh. These three views show an accessible loading or
+failure message if a deferred asset is unavailable. Automated browser
+acceptance verifies asset requests occur on tab entry, preserves the
+existing CLI/CSV report formats and checks delayed file-read cleanup.
