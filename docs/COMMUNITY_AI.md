@@ -103,6 +103,28 @@ charge the local usage budget. Neither offline command accepts
 **--allow-external**. Exit 0 means the local operation succeeded; exit 2
 means refusal or invalid input.
 
+Create a verified encrypted backup of the current profile without manually
+copying unrelated or mismatched files:
+
+    openveyra manage ai backup ollama --to /absolute/private/new-backup --json
+
+Supply a new absolute directory outside the active profile tree, below an
+existing private parent; it must not already exist. For resource-specific
+providers append the same required `--host` before the optional `--json`.
+Stop profile configuration and passphrase changes first. The CLI prompts
+for the current passphrase, copies only the encrypted key and vault to
+private staging, authenticates the exact copied pair and provider binding,
+rechecks the original bytes and writer markers, and atomically publishes
+the new backup directory. Wrong passphrase, corruption, changed source,
+policy refusal, or existing destination fails closed. No active file or
+marker is changed, no provider called and no usage attempt reserved.
+Keep the passphrase separately. This is a point-in-time encrypted copy,
+not protection against power loss or a hostile same-account writer.
+
+With `--json`, the backup emits the same redacted successful BACKUP check
+report described below. Studio displays the command template, never runs it,
+and can review its output after selecting Backup.
+
 For a separately retained backup, keep the original provider subdirectory
 (with its matching encrypted `master.key` and `profile.vault`) in an
 OS-user-controlled private backup root outside the live AI profile tree.

@@ -90,3 +90,10 @@ export function decodeProfileCheck(text:string,selected:unknown,source:unknown){
   throw Error('Invalid profile check');
  return {source,state:'LOCAL_VERIFIED'} as const;
 }
+
+export function profileBackupCommand(id:unknown):string|null{
+ const p=providerChoice(id);
+ if(!p)return null;
+ return 'openveyra manage ai backup '+p.id+' --to NEW_BACKUP_ROOT_ABSOLUTE_PATH'+
+  (p.host?' --host CONFIGURED_DNS_HOST':'')+' --json';
+}

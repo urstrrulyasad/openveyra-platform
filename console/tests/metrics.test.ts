@@ -648,3 +648,10 @@ test('profile check report requires a selected provider and source and only fixe
  for(const bad of [body.replace('{','{"source":"ACTIVE",'),body.replace(':1',':1.0'),body+' '.repeat(MAX_AI_CHECK_BYTES),'{'])
   assert.throws(()=>decodeProfileCheck(bad,'ollama','BACKUP'));
 });
+
+import {profileBackupCommand} from '../src/local-ai.ts';
+test('profile backup command contains only literal provider and local substitution placeholders',()=>{
+ assert.equal(profileBackupCommand('ollama'),'openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json');
+ assert.equal(profileBackupCommand('azure-openai'),'openveyra manage ai backup azure-openai --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --host CONFIGURED_DNS_HOST --json');
+ for(const bad of ['',null,'ollama; echo private','../profile'])assert.equal(profileBackupCommand(bad),null);
+});
