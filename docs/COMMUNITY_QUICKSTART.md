@@ -198,6 +198,10 @@ do not post it publicly without reviewing it.
 
 Unlike the preference-only use/rollback commands, select-installed and
 rollback-installed require a unique match in local discovery metadata.
+These checked preference changes refuse malformed or linked release metadata,
+including conflicting JAVA_VERSION declarations, rather than silently
+choosing the first declaration. Narrow the trusted search root if a different
+installation has damaged metadata; the ordinary inventory remains best-effort.
 Selection records the exact version; rollback restores the previous preference
 as originally specified (exact version or major). A missing or ambiguous rollback destination leaves
 the current and previous preferences intact. A project pin still wins.
