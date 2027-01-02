@@ -205,10 +205,37 @@ stage may be tolerated: the candidate when the exact prior installation is
 confirmed at the prior floor, or the prior package at the committed floor.
 An installed candidate at the prior floor requires both original signed
 payloads and exact candidate installation evidence before explicit restoration.
+It also requires evidence that the prior and candidate embedded H2 engine
+and full ordered migration layout are exactly identical. The previous package
+must not introduce a schema downgrade merely because the service is currently
+stopped. Identical authenticated collector archive digests are sufficient
+for this layout gate. For different collector bytes, retain the prior
+collector JAR before upgrading (copy the package's installed
+bin/openveyra-enterprise.jar into an independent protected location). For
+explicit interrupted candidate recovery only, append:
+
+    --prior-collector /root/ov/previous-collector.jar
+
+Use the original recover-deb arguments including --confirm-offline before
+this option. The retained JAR must be an absolute, canonical, root-controlled
+regular file outside the target installation and match the collector SHA-256
+from the authenticated prior DEB. Its bounded archive layout must match the
+verified installed candidate's H2 engine digest and every numbered migration
+name and digest exactly. Added, removed, changed or renumbered migrations and
+changed H2 engine bytes are refused; physical ZIP entry order is irrelevant.
+No DEB contents are unpacked by this check. Keep the retained JAR and both
+signed package files immutable throughout maintenance. Missing or differing evidence
+leaves the journal and sequence unchanged for independent offline recovery.
+Do not supply this option for exact-prior confirmation, committed confirmation,
+activation or read-only inspection; these paths do not need it.
+
 If that candidate ever started, do not run package-only restoration until an
 administrator has independently established database compatibility or restored
-a suitable authenticated offline backup. Package identity is not proof of
-unchanged H2 contents.
+a suitable authenticated offline backup. Matching embedded H2 layouts are
+not proof of unchanged H2 contents, compatibility with external/custom
+migrations, or absence of application-level data changes.
+The CLI does not open or alter the database and cannot establish that the
+candidate never started.
 The required payload must authenticate;
 a present unsafe path (including a dangling link) or uncertain absence
 is refused. Activation and read-only inspection still require both files.
@@ -298,8 +325,11 @@ retain their names and bytes, starting at V1 without gaps. Only additional
 consecutive versions are accepted. A confirmed layout mismatch after a
 completed signed candidate installation can restore the prior signed package
 without advancing the floor, but only for the known attempted candidate.
-An already intact prior installation is confirmed without dpkg replay. An
-ambiguous package or IO failure leaves the marker for manual review. The
+An already intact prior installation is confirmed without dpkg replay. For
+interrupted candidate restoration (not same-invocation rollback), the prior
+collector evidence must prove identical H2 engine and exact full migration
+layout, as described above. An ambiguous package, schema or IO failure leaves
+the marker for manual review. The
 check does not inspect a live database, validate new SQL semantics, authorize
 schema downgrade or cover custom Flyway locations. Verify a backup and
 test the actual data migration separately before service restart.

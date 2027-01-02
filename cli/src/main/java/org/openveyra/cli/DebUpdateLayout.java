@@ -24,9 +24,30 @@ record DebUpdateLayout(String engine, List<String> migrations) {
                 && migrations.subList(0, prior.migrations.size()).equals(prior.migrations);
     }
 
+    /** No schema evidence, or a differing embedded H2 engine/migration layout. */
+    static final class SchemaUnconfirmed extends SecurityException {
+        SchemaUnconfirmed() { super("Interrupted candidate H2 schema unconfirmed"); }
+    }
+
+    static void requireUnchangedSchema(String priorHash, String candidateHash, Path priorArchive,
+                                       DebUpdateLayout installedCandidate) throws IOException {
+        if (installedCandidate == null || priorHash == null || candidateHash == null
+                || !priorHash.matches("[a-f0-9]{64}") || !candidateHash.matches("[a-f0-9]{64}"))
+            throw new SchemaUnconfirmed();
+        // Authenticated identical collector bytes imply identical H2 layout.
+        if (priorArchive == null && priorHash.equals(candidateHash)) return;
+        if (priorArchive == null) throw new SchemaUnconfirmed();
+        // A different application archive is eligible only when its independently
+        // retained, authenticated collector proves exact equality (not extension).
+        var priorLayout = inspect(priorArchive,priorHash);
+        if (!installedCandidate.equals(priorLayout)) throw new SchemaUnconfirmed();
+    }
+
     /** Null means a determinate layout mismatch. IO errors leave the transaction pending. */
     static DebUpdateLayout inspect(Path archive, String signedHash) throws IOException {
-        if (!signedHash.matches("[a-f0-9]{64}") || Files.size(archive) > 512L * 1024 * 1024) return null;
+        if (signedHash == null || !signedHash.matches("[a-f0-9]{64}")) return null;
+        var original = Files.readAttributes(archive,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if (!original.isRegularFile() || original.size() > 512L * 1024 * 1024) return null;
         try (InputStream stream = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
             if (!signedHash.equals(hash(stream, 512 * 1024 * 1024))) return null;
         }
@@ -61,6 +82,15 @@ record DebUpdateLayout(String engine, List<String> migrations) {
             return null;
         }
         if (engine == null || scripts.isEmpty() || scripts.lastKey() != scripts.size()) return null;
+        // The ZIP parser opens the path separately from the first hash. Do not
+        // authorize using a layout observed across a changed retained file.
+        try (InputStream stream = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
+            if (!signedHash.equals(hash(stream,512 * 1024 * 1024))) return null;
+        }
+        var verified = Files.readAttributes(archive,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if (!verified.isRegularFile() || original.size() != verified.size()
+                || !original.lastModifiedTime().equals(verified.lastModifiedTime())
+                || !java.util.Objects.equals(original.fileKey(),verified.fileKey())) return null;
         return new DebUpdateLayout(engine, List.copyOf(scripts.values()));
     }
 

@@ -21,6 +21,8 @@ import type {UpdateRecoveryReport} from './update-recovery';
  }
  @case('DEB'){
  <p>After confirming no package manager or maintainer scripts are running, use the original root maintenance inputs and a trusted independent maintenance JVM and CLI outside the installation being updated. Never run maintenance from the target installation.</p>
+ <p class="warning">Before upgrading, retain the previous collector JAR and a verified offline database backup outside the installation. Never upload either file to Studio.</p>
+ <p>For an interrupted upgrade with the candidate still installed, different collector bytes require the signed prior collector digest and a matching protected JAR. The separate recovery CLI checks that the H2 engine and every migration match. This does not verify database contents. If the candidate ever ran, stop for independent data compatibility review.</p>
  <p><code>openveyra update inspect-deb MAJOR CANDIDATE_STAGE PREVIOUS_STAGE PUBLIC_KEY KEY_ID STATE_FILE --json</code></p>
  }
  }

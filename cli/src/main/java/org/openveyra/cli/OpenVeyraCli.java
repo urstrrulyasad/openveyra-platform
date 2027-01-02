@@ -105,6 +105,7 @@ public final class OpenVeyraCli {
         out.println("  update verify-pair <candidate-stage> <previous-stage> <public-key> <key-id> <state> [--json]");
         out.println("  update activate-deb|recover-deb <major> <candidate-stage> <previous-stage>");
         out.println("         <public-key> <key-id> <state> --confirm-offline  Linux admin only; changes packages");
+        out.println("         recover-deb only: [--prior-collector <absolute-protected-jar>] for interrupted candidate restoration");
         out.println("  update bundle-status <major> [--json]  Inspect local Windows EXE registration only");
         out.println("  update activate-msi|recover-msi <major> <key-id> --confirm-offline");
         out.println("         Windows admin only; uses the protected local maintenance directory");

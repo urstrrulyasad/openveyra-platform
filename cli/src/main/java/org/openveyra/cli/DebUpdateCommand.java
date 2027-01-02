@@ -18,29 +18,49 @@ import java.util.concurrent.TimeUnit;
 final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInstaller {
     private final String name, major;
     private final SignedPackage next, prior;
+    private final Path priorCollector;
 
     private DebUpdateLayout previousLayout;
     private boolean completedCandidateAttempt;
 
-    private DebUpdateCommand(String major, SignedPackage next, SignedPackage prior) {
+    private DebUpdateCommand(String major, SignedPackage next, SignedPackage prior, Path priorCollector) {
         this.major = major;
         name = "openveyra-" + major;
         this.next = next;
         this.prior = prior;
+        this.priorCollector = priorCollector;
+    }
+
+    static boolean validMutationArguments(String[] args) {
+        boolean withCollector = args.length == 11 && "recover-deb".equals(args[1])
+                && "--prior-collector".equals(args[9]) && !args[10].isBlank() && !args[10].startsWith("--");
+        if ((args.length != 9 && !withCollector) || !"--confirm-offline".equals(args[8])
+                || !args[2].matches("8|11|17|21|25")
+                || !("activate-deb".equals(args[1]) || "recover-deb".equals(args[1]))) return false;
+        if (withCollector) {
+            try {
+                Path archive = Path.of(args[10]);
+                if (!archive.isAbsolute() || !archive.normalize().equals(archive)) return false;
+            } catch (IllegalArgumentException invalid) { return false; }
+        }
+        return true;
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
-        if (args.length != 9 || !"--confirm-offline".equals(args[8]) || !args[2].matches("8|11|17|21|25")
-                || !("activate-deb".equals(args[1]) || "recover-deb".equals(args[1]))
-                || !"Linux".equals(System.getProperty("os.name"))) {
-            err.println("Expected explicit Linux offline package maintenance arguments.");
+        if (!validMutationArguments(args) || !"Linux".equals(System.getProperty("os.name"))) {
+            err.println("Expected explicit Linux offline package maintenance arguments. --prior-collector requires recover-deb and an absolute protected path.");
             return 2;
         }
+        boolean withCollector = args.length == 11;
         // Refuse before querying the package manager or starting any native
         // transaction. The selected package may replace its own runtime/JARs.
+        Path priorCollector;
         try {
-            DebMaintenanceRuntime.requireExternal(args[2], java.util.List.of(
+            priorCollector = withCollector ? Path.of(args[10]) : null;
+            var inputs = new java.util.ArrayList<>(java.util.List.of(
                     Path.of(args[3]), Path.of(args[4]), Path.of(args[5]), Path.of(args[7])));
+            if (priorCollector != null) inputs.add(priorCollector);
+            DebMaintenanceRuntime.requireExternal(args[2], inputs);
         } catch (Exception denied) {
             err.println("DEB maintenance requires a trusted JVM, CLI, classpath, working directory and retained inputs outside the selected JDK installation.");
             return 2;
@@ -55,7 +75,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             Path state = trusted(Path.of(args[7]));
             trusted(state.resolveSibling("." + state.getFileName() + ".lock"));
             var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyPath, 4096));
-            var installer = new DebUpdateCommand(args[2], next, prior);
+            var installer = new DebUpdateCommand(args[2], next, prior, priorCollector);
             var store = new PersistentAntiRollbackStore(state);
             var result = store.installSignedPair(next, prior, key, Clock.systemUTC(), installer, recover);
             if (result == PersistentAntiRollbackStore.Outcome.RESTORED) {
@@ -64,6 +84,12 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             }
             out.println("Signed package verified and committed. Service not started.");
             return 0;
+        } catch (PriorCollectorNotApplicable denied) {
+            err.println("--prior-collector applies only to interrupted candidate restoration. Preserve the journal and review the installed state before retrying.");
+            return 2;
+        } catch (DebUpdateLayout.SchemaUnconfirmed denied) {
+            err.println("Interrupted candidate schema not confirmed compatible with the retained prior layout. Preserve the journal and independently verify offline database recovery before proceeding.");
+            return 2;
         } catch (Exception denied) {
             err.println("Package transaction refused or interrupted. dpkg or its maintainer scripts may still be running; confirm they have finished before recovery. Check stopped service, protected inputs, installed version and pending marker.");
             return 2;
@@ -88,7 +114,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             trusted(state.resolveSibling("." + state.getFileName() + ".pending"));
             var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyPath,4096));
             var store = new PersistentAntiRollbackStore(state);
-            var adapter = new DebUpdateCommand(args[2],next,prior);
+            var adapter = new DebUpdateCommand(args[2],next,prior,null);
             var step = store.inspectNativeRecovery(next,prior,key,Clock.systemUTC(),adapter::inspectRecovery);
             if (args.length == 9) out.println("{\"jdkMajor\":" + args[2] + ",\"nextAction\":\"" + step
                     + "\",\"activationPerformed\":false}");
@@ -242,6 +268,10 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     }
 
     private DebUpdateLayout installed(SignedPackage item) throws IOException {
+        return installed(item,collectorHash(item));
+    }
+
+    private DebUpdateLayout installed(SignedPackage item, String signedCollectorHash) throws IOException {
         String status = installedStatus();
         if (!status.equals("install ok installed|amd64|" + item.manifest().versionLabel())
                 || !output("/usr/bin/dpkg", "--verify", name).isEmpty()) return null;
@@ -257,7 +287,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
                 && Files.isExecutable(trusted(base.resolve("app-jdk/bin/java")))
                 && Files.isExecutable(trusted(compiler)) && Files.size(compiler) > 0
                 && Files.isExecutable(trusted(base.resolve("mgmt-runtime/bin/java"))))) return null;
-        return DebUpdateLayout.inspect(trusted(base.resolve("bin/openveyra-enterprise.jar")), collectorHash(item));
+        return DebUpdateLayout.inspect(trusted(base.resolve("bin/openveyra-enterprise.jar")), signedCollectorHash);
     }
 
     @Override public void preflight() throws IOException {
@@ -309,6 +339,13 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
 
     record RestorationDecision(RestorationObservation observation, String status) {}
 
+    private static final class PriorCollectorNotApplicable extends SecurityException {}
+
+    static void requirePriorCollectorApplicable(Path priorCollector, RestorationObservation observation) {
+        if (priorCollector != null && observation != RestorationObservation.VERIFIED_CANDIDATE)
+            throw new PriorCollectorNotApplicable();
+    }
+
     interface Restoration {
         void requireOffline() throws IOException;
         void checkPrior() throws IOException;
@@ -347,6 +384,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         boolean priorInstalled() throws IOException;
         void authenticateCandidate() throws IOException;
         boolean candidateInstalled() throws IOException;
+        void requireCandidateSchemaCompatible() throws IOException;
     }
 
     static RestorationDecision observeRestoration(String priorVersion, String candidateVersion,
@@ -369,6 +407,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         // identity and archive. A missing/untrusted candidate is not evidence.
         evidence.authenticateCandidate();
         if (!evidence.candidateInstalled()) return new RestorationDecision(RestorationObservation.UNKNOWN,status);
+        evidence.requireCandidateSchemaCompatible();
         evidence.authenticateCandidate();
         return new RestorationDecision(RestorationObservation.VERIFIED_CANDIDATE,status);
     }
@@ -389,23 +428,38 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
                     throw new SecurityException("Missing prior package collector digest");
             }
             public RestorationDecision observe() throws IOException {
-                return observeRestoration(prior.manifest().versionLabel(),next.manifest().versionLabel(),
+                var result = observeRestoration(prior.manifest().versionLabel(),next.manifest().versionLabel(),
                         completedCandidateAttempt,new RestorationEvidence() {
                     public String installedStatus() throws IOException { return DebUpdateCommand.this.installedStatus(); }
                     public boolean priorInstalled() throws IOException { return installed(prior) != null; }
                     public void authenticateCandidate() throws IOException { candidateCheck.verify(); }
+                    private DebUpdateLayout candidateLayout;
+                    private String candidateHash;
                     public boolean candidateInstalled() throws IOException {
                         checkPackage(next);
                         requireVersionOrder();
-                        return installed(next) != null;
+                        candidateHash = collectorHash(next);
+                        candidateLayout = installed(next,candidateHash);
+                        return candidateLayout != null;
+                    }
+                    public void requireCandidateSchemaCompatible() throws IOException {
+                        // Both package control digests are covered by the locked
+                        // signed-pair check. A separately retained prior JAR is
+                        // optional only when its bytes must match the candidate.
+                        String priorHash = collectorHash(prior);
+                        Path archive = priorCollector == null ? null : trusted(priorCollector);
+                        DebUpdateLayout.requireUnchangedSchema(priorHash,candidateHash,archive,candidateLayout);
                     }
                 });
+                requirePriorCollectorApplicable(priorCollector,result.observation());
+                return result;
             }
             public String installedStatus() throws IOException { return DebUpdateCommand.this.installedStatus(); }
             public boolean reinstallPrior(String expectedStatus) throws IOException { return install(prior,expectedStatus); }
         });
     }
     @Override public boolean committedVersionPresent() throws IOException {
+        requirePriorCollectorApplicable(priorCollector,null);
         boolean verified = installed(next) != null;
         LinuxServiceState.requireOffline(major);
         return verified;
