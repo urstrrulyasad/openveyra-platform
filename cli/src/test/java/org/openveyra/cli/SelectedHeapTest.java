@@ -35,6 +35,73 @@ class SelectedHeapTest {
         }
     }
 
+    @Test void invalidReceivedTimeNeverPromptsOrFallsBackToLatest() {
+        for (String value : List.of("0","01","-1","1.2","1","not-a-time","9999999999999999",
+                "10000000000000000",Long.toString(System.currentTimeMillis() + 60000L))) {
+            String[] args = {"diagnose","--isolated-heap","--instance",ID,"--port","8080","--received-at",value};
+            Class<? extends Exception> expected = value.matches("[1-9][0-9]{0,15}")
+                    ? IOException.class : IllegalArgumentException.class;
+            assertThrows(expected, () -> HeapDiagnosticCommand.sample(args, () -> fail("No credential needed")));
+        }
+    }
+
+    private String row(String id, long received, int maximum) {
+        String item = entry(id,received,maximum);
+        return item.substring("{\"latest\":".length(),item.length()-1);
+    }
+
+    private static String retained(String latest, String... rows) {
+        return "{\"latest\":" + latest + ",\"history\":[" + String.join(",",rows) + "]}";
+    }
+
+    @Test void selectOnlyTheRequestedRetainedMeasurementAfterRefresh() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0),0);
+        var response = new AtomicReference<>("");
+        server.createContext("/api/v1/instances", exchange -> {
+            try (exchange) {
+                if (!("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(401,-1);
+                    return;
+                }
+                byte[] bytes = ("{\"instances\":[" + response.get() + "]}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200,bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            long wanted = System.currentTimeMillis() - 5000;
+            String old = row(ID, wanted, 100), current = row(ID,wanted+4000,200);
+            String wrong = row(UUID.randomUUID().toString(),wanted,300);
+            String instance = retained(current,old,current);
+            String request = "diagnose --isolated-heap --instance " + ID + " --port " + server.getAddress().getPort();
+            String[] pinned = (request + " --received-at " + wanted + " --json").split(" ");
+            response.set(retained(wrong,wrong) + "," + instance);
+            char[] token = TOKEN.toCharArray();
+            assertEquals(new HeapDiagnosticCommand.Sample(80,100,wanted),HeapDiagnosticCommand.sample(pinned,()->token));
+            assertArrayEquals(new char[token.length], token);
+            assertEquals(new HeapDiagnosticCommand.Sample(80,200,wanted+4000),
+                    HeapDiagnosticCommand.sample(request.split(" "),()->TOKEN.toCharArray()));
+            response.set(retained(old,old));
+            assertEquals(wanted, HeapDiagnosticCommand.sample(pinned,()->TOKEN.toCharArray()).receivedAt().longValue());
+
+            String[] history = new String[61];
+            for (int i = 0; i < history.length; i++) history[i] = row(ID, wanted-60+i, 100);
+            response.set(retained(old, java.util.Arrays.copyOfRange(history,1,61)));
+            assertEquals(100, HeapDiagnosticCommand.sample(pinned,()->TOKEN.toCharArray()).maximum());
+
+            for (var invalid : List.of(retained(old, history), retained(current,current), retained(current,wrong,current),
+                    retained(current,old,row(ID,wanted,150),current),retained(current,old),retained(current),
+                    retained(current,row(ID,wanted,-1),current),retained(current,row(ID,wanted,79),current),
+                    entry(ID,wanted,100),instance + "," + instance,retained(wrong,old,wrong))) {
+                response.set(invalid);
+                char[] secret = TOKEN.toCharArray();
+                assertThrows(IOException.class, () -> HeapDiagnosticCommand.sample(pinned,()->secret));
+                assertArrayEquals(new char[secret.length], secret);
+            }
+        } finally { server.stop(0); }
+    }
+
     @Test void selectOneAuthenticatedSampleWithoutFallbackOrWorkerCredentials() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         var body = new AtomicReference<>("");

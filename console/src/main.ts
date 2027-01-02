@@ -19,6 +19,7 @@ import {decodeArchiveReport,MAX_SCAN_REPORT_BYTES} from './archive-report';
 import type {ArchiveReport} from './archive-report';
 
 import {compareFleet,lenses} from './observe';
+import {HeapHandoffPanel} from './heap-handoff-panel';
 import type {Lens} from './observe';
 
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
@@ -33,7 +34,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview,HeapHandoffPanel],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -129,6 +130,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <div class="section-head"><h3>Heap utilization</h3><strong>{{heapLabel(vm)}}</strong></div>
  @if(heapPct(vm.latest)!==null){<progress max="100" [value]="heapPct(vm.latest) ?? 0" aria-label="Heap utilization"></progress>}
  <dl><div><dt>Heap used</dt><dd>{{mib(vm.latest.heapUsedBytes)}}</dd></div><div><dt>Heap maximum</dt><dd>{{mib(vm.latest.heapMaxBytes)}}</dd></div><div><dt>GC collections</dt><dd>{{vm.latest.gcCollections}}</dd></div><div><dt>GC time (ms)</dt><dd>{{vm.latest.gcCollectionTimeMs}}</dd></div></dl>
+ <ov-heap-handoff [fleet]="fleet()" [selectedId]="selectedId()" [unavailable]="!!error()"/>
  <h3>Memory pools</h3>
  @if(hasMemoryMetrics(vm.latest)){
  <div class="scroll" tabindex="0" role="region" aria-label="Memory pool metrics"><table><caption>Current JVM memory usage; unavailable values are not treated as zero</caption>

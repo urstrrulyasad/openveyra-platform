@@ -26,11 +26,17 @@ final class HeapDiagnosticCommand {
         if (count < 2 || !"--isolated-heap".equals(args[1])) throw new IllegalArgumentException();
         if (count == 4 && args[2].matches("0|[1-9][0-9]{0,15}") && args[3].matches("[1-9][0-9]{0,15}"))
             return new Sample(Long.parseLong(args[2]), Long.parseLong(args[3]), null);
-        if (count == 6 && "--instance".equals(args[2]) && "--port".equals(args[4])
+        if ((count == 6 || count == 8) && "--instance".equals(args[2]) && "--port".equals(args[4])
                 && args[5].matches("[1-9][0-9]{0,4}")) {
-            var latest = ObservedJvm.read(args[3], Integer.parseInt(args[5]), prompt);
-            if (latest.max() < 1) throw new IOException("Heap limit unavailable");
-            return new Sample(latest.used(), latest.max(), latest.receivedAt());
+            Long requested = null;
+            if (count == 8) {
+                if (!"--received-at".equals(args[6]) || !args[7].matches("[1-9][0-9]{0,15}"))
+                    throw new IllegalArgumentException();
+                requested = Long.parseLong(args[7]);
+            }
+            var selected = ObservedJvm.read(args[3], Integer.parseInt(args[5]), requested, prompt);
+            if (selected.max() < 1) throw new IOException("Heap limit unavailable");
+            return new Sample(selected.used(), selected.max(), selected.receivedAt());
         }
         throw new IllegalArgumentException();
     }

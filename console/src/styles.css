@@ -59,3 +59,5 @@ select{font:inherit;max-width:100%;min-width:0;color:#dce6ed;background:#0e1b24;
 .local-ai-review dl,.update-recovery dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 .local-ai-review input[type=file],.update-recovery input{min-width:0;max-width:100%}
 .update-recovery li{line-height:1.55;margin:8px 0}
+
+.heap-command{padding:12px;border:1px solid #526675;background:#0e1b24;border-radius:6px;margin:12px 0;overflow-wrap:anywhere;user-select:text}

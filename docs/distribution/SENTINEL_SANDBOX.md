@@ -83,6 +83,26 @@ no more than 15 minutes old, consistent counters and a known positive heap
 limit. It never selects a different JVM, the CLI process or a guessed limit.
 This is a retained measurement, not a fresh sample or a JVM attach operation.
 
+**Keep the measurement you saw in Studio.** On a trusted local collector
+opened as HTTP on 127.0.0.1 with an explicit port, select a JVM on the Fleet
+tab and choose **Prepare heap command**. Studio displays a command, never
+runs it. Use the installed launcher in a separate terminal on that machine
+(for example, openveyra-21 on Debian). Verify the collector identity and port
+before entering the read token at the hidden terminal prompt.
+
+    openveyra diagnose --isolated-heap --instance INSTANCE_UUID --port 18021 --received-at EPOCH_MS --json
+
+The timestamp selects the collector's receipt time, not the JVM clock.
+The UUID and time can appear in shell history. The CLI fetches the
+authenticated snapshot again, requiring one matching instance and one
+matching history row, at most 60 rows, and a consistent latest row.
+A missing, expired, ambiguous or malformed selection fails without switching
+to the latest sample. The rolling history may evict a sample before the
+15-minute limit. Select a fresh sample if that happens. Without the
+optional --received-at argument, the instance command still selects the
+latest sample. A receipt time is a selector, not a signed identity or proof
+of the telemetry's origin.
+
 Only the two byte counters enter the confined calculation. Neither the
 collector token, UUID nor snapshot is a worker argument. A successful
 selected-sample JSON result uses source tenant-telemetry and includes
