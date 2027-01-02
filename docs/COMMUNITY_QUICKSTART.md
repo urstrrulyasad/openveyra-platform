@@ -59,6 +59,14 @@ from a trusted package rather than copying a binary from another JDK.
 Windows Studio management still requires the bundled Java runtime and UI,
 not the compiler. You can stop a managed instance before the repair.
 
+If **studioBundled** is true but **studioAssetsReady** is false, the index
+is present but its startup files failed a layout check. With both runtimes
+healthy, doctor reports **STUDIO_ASSETS_INCOMPLETE** (exit 2) and status
+shows the same reason. Repair using a trusted package. This checks the
+generated page's main script, styles and direct module preloads for nonempty
+files in the same bundle. It does not verify signatures, load lazy routes,
+start a service or contact a browser.
+
 ## Optional monitoring and local Studio
 
 Windows users open **OpenVeyra JDK 21 Studio** from Start. It starts a private
