@@ -54,6 +54,23 @@ try{
  assert.equal(await command.count(),0);
  const heapRequests=[];const logHeap=req=>heapRequests.push(req.url());page.on('request',logHeap);
  await prepareHeap.click();await heapPanel.getByText(expected,{exact:true}).waitFor();
+ const schedulePanel=page.locator('ov-schedule-maintenance'),prepareSchedule=schedulePanel.getByRole('button',{name:'Prepare schedule handoff'});
+ const scheduleRows=schedulePanel.locator('ol li code'),oldScheduleId='00000000-0000-0000-0000-000000000099';
+ const fillSchedule=async()=>{
+  await schedulePanel.getByLabel('Existing schedule name').fill('my-watch');
+  await schedulePanel.getByLabel('Expected previous instance UUID').fill(oldScheduleId);
+ };
+ assert(await prepareSchedule.isDisabled());
+ await fillSchedule();
+ await schedulePanel.getByLabel('Existing schedule name').fill('bad;name');assert(await prepareSchedule.isDisabled());
+ await fillSchedule();await schedulePanel.getByLabel('Expected previous instance UUID').fill(id);assert(await prepareSchedule.isDisabled());
+ await fillSchedule();await prepareSchedule.click();
+ await scheduleRows.first().waitFor();
+ const expectedSchedule=['pause my-watch','list','rebind my-watch '+oldScheduleId+' '+id,'list','resume my-watch'].map(v=>'openveyra manage flow '+v);
+ assert.deepEqual(await scheduleRows.allTextContents(),expectedSchedule);
+ await schedulePanel.getByLabel('Existing schedule name').fill('another');await scheduleRows.first().waitFor({state:'detached'});
+ await fillSchedule();await prepareSchedule.click();await scheduleRows.first().waitFor();
+
  assert.equal(await command.textContent(),expected);
  assert.equal(await command.textContent().then(v=>v.includes(read)),false);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
@@ -78,15 +95,21 @@ try{
   }));
  };
  await reloadHeap();assert.equal(await command.textContent(),expected,'refresh pins the existing sample');
+ assert.deepEqual(await scheduleRows.allTextContents(),expectedSchedule);
  await page.getByRole('tab',{name:'Observe',exact:true}).click();await heapPanel.waitFor({state:'detached'});
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();assert.equal(await command.count(),0);
+ assert.equal(await schedulePanel.getByLabel('Existing schedule name').inputValue(),'');assert.equal(await scheduleRows.count(),0);
+ await fillSchedule();await prepareSchedule.click();await scheduleRows.first().waitFor();
  await prepareHeap.click();await command.waitFor();
  responseStatus=503;await reloadHeap();await command.waitFor({state:'detached'});assert(await prepareHeap.isDisabled());
+ await scheduleRows.first().waitFor({state:'detached'});assert(await prepareSchedule.isDisabled());
  responseStatus=200;
  const secondId='00000000-0000-0000-0000-000000000002',secondSample={...picked,instanceId:secondId,receivedAtEpochMs:Date.now()};
  response={instances:[original,{latest:secondSample,history:[secondSample]}]};
  await reloadHeap();await prepareHeap.click();await command.waitFor();
+ await prepareSchedule.click();await scheduleRows.first().waitFor();
  await page.getByRole('button',{name:new RegExp(secondId)}).click();await command.waitFor({state:'detached'});
+ await scheduleRows.first().waitFor({state:'detached'});
  await page.getByRole('button',{name:new RegExp(id)}).click();
  await prepareHeap.click();await command.waitFor();
  response={instances:[{latest:{...picked,receivedAtEpochMs:Date.now()},history:[]}]};response.instances[0].history=[response.instances[0].latest];
@@ -95,10 +118,14 @@ try{
  response={instances:[{latest:stale,history:[stale]}]};await reloadHeap();assert(await prepareHeap.isDisabled());
  const expiring={...picked,receivedAtEpochMs:Date.now()-15*60*1000+5000};
  response={instances:[{latest:expiring,history:[expiring]}]};await reloadHeap();await prepareHeap.click();await command.waitFor();
+ await prepareSchedule.click();await scheduleRows.first().waitFor();
  await command.waitFor({state:'detached',timeout:10000});assert(await prepareHeap.isDisabled(),'command expires even while refresh is paused');
+ await scheduleRows.first().waitFor({state:'detached'});assert(await prepareSchedule.isDisabled());
  await page.unroute(instanceUrl);await reloadHeap();await prepareHeap.click();await command.waitFor();
+ await prepareSchedule.click();await scheduleRows.first().waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await heapPanel.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();await prepareHeap.waitFor();assert.equal(await command.count(),0);
+ assert.equal(await schedulePanel.getByLabel('Existing schedule name').inputValue(),'');assert.equal(await scheduleRows.count(),0);
  // The same live samples drive every Observe lens; no extra instance requests.
  await page.getByRole('tab',{name:'Observe',exact:true}).click();
  await page.getByRole('cell',{name:'15.00%',exact:true}).waitFor();
