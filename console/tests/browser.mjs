@@ -293,7 +293,7 @@ try{
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
- assert.equal(await localAi.locator('input[type=file]').count(),2);
+ assert.equal(await localAi.locator('input[type=file]').count(),3);
  await profilePicker.selectOption('ollama');
  await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();
  const statusFile=localAi.getByLabel('Profile status JSON (up to 1 KiB)');
@@ -314,6 +314,42 @@ try{
  await profilePicker.selectOption('ollama');
  await loadStatus();
  await statusAdvice.waitFor();
+ const sourcePicker=localAi.getByLabel('Profile check source');
+ const profileReportCommand=localAi.getByRole('region',{name:'Profile report command'});
+ await profileReportCommand.getByText('openveyra manage ai check ollama --json',{exact:true}).waitFor();
+ await sourcePicker.selectOption('BACKUP');
+ await profileReportCommand.getByText('openveyra manage ai check ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ const checkFile=localAi.getByLabel('Profile check JSON (up to 1 KiB)');
+ const checkReport=localAi.getByText('Ollama · Backup local verification reported',{exact:true});
+ const checkBody=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source:'BACKUP',state:'LOCAL_VERIFIED'});
+ const loadCheck=(body=checkBody)=>checkFile.setInputFiles({name:'offline-check.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await loadCheck();
+ await checkReport.waitFor();
+ assert.equal(await checkFile.inputValue(),'');
+ await loadCheck(checkBody.replace('BACKUP','ACTIVE'));
+ await localAi.getByText(/Profile check refused/).waitFor();
+ assert.equal(await checkReport.count(),0);
+ await loadCheck();
+ await checkReport.waitFor();
+ await sourcePicker.selectOption('ACTIVE');
+ await checkReport.waitFor({state:'detached'});
+ await sourcePicker.selectOption('BACKUP');
+ // Delayed report reading must not survive a change of scope.
+ await checkFile.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-check.json');
+  const bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },checkBody);
+ await localAi.getByText(/Reading profile check/).waitFor();
+ await sourcePicker.selectOption('ACTIVE');
+ await checkFile.evaluate(async input=>{input.finishRead();delete input.finishRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await checkReport.count(),0);
+ assert.equal(await localAi.getByText(/Profile check refused/).count(),0);
+ await sourcePicker.selectOption('BACKUP');
+ await loadCheck();
+ await checkReport.waitFor();
  const aiFile=localAi.getByLabel('AI usage JSON (up to 1 KiB)');
  const aiSummary=localAi.getByRole('heading',{name:'Daily attempts · 2027-01-02 UTC'});
  const aiUsageBody=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-usage',utcDate:'2027-01-02',
@@ -357,6 +393,7 @@ try{
  await offline.waitFor({state:'detached'});
  await aiSummary.waitFor({state:'detached'});
  await statusAdvice.waitFor({state:'detached'});
+ await checkReport.waitFor({state:'detached'});
  await loadAiUsage();
  await aiSummary.waitFor();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
@@ -370,7 +407,7 @@ try{
  assert.equal(await aiSummary.count(),0);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();

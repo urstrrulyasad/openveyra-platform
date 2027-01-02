@@ -120,6 +120,19 @@ interrupted marker is untouched. No restore, changes, network call,
 or freshness/availability guarantee is provided. Use a stable backup
 with no concurrent writer.
 
+Append `--json` after all other check options for a redacted success report.
+It contains only schema version, kind, catalog provider, source
+(`ACTIVE` or `BACKUP`) and `LOCAL_VERIFIED` state. A refusal emits no
+JSON report. In Studio's AI Providers tab, select the provider and source
+to see the command template. Run it in an interactive terminal, substituting
+the backup path and resource host locally only. After exit 0, save the JSON
+output to a file and choose that file in Studio. Do not select vault or key
+files. Studio accepts only a matching provider and source, rejects extra
+fields, and clears its in-memory report when selection changes or disconnects.
+The report is unauthenticated, not proof of current profile health or the
+identity/freshness of a backup; it never grants permission to call a provider
+or restore a profile.
+
 Banking Mode permits offline signal review and local-provider checks only.
 The AI kill switch refuses both commands. Studio → AI Providers can display
 these commands using fixed selections, never run them. The collector's

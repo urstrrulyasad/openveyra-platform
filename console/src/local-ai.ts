@@ -69,3 +69,24 @@ export function decodeProfileStatus(text:string,selected:unknown){
  const state=data.state as ProfileState;
  return {state,advice:profileAdvice[state]};
 }
+
+export const MAX_AI_CHECK_BYTES=1024;
+export type CheckSource='ACTIVE'|'BACKUP';
+export function profileReportCommand(id:unknown,source:unknown):string|null{
+ const p=providerChoice(id);
+ if(!p||(source!=='ACTIVE'&&source!=='BACKUP'))return null;
+ // Intentionally invalid relative placeholder; substitute a real absolute path in the local terminal only.
+ return 'openveyra manage ai check '+p.id+(source==='BACKUP'?' --backup-root BACKUP_ROOT_ABSOLUTE_PATH':'')+
+  (p.host?' --host CONFIGURED_DNS_HOST':'')+' --json';
+}
+export function decodeProfileCheck(text:string,selected:unknown,source:unknown){
+ const provider=providerChoice(selected);
+ if(!provider||(source!=='ACTIVE'&&source!=='BACKUP')||
+    new TextEncoder().encode(text).length>MAX_AI_CHECK_BYTES||text.includes('\\')||
+    text.split(':').length!==6||!/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))throw Error('Invalid profile check');
+ const data=JSON.parse(text);
+ if(!data||Object.keys(data).length!==5||data.schemaVersion!==1||data.kind!=='openveyra-ai-check'||
+    data.provider!==provider.id||data.source!==source||data.state!=='LOCAL_VERIFIED')
+  throw Error('Invalid profile check');
+ return {source,state:'LOCAL_VERIFIED'} as const;
+}

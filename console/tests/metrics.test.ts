@@ -630,3 +630,21 @@ test('profile status binds to a known provider and discards all file guidance',(
   assert.throws(()=>decodeProfileStatus(bad,'ollama'));
  }
 });
+
+import {profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES} from '../src/local-ai.ts';
+test('profile check report requires a selected provider and source and only fixed success data',()=>{
+ const sample={schemaVersion:1,kind:'openveyra-ai-check',provider:'ollama',source:'BACKUP',state:'LOCAL_VERIFIED'};
+ const body=JSON.stringify(sample);
+ assert.deepEqual(decodeProfileCheck(body,'ollama','BACKUP'),{source:'BACKUP',state:'LOCAL_VERIFIED'});
+ assert.deepEqual(decodeProfileCheck(JSON.stringify({...sample,source:'ACTIVE'}),'ollama','ACTIVE'),{source:'ACTIVE',state:'LOCAL_VERIFIED'});
+ assert.equal(profileReportCommand('ollama','ACTIVE'),'openveyra manage ai check ollama --json');
+ assert.equal(profileReportCommand('azure-openai','BACKUP'),'openveyra manage ai check azure-openai --backup-root BACKUP_ROOT_ABSOLUTE_PATH --host CONFIGURED_DNS_HOST --json');
+ for(const bad of ['','openai; ls',null])assert.equal(profileReportCommand(bad,'BACKUP'),null);
+ assert.equal(profileReportCommand('ollama','backup path'),null);
+ assert.throws(()=>decodeProfileCheck(body,'openai','BACKUP'));
+ assert.throws(()=>decodeProfileCheck(body,'ollama','ACTIVE'));
+ for(const patch of [{state:'FAILED'},{path:'/private/backup'},{host:'private'},{provider:'other'},{kind:'other'},{source:'other'}])
+  assert.throws(()=>decodeProfileCheck(JSON.stringify({...sample,...patch}),'ollama','BACKUP'));
+ for(const bad of [body.replace('{','{"source":"ACTIVE",'),body.replace(':1',':1.0'),body+' '.repeat(MAX_AI_CHECK_BYTES),'{'])
+  assert.throws(()=>decodeProfileCheck(bad,'ollama','BACKUP'));
+});
