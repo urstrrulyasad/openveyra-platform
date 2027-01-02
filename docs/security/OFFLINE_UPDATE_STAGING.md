@@ -152,7 +152,12 @@ uncertain during a transaction, automatic repair is withheld. Preserve the
 pending marker, resolve service state and use the recovery procedure below.
 
 The protected lock covers both payload checks, package identity and current
-installation checks, replacement, verification and floor commit. The retained
+installation checks, replacement, verification and floor commit. New direct
+native transactions record a NATIVE_V2 journal binding both canonical signed
+statements (including version labels, payload digests and expiry) and the
+independently provisioned verification key fingerprint. A different key
+with the same identifier or a re-signed changed statement cannot resume
+the interrupted transaction. The retained
 signed package pair is authenticated again after preflight and before a
 successful commit. Recovery rechecks only the required prior or committed
 candidate package after its installed-state check, and confirms the original
@@ -185,6 +190,13 @@ package at the committed floor. The required payload must authenticate;
 a present unsafe path (including a dangling link) or uncertain absence
 is refused. Activation and read-only inspection still require both files.
 An expired or revoked recovery key needs independent operator intervention.
+A legacy three-line native journal predates exact statement/key binding and
+is not eligible for inspection or recovery with this CLI version. Preserve
+its bytes, state, lock and original signed packages and key. A qualified
+administrator should independently verify the original evidence and use the
+trusted maintenance CLI version that created the journal, if available.
+Never replace the marker, initialize new state, or downgrade the installed
+package to make the journal compatible; otherwise stop for manual review.
 Never use this to reset the floor. Recovery is not protection from disk
 failure or a hostile root user.
 
@@ -272,6 +284,10 @@ marker), **not** proof of a healthy installation. Exit 2 requires attention:
   before confirmation. Neither direct MSI nor Debian recovery applies.
 - BUNDLE_COMMITTED: the Windows EXE sequence was advanced. Confirm only
   the exact new candidate to finish cleanup; do not downgrade.
+- LEGACY_NATIVE: a legacy three-line direct package journal matches the
+  protected floor but lacks exact signed-statement and verification-key
+  binding. This version refuses inspection or recovery. Preserve all evidence
+  and use the matching trusted maintenance CLI only after independent review.
 - MANUAL_REVIEW: marker data is unsafe, inconsistent, malformed or the key
   was revoked. Preserve operator state and investigate before proceeding.
 - An invalid or missing protected state or lock can prevent the report

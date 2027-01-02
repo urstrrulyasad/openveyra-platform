@@ -131,7 +131,7 @@ public final class PersistentAntiRollbackStore {
                     || !prior.keyId().equals(next.keyId()))
                 throw new SecurityException("Invalid signed upgrade pair");
             Path pending = pendingFile();
-            byte[] intent = nativeIntent(prior, next);
+            byte[] intent = signedIntent(prior, next, key, "NATIVE_V2");
             if (recover) {
                 if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending, 4096), intent))
                     throw new SecurityException("Different interrupted update");
@@ -186,10 +186,15 @@ public final class PersistentAntiRollbackStore {
         });
     }
 
-    private static byte[] nativeIntent(UpdateVerifier.Manifest prior, UpdateVerifier.Manifest next) {
-        return (prior.versionSequence() + ":" + prior.payloadSha256() + "\n"
-                + next.versionSequence() + ":" + next.payloadSha256() + "\n"
-                + next.keyId() + "\n").getBytes(StandardCharsets.US_ASCII);
+    // Both protocols bind the exact canonical signed statements and the
+    // independently provisioned verification key. The protocol tag separates
+    // native package transactions from operator-managed EXE maintenance.
+    private static byte[] signedIntent(UpdateVerifier.Manifest prior, UpdateVerifier.Manifest next,
+                                       PublicKey key, String protocol) {
+        return (prior.versionSequence() + ":" + fingerprint(prior.canonicalBytes()) + "\n"
+                + next.versionSequence() + ":" + fingerprint(next.canonicalBytes()) + "\n"
+                + next.keyId() + "\n" + protocol + ":" + fingerprint(key.getEncoded()) + "\n")
+                .getBytes(StandardCharsets.US_ASCII);
     }
 
     public enum NativeRecoveryStep { CONFIRM_PREVIOUS, REINSTALL_PREVIOUS, CONFIRM_COMMITTED }
@@ -212,7 +217,7 @@ public final class PersistentAntiRollbackStore {
             if (current.sequence() == prior.versionSequence()) phase = RecoveryPhase.RESTORE_PREVIOUS;
             else if (current.sequence() == next.versionSequence()) phase = RecoveryPhase.CHECK_COMMITTED;
             else throw new SecurityException("Unexpected installed sequence");
-            byte[] intent = nativeIntent(prior,next);
+            byte[] intent = signedIntent(prior, next, key, "NATIVE_V2");
             Path pending = pendingFile();
             requireIntent(pending,intent);
             requireSigned(previous,key,current.revokedKeys(),clock);
@@ -271,12 +276,7 @@ public final class PersistentAntiRollbackStore {
                 throw new SecurityException("Unresolved transaction");
             requireSigned(previous, key, current.revokedKeys(), clock);
             requireSigned(candidate, key, current.revokedKeys(), clock);
-            // Disjoint from installSignedPair's journal. Bind the exact signed
-            // statements (including expiry), not just their sequence numbers.
-            byte[] intent = (prior.versionSequence() + ":" + fingerprint(prior.canonicalBytes()) + "\n"
-                    + next.versionSequence() + ":" + fingerprint(next.canonicalBytes()) + "\n"
-                    + next.keyId() + "\nBURN_V1:" + fingerprint(key.getEncoded()) + "\n")
-                    .getBytes(StandardCharsets.US_ASCII);
+            byte[] intent = signedIntent(prior, next, key, "BURN_V1");
             if (!starting) requireIntent(pending,intent);
             BundleStep result = check.inspect();
             if (result == null || starting != (result == BundleStep.PREPARE)
@@ -324,7 +324,7 @@ public final class PersistentAntiRollbackStore {
         return locked(current -> !Files.notExists(pendingFile(), NOFOLLOW));
     }
 
-    public enum RecoveryPhase { CLEAR, RESTORE_PREVIOUS, CHECK_COMMITTED, BUNDLE_PENDING, BUNDLE_COMMITTED, MANUAL_REVIEW }
+    public enum RecoveryPhase { CLEAR, RESTORE_PREVIOUS, CHECK_COMMITTED, BUNDLE_PENDING, BUNDLE_COMMITTED, LEGACY_NATIVE, MANUAL_REVIEW }
     public record RecoveryStatus(long installedSequence, RecoveryPhase phase) {}
 
     /** Only report what the protected state implies. Never trust journal contents as authorization. */
@@ -337,13 +337,16 @@ public final class PersistentAntiRollbackStore {
                 String[] lines = new String(FileVaultStore.readPrivateBounded(marker, 4096),
                         StandardCharsets.US_ASCII).split("\n", -1);
                 boolean bundle = lines.length == 5 && lines[4].isEmpty() && lines[3].matches("BURN_V1:[0-9a-f]{64}");
-                boolean nativePair = lines.length == 4 && lines[3].isEmpty();
-                if ((nativePair || bundle) && validKey(lines[2])
+                boolean nativePair = lines.length == 5 && lines[4].isEmpty() && lines[3].matches("NATIVE_V2:[0-9a-f]{64}");
+                boolean legacyNative = lines.length == 4 && lines[3].isEmpty();
+                if ((nativePair || bundle || legacyNative) && validKey(lines[2])
                         && !current.revokedKeys().contains(lines[2])
                         && lines[0].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")
                         && lines[1].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")) {
                     long old = Long.parseLong(lines[0].substring(0, lines[0].indexOf(':')));
                     long next = Long.parseLong(lines[1].substring(0, lines[1].indexOf(':')));
+                    if (legacyNative && old < next && (current.sequence() == old || current.sequence() == next))
+                        return new RecoveryStatus(current.sequence(), RecoveryPhase.LEGACY_NATIVE);
                     if (old < next && current.sequence() == old)
                         return new RecoveryStatus(current.sequence(), bundle ? RecoveryPhase.BUNDLE_PENDING : RecoveryPhase.RESTORE_PREVIOUS);
                     if (old < next && current.sequence() == next)

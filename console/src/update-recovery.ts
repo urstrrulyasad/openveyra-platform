@@ -1,6 +1,6 @@
 /** A report is an untrusted local snapshot, never authorization or proof of installed package health. */
 export const MAX_RECOVERY_REPORT_BYTES=1024;
-export const recoveryPhases=['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','MANUAL_REVIEW'] as const;
+export const recoveryPhases=['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','LEGACY_NATIVE','MANUAL_REVIEW'] as const;
 export type RecoveryPhase=typeof recoveryPhases[number];
 export interface UpdateRecoveryReport{
  installedSequence:string; // Java long is wider than JS's safe integer range; keep the exact decimal.
@@ -41,6 +41,8 @@ export const recoveryGuidance:Record<RecoveryPhase,{title:string;description:str
   steps:['Preserve the state, lock, pending marker and signed inventories, and ensure that installer activity and pending OS restarts are resolved before assessment.',
    'A qualified local administrator may use the documented confirm-bundle operation to recheck only the exact installed candidate against the original signed inventories. This confirmation does not run an installer, uninstall or downgrade.',
    'Do not attempt to restore a prior version or lower the committed floor. Direct MSI recovery (recover-msi) does not apply to EXE bundles. Missing, mismatched or uncertain evidence requires manual review.']},
+ LEGACY_NATIVE:{title:'Legacy native journal requires review',description:'The marker predates exact signed-statement and verification-key binding. This CLI version cannot inspect or recover the transaction.',
+  steps:['Preserve the original signed packages, trusted key, protected state, lock and marker. A qualified administrator should independently verify the original evidence and use the trusted maintenance CLI version that recorded the transaction, if available.','Do not replace the journal, reset state, downgrade the installed package or retry an installer to bypass the refusal. If the original maintenance version or evidence is unavailable, stop for manual review.']},
  MANUAL_REVIEW:{title:'Manual review required',description:'The marker was reported as inconsistent, malformed, unsafe or revoked. The report does not distinguish which cause applies.',
   steps:['Preserve all state, lock, marker and original signed packages for qualified local administrator review.','Do not reset or reinitialize the state, discard the marker, bypass revocation or blindly retry an installer. Resolve the underlying evidence before any maintenance.']}
 };

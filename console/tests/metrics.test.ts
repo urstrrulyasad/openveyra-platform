@@ -464,6 +464,15 @@ test('update recovery inspection preserves exact Java long sequences and all CLI
  assert.match(recoveryGuidance.CHECK_COMMITTED.steps.join(' '),/Do not downgrade/);
  assert.match(recoveryGuidance.MANUAL_REVIEW.steps.join(' '),/Do not reset/);
 });
+test('legacy native recovery reports require the original trusted maintenance version and manual review',()=>{
+ const report=decodeUpdateRecovery('{"installedSequence":1,"phase":"LEGACY_NATIVE","activationPerformed":false}');
+ assert.equal(report.phase,'LEGACY_NATIVE');
+ assert.match(recoveryGuidance.LEGACY_NATIVE.description,/cannot inspect or recover/);
+ assert.match(recoveryGuidance.LEGACY_NATIVE.steps.join(' '),/trusted maintenance CLI version that recorded/);
+ assert.match(recoveryGuidance.LEGACY_NATIVE.steps.join(' '),/Do not replace the journal, reset state, downgrade/);
+ assert.doesNotMatch(recoveryGuidance.LEGACY_NATIVE.steps.join(' '),/recover-msi|recover-deb|confirm-bundle/);
+ assert.throws(()=>decodeUpdateRecovery('{"installedSequence":0,"phase":"LEGACY_NATIVE","activationPerformed":false}'));
+});
 import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleActions} from '../src/bundle-inspection.ts';
 test('EXE inspection accepts only three redacted read-only CLI outcomes',()=>{
  for(const nextAction of bundleActions){

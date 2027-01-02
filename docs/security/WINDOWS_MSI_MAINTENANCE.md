@@ -75,6 +75,15 @@ executes with administrator privileges; use only trusted signing keys.
 
 After an interruption, first ensure no installer is running and resolve
 pending OS restarts. Use recover-msi only with the original signed pair.
+New direct transactions bind both exact canonical signed statements and the
+trusted verification key fingerprint in a NATIVE_V2 marker; replacing the
+key under the same ID or re-signing a changed statement is not recovery.
+A legacy three-line native marker is reported as LEGACY_NATIVE, and this
+CLI version refuses inspection and recovery. Preserve the original marker,
+state, lock and signed material. After independent review, a qualified
+administrator can use the trusted maintenance CLI version that wrote it,
+if available. Do not reset state, replace the marker or downgrade the
+installed package to bypass the refusal.
 At the prior sequence, recovery confirms native rollback or reinstalls the
 signed prior MSI only when both product registration and the installation
 directory are absent. At the newer sequence recovery checks the committed

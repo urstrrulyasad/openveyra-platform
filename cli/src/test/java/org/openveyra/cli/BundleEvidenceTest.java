@@ -337,6 +337,10 @@ class BundleEvidenceTest {
         assertFalse(Files.exists(marker));
         Files.write(replacement.resolve("payload.bin"),bytes);
         FileVaultStore.restrictOwnerOnly(Files.writeString(marker,"1:"+hash+"\n2:"+hash+"\nfixture\n"));
+        assertEquals(LEGACY_NATIVE,store.recoveryStatus().phase());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(1)));
+        assertTrue(store.recoveryRequired());
+        FileVaultStore.restrictOwnerOnly(Files.writeString(marker,"1:"+hash+"\n2:"+hash+"\nfixture\nNATIVE_V2:"+hash+"\n"));
         assertEquals(RESTORE_PREVIOUS,store.recoveryStatus().phase());
         assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(1)));
         assertTrue(store.recoveryRequired());
