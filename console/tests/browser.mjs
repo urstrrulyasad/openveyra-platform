@@ -293,7 +293,27 @@ try{
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
- assert.equal(await localAi.locator('input[type=file]').count(),1);
+ assert.equal(await localAi.locator('input[type=file]').count(),2);
+ await profilePicker.selectOption('ollama');
+ await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();
+ const statusFile=localAi.getByLabel('Profile status JSON (up to 1 KiB)');
+ const statusAdvice=localAi.getByText(/Do not delete the marker/);
+ const loadStatus=(provider='ollama')=>statusFile.setInputFiles({name:'profile-state.json',mimeType:'application/json',
+  buffer:Buffer.from(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',provider,state:'BUSY_OR_INTERRUPTED',guidance:'untrusted-guidance'}))});
+ await loadStatus();
+ await statusAdvice.waitFor();
+ assert.equal(await statusFile.inputValue(),'');
+ assert.equal(await localAi.getByText(/untrusted-guidance/).count(),0);
+ await loadStatus('openai');
+ await localAi.getByText(/Profile status refused/).waitFor();
+ assert.equal(await statusAdvice.count(),0);
+ await loadStatus();
+ await statusAdvice.waitFor();
+ await profilePicker.selectOption('lm-studio');
+ await statusAdvice.waitFor({state:'detached'});
+ await profilePicker.selectOption('ollama');
+ await loadStatus();
+ await statusAdvice.waitFor();
  const aiFile=localAi.getByLabel('AI usage JSON (up to 1 KiB)');
  const aiSummary=localAi.getByRole('heading',{name:'Daily attempts · 2027-01-02 UTC'});
  const aiUsageBody=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-usage',utcDate:'2027-01-02',
@@ -336,6 +356,7 @@ try{
  await check.waitFor({state:'detached'});
  await offline.waitFor({state:'detached'});
  await aiSummary.waitFor({state:'detached'});
+ await statusAdvice.waitFor({state:'detached'});
  await loadAiUsage();
  await aiSummary.waitFor();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
@@ -349,7 +370,7 @@ try{
  assert.equal(await aiSummary.count(),0);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();

@@ -611,3 +611,22 @@ test('schedule maintenance prepares only separate literal commands for an explic
  assert.equal(scheduleTarget([vm],latest.instanceId,endpoint,now+MAX_SCHEDULE_TARGET_AGE_MS+1),null);
  assert(scheduleTarget([vm],latest.instanceId,endpoint,now+MAX_SCHEDULE_TARGET_AGE_MS));
 });
+
+import {decodeProfileStatus,MAX_AI_STATUS_BYTES} from '../src/local-ai.ts';
+test('profile status binds to a known provider and discards all file guidance',()=>{
+ const sample={schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state:'ABSENT',guidance:'do not render'};
+ for(const [state,hint] of Object.entries({ABSENT:'OS account',INCOMPLETE:'backup',BUSY_OR_INTERRUPTED:'Do not delete',PRESENT_UNVERIFIED:'profile check'})){
+  const result=decodeProfileStatus(JSON.stringify({...sample,state}),'ollama');
+  assert.equal(result.state,state);
+  assert.ok(result.advice.includes(hint));
+  assert.ok(!JSON.stringify(result).includes(sample.guidance));
+ }
+ const body=JSON.stringify(sample);
+ assert.throws(()=>decodeProfileStatus(body,'openai'));
+ for(const patch of [{state:'constructor'},{state:'UNKNOWN'},{guidance:null},{provider:'other'},{kind:'other'},{secret:'unexpected'}]){
+  assert.throws(()=>decodeProfileStatus(JSON.stringify({...sample,...patch}),'ollama'));
+ }
+ for(const bad of [body.replace('{','{"state":"ABSENT",'),body.replace(':1',':1.0'),body+' '.repeat(MAX_AI_STATUS_BYTES),'{']){
+  assert.throws(()=>decodeProfileStatus(bad,'ollama'));
+ }
+});
