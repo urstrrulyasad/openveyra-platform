@@ -45,3 +45,27 @@ export function profileCommand(id:unknown):string|null{
  // their already-configured DNS host locally; this UI never sees it or credentials.
  return 'openveyra manage ai check '+p.id+(p.host?' --host CONFIGURED_DNS_HOST':'');
 }
+
+export const MAX_AI_STATUS_BYTES=1024;
+const profileAdvice={
+ ABSENT:'No profile files found. Confirm the OS account before configuring a new profile.',
+ INCOMPLETE:'Only one file was found. Preserve the directory and review a matching key and vault backup.',
+ BUSY_OR_INTERRUPTED:'Wait for any configuration process to finish, then retry status. If the marker remains, preserve the directory for local recovery. Do not delete the marker.',
+ PRESENT_UNVERIFIED:'Both files were found. Run the profile check locally to verify their contents.'
+} as const;
+type ProfileState=keyof typeof profileAdvice;
+
+export function decodeProfileStatus(text:string,selected:unknown){
+ // Version 1 emits a flat object without escapes or colons in values.
+ // Reject duplicate keys and noncanonical version tokens before JSON.parse normalizes them.
+ const provider=providerChoice(selected);
+ if(!provider||new TextEncoder().encode(text).length>MAX_AI_STATUS_BYTES||
+    text.includes('\\')||text.split(':').length!==6||!/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))
+  throw Error('Invalid profile status');
+ const data=JSON.parse(text);
+ if(!data||Object.keys(data).length!==5||data.kind!=='openveyra-ai-status'||data.schemaVersion!==1||
+    data.provider!==provider.id||typeof data.guidance!=='string'||typeof data.state!=='string'||
+    !Object.hasOwn(profileAdvice,data.state))throw Error('Invalid profile status');
+ const state=data.state as ProfileState;
+ return {state,advice:profileAdvice[state]};
+}

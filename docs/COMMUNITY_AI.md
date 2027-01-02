@@ -167,6 +167,21 @@ provider's actual usage or invoice. The OS account is trusted: this is a
 cooperative guard for the local CLI, not an organization-wide cost cap,
 immutable audit trail, or control over applications calling a provider directly.
 
+### Review setup status in Studio
+
+In AI Providers → Local AI review, choose the provider you intended to
+configure. Run the displayed status command under the original OS account,
+for example `openveyra manage ai status ollama --json`. Select only the
+redacted JSON output (UTF-8, at most 1 KiB), never the key or vault.
+A denied or failed command is not evidence of a missing profile.
+
+Studio requires a matching catalog provider and a known state. It displays
+built-in advice rather than file guidance. The snapshot is unauthenticated:
+if setup appears interrupted, wait for active configuration to finish and
+retry locally before considering recovery. Studio never repairs files or
+runs commands. Changing providers, clearing the selection, leaving the tab
+or disconnecting discards the in-memory status, not the original file.
+
 ### Review a usage snapshot in Studio
 
 Run **openveyra manage ai usage --json** in the profile owner's local

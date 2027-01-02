@@ -1,5 +1,5 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
-import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice} from './local-ai';
+import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal} from './local-ai';
@@ -9,7 +9,7 @@ import type {OfflineSignal} from './local-ai';
  template:`
  <section class="detail local-ai-review">
  <div class="section-head"><h2>Local AI review</h2><button type="button" class="secondary" (click)="clear()">Clear local AI selection</button></div>
- <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads an optional local usage report; it cannot launch a terminal, read profiles or contact a model.</p>
+ <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage and profile status reports; it cannot launch a terminal, read profiles or contact a model.</p>
  <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks offline signal review and profile checks. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
  <h3>Local usage snapshot</h3>
  <p>Run <code>openveyra manage ai usage --json</code> in your terminal. Choose only its redacted UTF-8 JSON output, not a profile or ledger. The file stays in this tab and is cleared on disconnect.</p>
@@ -54,6 +54,17 @@ import type {OfflineSignal} from './local-ai';
  @for(p of providers;track p.id){<option [value]="p.id">{{p.label}} ({{p.local?'loopback':'external'}})</option>}
  </select>
  @if(provider();as p){
+ <h4>Review setup status</h4>
+ <p>Run <code>openveyra manage ai status {{p.id}} --json</code> locally. Choose only its redacted UTF-8 output for {{p.label}}, never a profile or key file. Local policy applies.</p>
+ <label for="ai-status-file">Profile status JSON (up to 1 KiB)</label>
+ <input id="ai-status-file" type="file" accept=".json,application/json" (change)="loadStatus($any($event.target))">
+ @if(statusMessage()){<p role="status">{{statusMessage()}}</p>}
+ @if(snapshot();as report){
+ <p><strong>{{p.label}} · {{report.state}}</strong></p>
+ <p>{{report.advice}}</p>
+ <p class="muted">Unauthenticated metadata only. This snapshot may be outdated and cannot confirm credentials or availability.</p>
+ }
+ <h4>Verify profile contents</h4>
  @if(profile();as command){
  <div class="command-preview" role="region" aria-label="Profile check command"><code>{{command}}</code></div>
  }
@@ -75,7 +86,26 @@ export class LocalAiReview implements OnDestroy{
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
  }
- choose(id:string){this.providerId.set(providerChoice(id)?.id??'');}
+ readonly snapshot=signal<ReturnType<typeof decodeProfileStatus>|null>(null);
+ readonly statusMessage=signal('');
+ private statusRequest=0;
+ async loadStatus(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  const id=++this.statusRequest;
+  this.snapshot.set(null);this.statusMessage.set('Reading profile status…');
+  try{
+   if(file.size>MAX_AI_STATUS_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.statusRequest)return;
+   this.snapshot.set(decodeProfileStatus(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.providerId()));
+   this.statusMessage.set('Profile status loaded.');
+  }catch{
+   if(id===this.statusRequest)this.statusMessage.set('Profile status refused. Choose the CLI status JSON for the selected provider.');
+  }
+ }
+ choose(id:string){
+  this.statusRequest++;this.snapshot.set(null);this.statusMessage.set('');
+  this.providerId.set(providerChoice(id)?.id??'');}
  readonly usage=signal<AiUsageSnapshot|null>(null);
  readonly usageMessage=signal('');
  private request=0;
@@ -93,6 +123,6 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.request)this.usageMessage.set('Usage report refused. Choose the redacted JSON from the CLI usage command.');
   }
  }
- clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.selection.set([]);this.providerId.set('');}
+ clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.selection.set([]);this.choose('');}
  ngOnDestroy(){this.clear();}
 }
