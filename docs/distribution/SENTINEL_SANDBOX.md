@@ -138,7 +138,12 @@ exit 2 without a diagnostic or unconfined fallback.
   The heap-only build launches its fixed sibling in a fresh no-capability
   AppContainer, with a memory-limited one-process Job Object, child-process
   restrictions, no inherited handles and a deadline. Only a bounded exit
-  code is accepted. No self-test command, third-party executable, script or
+  code is accepted. On timeout, interrupted wait or pipe failure, Java
+  requests forced termination of the fixed launcher and waits up to five
+  seconds for confirmed exit before releasing its image handles. If exit
+  cannot be confirmed, the original failure retains a cleanup failure; no
+  report is returned. The native Job Object is still necessary for child
+  cleanup. No self-test command, third-party executable, script or
   workspace path is available in this mode. The installed smoke gate is
   separate from the synthetic qualification program.
 
