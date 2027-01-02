@@ -129,12 +129,15 @@ class H2UpgradeCopyTest {
     }
 
     @Test void transientTraceAfterRealFlywayValidationRefusesEvenWhenKeeperCloseRemovesIt() throws Exception {
-        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-fixture"));
+        // Production passes the real staging-directory path when constructing
+        // the migration JDBC URL. H2 may canonicalize Windows temp paths too.
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-fixture")).toRealPath();
         Path base = stage.resolve("synthetic");
         Path db = stage.resolve("synthetic.mv.db");
         Path trace = stage.resolve("synthetic.trace.db");
         var ds = database(base);
         Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").target("2").load().migrate();
+        ds.setURL("jdbc:h2:file:" + stage.resolve("synthetic") + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE");
         var source = new org.springframework.jdbc.datasource.AbstractDataSource() {
             private boolean keeper = true;
             @Override public java.sql.Connection getConnection() throws SQLException {
