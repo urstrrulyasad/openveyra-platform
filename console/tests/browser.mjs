@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
-import {mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {spawn,execFileSync,spawnSync} from 'node:child_process';
+import {mkdtempSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import {resolve,delimiter} from 'node:path';
@@ -694,6 +694,67 @@ try{
  assert.equal((await page.content()).includes('private-synthetic-digest'),false);
  await importIntegrity();
  await page.getByText(/Launcher digest match reported/).waitFor();
+ // Doctor is an actual installed-layout observation, not a collector API or a browser probe.
+ const doctorRoot=mkdtempSync(resolve(tmpdir(),'ov-doctor-review-'));
+ let actualDoctor,externalDoctor;
+ try{
+  const cp=[resolve('../cli/target/openveyra-cli-0.1.0-SNAPSHOT.jar'),resolve('../security-core/target/openveyra-security-core-0.1.0-SNAPSHOT.jar')].join(delimiter);
+  const localDoctor=()=>spawnSync('java',['-Dopenveyra.home='+doctorRoot,'-Duser.home='+doctorRoot,'-cp',cp,'org.openveyra.cli.OpenVeyraCli','doctor','--json'],{timeout:30000,maxBuffer:16384});
+  const absent=localDoctor();assert.equal(absent.status,2);actualDoctor=absent.stdout;
+  const report=JSON.parse(actualDoctor);assert.equal(report.healthReason,'INCOMPLETE_DEV_PACKAGE');
+  // Deliberately point the synthetic metadata outside its empty package at
+  // the running VM. Its dev-only identity is not a bundled application JDK.
+  // A non-dev reference must not trigger an off-package launcher probe.
+  if(process.env.JAVA_HOME && process.platform!=='win32'){
+   const probe=spawnSync('java',['-version'],{encoding:'utf8',timeout:10000});
+   const version=/version "([^"]+)"/.exec(probe.stderr)?.[1];
+   const major=version?.split(/[._+-]/)[0];
+   assert(['17','21','25'].includes(major));
+   writeFileSync(resolve(doctorRoot,'openveyra-runtime.properties'),'selectedJdkMajor='+major+'\nbuildMode=dev\nappJdkDir='+realpathSync(process.env.JAVA_HOME)+'\n');
+   const external=localDoctor();assert.equal(external.status,2);externalDoctor=external.stdout;
+   assert.equal(JSON.parse(externalDoctor).healthReason,'APP_JDK_NOT_BUNDLED');
+   writeFileSync(resolve(doctorRoot,'openveyra-runtime.properties'),'selectedJdkMajor='+major+'\nbuildMode=release\nappJdkDir='+realpathSync(process.env.JAVA_HOME)+'\n');
+   const refused=localDoctor();assert.equal(refused.status,2);
+   assert.equal(JSON.parse(refused.stdout).healthReason,'APP_JDK_PROBE_FAILED');
+   assert.equal(JSON.parse(refused.stdout).appJdkVersion,'UNKNOWN');
+  }
+ }finally{rmSync(doctorRoot,{recursive:true,force:true});}
+ const doctorFile=page.getByLabel('Package doctor JSON (up to 2 KiB)');
+ const loadDoctor=(body=actualDoctor)=>doctorFile.setInputFiles({name:'doctor-summary.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await loadDoctor();await page.getByRole('heading',{name:'Reported package issue'}).waitFor();
+ await page.getByText(/bundled application Java launcher is missing/).waitFor();
+ assert.equal(await doctorFile.inputValue(),'');
+ if(externalDoctor){
+  await loadDoctor(externalDoctor);await page.getByText(/launcher is present but not confirmed bundled/).waitFor();
+ }
+ // A declaration of a healthy development layout is still not qualification.
+ const declaredDoctor={healthy:true,qualificationStatus:'DEV-FIXTURE-NOT-FOR-RELEASE',appJdkPresent:true,appJdkVersion:'21.0.5',
+  mgmtRuntimeVersion:'17.0.13',studioBundled:true,studioAssetsReady:true,appJdkBundled:true,appCompilerBundled:true,
+  managementRuntimeBundled:true,healthReason:'OK',discoveredJdks:2,externalDepsRequired:false};
+ await loadDoctor(JSON.stringify(declaredDoctor));
+ const doctorHealthy=page.getByRole('heading',{name:'Reported layout checks passed'});
+ await doctorHealthy.waitFor();await page.getByText(/Development fixture, not for release/).waitFor();
+ await loadDoctor(JSON.stringify({...declaredDoctor,qualificationStatus:'QUALIFIED-CANDIDATE'}));
+ await page.getByText(/reported qualification label is not evidence/).waitFor();
+ await loadDoctor(JSON.stringify({...declaredDoctor,studioAssetsReady:false}));
+ await page.getByText(/Package health report refused/).waitFor();assert.equal(await doctorHealthy.count(),0);
+ await loadDoctor(Buffer.alloc(2049,32));await page.getByText(/Package health report refused/).waitFor();
+ await loadDoctor(Buffer.from([0xff,0xfe]));await page.getByText(/Package health report refused/).waitFor();
+ await loadDoctor(JSON.stringify({...declaredDoctor,appJdkLocation:'/private-doctor-path'}));
+ await page.getByText(/Package health report refused/).waitFor();assert.equal(await page.getByText('/private-doctor-path',{exact:true}).count(),0);
+ await doctorFile.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed-doctor.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishDoctorRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(declaredDoctor));
+ await page.getByText('Reading package health report…',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Clear package health report'}).click();
+ await page.evaluate(async()=>{window.finishDoctorRead();delete window.finishDoctorRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await doctorHealthy.count(),0);
+ await loadDoctor(JSON.stringify(declaredDoctor));await doctorHealthy.waitFor();
+ // The independent imported selection/integrity details remain in view.
+ await page.getByText(/Launcher digest match reported/).waitFor();
  const integrityAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(integrityAxe.violations.map(x=>x.id),[]);
  await page.setViewportSize({width:390,height:844});
@@ -718,7 +779,8 @@ try{
  assert.equal(await page.getByText(/Launcher digest match reported/).count(),0);
  assert.equal(await page.getByText(/Integrity report refused/).count(),0);
  page.off('request',requestCheck);
- assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes(privateDir)&&!url.includes('private-synthetic-digest')&&!body),'JDK report must stay local');
+ assert.equal(await doctorHealthy.count(),0);assert.equal(await doctorFile.inputValue(),'');
+ assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes('doctor-summary')&&!url.includes('private-doctor-path')&&!url.includes(privateDir)&&!url.includes('private-synthetic-digest')&&!body),'JDK report must stay local');
  // Read-only update recovery metadata never reveals paths or performs package work.
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  const rec=page.locator('ov-update-recovery-review');
@@ -1339,7 +1401,22 @@ try{
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await recovery.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
- assert.equal(await operation.inputValue(),'');assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
+ assert.equal(await operation.inputValue(),'');assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');
+ await page.getByRole('tab',{name:/^JDKs/}).click();await doctorFile.waitFor();
+ await loadDoctor(JSON.stringify(declaredDoctor));await doctorHealthy.waitFor();
+ await doctorFile.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed-doctor.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishDoctorLogout=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(declaredDoctor));
+ await page.getByText('Reading package health report…',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await doctorFile.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:/^JDKs/}).click();await doctorFile.waitFor();
+ await page.evaluate(async()=>{window.finishDoctorLogout();delete window.finishDoctorLogout;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await doctorHealthy.count(),0);assert.equal(await doctorFile.inputValue(),'');
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
  // An unavailable deferred asset fails closed with an accessible message,

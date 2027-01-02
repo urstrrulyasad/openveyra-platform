@@ -3,6 +3,8 @@ import {countMatches,decodeJdkSelection,MAX_JDK_REPORT_BYTES} from './jdk-select
 import type {JdkRow,JdkSelection} from './jdk-selection';
 import {decodeJdkIntegrity,MAX_JDK_INTEGRITY_BYTES} from './jdk-integrity';
 import type {JdkIntegrity} from './jdk-integrity';
+import {decodePackageDoctor,healthReasons,MAX_DOCTOR_BYTES} from './package-doctor';
+import type {PackageDoctor} from './package-doctor';
 
 @Component({
  selector:'ov-jdk-review',
@@ -65,6 +67,32 @@ import type {JdkIntegrity} from './jdk-integrity';
  }
  <p class="muted">Imported result is unauthenticated and may be outdated or fabricated. Studio does not hash a host file. Paths, digests and launcher output are not included.</p>
  }
+ <div class="section-head"><h3>Local package health</h3>
+ @if(doctor()||doctorMessage()){<button class="secondary" type="button" (click)="clearDoctor()">Clear package health report</button>}</div>
+ <p>Run <code>openveyra doctor --json</code> in the trusted installed launcher on the intended machine. Doctor probes the application Java executable; do not run unknown or untrusted installations. Exit code 2 can still produce a diagnostic JSON report. Choose only that report below.</p>
+ <label for="package-doctor">Package doctor JSON (up to 2 KiB)</label>
+ <input id="package-doctor" type="file" accept=".json,application/json" (change)="loadDoctor($any($event.target))">
+ @if(doctorMessage()){<p role="status">{{doctorMessage()}}</p>}
+ @if(doctor();as d){
+ <h4>{{d.healthy?'Reported layout checks passed':'Reported package issue'}}</h4>
+ <p [class.warning]="!d.healthy">{{doctorReasons[d.healthReason]}}</p>
+ <dl>
+ <div><dt>Application Java version</dt><dd>{{d.appJdkVersion}}</dd></div>
+ <div><dt>Application launcher present</dt><dd>{{d.appJdkPresent?'Reported yes':'Reported no'}}</dd></div>
+ <div><dt>Application JDK bundled</dt><dd>{{d.appJdkBundled?'Reported yes':'Not confirmed'}}</dd></div>
+ <div><dt>Application compiler bundled</dt><dd>{{d.appCompilerBundled?'Reported yes':'Not confirmed'}}</dd></div>
+ <div><dt>Management runtime version</dt><dd>{{d.mgmtRuntimeVersion}}</dd></div>
+ <div><dt>Management runtime bundled</dt><dd>{{d.managementRuntimeBundled?'Reported yes':'Not confirmed'}}</dd></div>
+ <div><dt>Studio entry assets present</dt><dd>{{d.studioBundled?'Reported yes':'Reported missing'}}</dd></div>
+ <div><dt>Studio startup assets ready</dt><dd>{{d.studioAssetsReady?'Reported yes':'Not confirmed'}}</dd></div>
+ <div><dt>Local discovered JDK count</dt><dd>{{d.discoveredJdks}}</dd></div>
+ <div><dt>External Java runtime required</dt><dd>{{d.externalDepsRequired?'Reported yes':'Reported no'}}</dd></div>
+ <div><dt>Declared qualification status</dt><dd>{{d.qualificationStatus}}</dd></div>
+ </dl>
+ @if(d.qualificationStatus==='DEV-FIXTURE-NOT-FOR-RELEASE'){<p class="warning">Development fixture, not for release, regardless of layout health.</p>}
+ @if(d.qualificationStatus==='QUALIFIED-CANDIDATE'||d.qualificationStatus==='QUALIFIED'){<p class="warning">The reported qualification label is not evidence of release qualification.</p>}
+ <p class="muted">Unauthenticated, point-in-time report. This browser does not probe Java, verify package authenticity, establish production readiness or trigger repairs. Review all component checks: the reported reason is only the first detected issue. The layout check is not a compiler execution, security or stability test.</p>
+ } @else {<p class="muted">No valid package health report loaded.</p>}
  </section>`
 })
 export class JdkReview implements OnDestroy {
@@ -100,9 +128,28 @@ export class JdkReview implements OnDestroy {
    if(request===this.integrityRequest)this.integrityMessage.set('Integrity report refused. Choose the redacted CLI verify-selection JSON.');
   }
  }
+ readonly doctor=signal<PackageDoctor|null>(null);
+ readonly doctorMessage=signal('');
+ readonly doctorReasons=healthReasons;
+ private doctorRequest=0;
+ clearDoctor(){this.doctorRequest++;this.doctor.set(null);this.doctorMessage.set('');}
+ async loadDoctor(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearDoctor();const id=this.doctorRequest;this.doctorMessage.set('Reading package health report…');
+  try{
+   if(file.size>MAX_DOCTOR_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.doctorRequest)return;
+   if(bytes.byteLength>MAX_DOCTOR_BYTES)throw Error('Too large');
+   this.doctor.set(decodePackageDoctor(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)));
+   this.doctorMessage.set('Local package health report loaded.');
+  }catch{
+   if(id===this.doctorRequest)this.doctorMessage.set('Package health report refused. Choose only the CLI doctor JSON output.');
+  }
+ }
  private request=0;
  clear(){this.request++;this.report.set(null);this.message.set('');this.clearIntegrity();}
- ngOnDestroy(){this.clear();}
+ ngOnDestroy(){this.clear();this.clearDoctor();}
  async load(input:HTMLInputElement){
   const file=input.files?.[0];
   input.value='';

@@ -37,7 +37,7 @@ Read these companion documents in order:
 - **Dual-Target Telemetry Agents:** `agent-java8` (`--release 8`, `HttpURLConnection`) for JDK 8/11; `agent` (`HttpClient`) for JDK 17+.
 - **Side-by-Side Safety:** Unique `UpgradeCode` GUIDs, unique default service ports (`18088`, `18011`, `18017`, `18021`, `18025`), unique DEB package names (`openveyra-8`, `openveyra-11`, `openveyra-17`, `openveyra-21`, `openveyra-25`).
 - **Packaging Format Honesty:** Explicit separation between `bundle`, `app-image` (dev launcher only), `msi`, and `exe`/`deb`. Zero silent fallback from installer to `app-image`.
-- **Runtime Identity Truthfulness:** `RuntimeIdentity` probes actual `app-jdk/bin/java[.exe]`. Missing `app-jdk` reports `INCOMPLETE_DEV_PACKAGE`.
+- **Runtime Identity Truthfulness:** `RuntimeIdentity` probes actual `app-jdk/bin/java[.exe]`. Missing `app-jdk` reports `INCOMPLETE_DEV_PACKAGE`. A present launcher refused before execution reports `UNKNOWN` / `APP_JDK_PROBE_FAILED`, as does an unsuccessful version probe. An app-home alias is accepted only if its real home is strictly inside the installation. From that home, `bin/java[.exe]` must be a direct, regular, nonempty executable, without redirected components. Only explicit `buildMode=dev` fixtures pointing at the running VM’s exact `java.home` may report that VM’s identity without probing; this does not make an external JDK bundled or qualify the package.
 - **Zero-Trust AI & Deterministic Security:** No LLM in synchronous request path; default-deny Sentinel; AI providers untrusted; Banking Mode blocks external AI by default.
 
 ## 4. Commit Chain Added Above `origin/main` (`921481b`)

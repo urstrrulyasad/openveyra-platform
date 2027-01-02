@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -69,7 +71,10 @@ public final class RuntimeIdentity {
     private RuntimeIdentity() {}
 
     public static Info detect(String platformVersion) {
-        Path baseDir = resolveInstallBase();
+        return detect(platformVersion, resolveInstallBase(), RuntimeIdentity::probeJavaVersion);
+    }
+
+    static Info detect(String platformVersion, Path baseDir, Function<Path, String> probe) {
         Path propsFile = baseDir.resolve("openveyra-runtime.properties");
         Properties props = new Properties();
         if (Files.isRegularFile(propsFile)) {
@@ -90,22 +95,27 @@ public final class RuntimeIdentity {
         String appJdkVendor = "MISSING";
         String appJdkLocation = appJdkPresent ? appJdkDir.toString() : "MISSING";
 
+        String mgmtVersion = System.getProperty("java.version", "UNKNOWN");
+        String mgmtVendor = System.getProperty("java.vendor", "UNKNOWN");
         if (appJdkPresent) {
-            Properties rel = readReleaseFile(appJdkDir.resolve("release"));
-            appJdkVendor = rel.getProperty("IMPLEMENTOR", "").replace("\"", "").trim();
-            String probed = probeJavaVersion(javaBin);
-            if (!probed.isBlank()) {
-                appJdkVersion = probed;
-            } else {
-                appJdkVersion = "UNKNOWN";
-            }
-            if (appJdkVendor.isBlank()) {
-                appJdkVendor = "UNKNOWN";
+            appJdkVersion = "UNKNOWN";
+            appJdkVendor = "UNKNOWN";
+            Path launcher = bundledLauncher(baseDir, appJdkDir, javaBin.getFileName());
+            if (launcher != null) {
+                Properties rel = readReleaseFile(launcher.getParent().getParent().resolve("release"));
+                String vendor = rel.getProperty("IMPLEMENTOR", "").replace("\"", "").trim();
+                if (!vendor.isBlank()) appJdkVendor = vendor;
+                String probed = probe.apply(launcher);
+                if (!probed.isBlank()) appJdkVersion = probed;
+            } else if ("dev".equals(buildMode) && props.containsKey("appJdkDir")
+                    && Path.of(appJdkRel).equals(Path.of(System.getProperty("java.home")))) {
+                // Explicit current-VM development fixture only. Report the running VM
+                // without launching an external JDK. Doctor still checks bundling.
+                appJdkVersion = mgmtVersion;
+                appJdkVendor = mgmtVendor;
             }
         }
 
-        String mgmtVersion = System.getProperty("java.version", "UNKNOWN");
-        String mgmtVendor = System.getProperty("java.vendor", "UNKNOWN");
         String qual;
         if (!appJdkPresent) {
             qual = "INCOMPLETE_DEV_PACKAGE";
@@ -122,6 +132,23 @@ public final class RuntimeIdentity {
                     appJdkVendor, appJdkLocation, mgmtVersion, mgmtVendor, buildMode, info.appJdkHealth());
         }
         return info;
+    }
+
+    // A whole-home alias may resolve inside the installation. Once resolved,
+    // neither bin nor the launcher may redirect the probe to another path.
+    private static Path bundledLauncher(Path base, Path appHome, Path name) {
+        try {
+            Path root = base.toRealPath();
+            Path home = appHome.toRealPath();
+            if (home.equals(root) || !home.startsWith(root)) return null;
+            Path launcher = home.resolve("bin").resolve(name);
+            if (launcher.toRealPath().equals(launcher)
+                    && Files.isRegularFile(launcher, LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(launcher) > 0 && Files.isExecutable(launcher)) return launcher;
+        } catch (IOException | SecurityException ignored) {
+            // Report an unverified launcher rather than attempting a fallback.
+        }
+        return null;
     }
 
     static Path resolveInstallBase() {
@@ -152,8 +179,8 @@ public final class RuntimeIdentity {
 
     private static Properties readReleaseFile(Path releaseFile) {
         Properties rel = new Properties();
-        if (Files.isRegularFile(releaseFile)) {
-            try (InputStream in = Files.newInputStream(releaseFile)) {
+        if (Files.isRegularFile(releaseFile, LinkOption.NOFOLLOW_LINKS)) {
+            try (InputStream in = Files.newInputStream(releaseFile, LinkOption.NOFOLLOW_LINKS)) {
                 rel.load(in);
             } catch (IOException ignored) {
             }
@@ -189,6 +216,6 @@ public final class RuntimeIdentity {
     }
 
     private static boolean isWindows() {
-        return System.getProperty("os.name", "").toLowerCase().contains("win");
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
     }
 }
