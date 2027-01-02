@@ -134,6 +134,11 @@ export function signalLabel(value:OfflineSignal):string{
 export function selectedReview(signals:readonly OfflineSignal[]){
  return reviewSteps.filter(step=>signals.includes(step.id));
 }
+/** The terminal handoff is one complete, redacted report line, not a transcript. */
+export function decodePastedTriageReport(text:string):AiTriageReport{
+ if(text.length>MAX_TRIAGE_REPORT_BYTES||!/^[ -~]+$/.test(text))throw Error('Invalid triage report');
+ return decodeTriageReport(text);
+}
 export function decodeTriageReport(text:string):AiTriageReport{
  // Exact four fields, unescaped ASCII enums, canonical integer version. Check raw
  // key count before parsing because JSON.parse silently collapses duplicate keys.

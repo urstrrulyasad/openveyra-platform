@@ -320,6 +320,13 @@ try{
  const offlineJsonCommand=localAi.getByRole('region',{name:'Offline JSON report command'});
  await offlineJsonCommand.getByText('openveyra manage ai offline high_gc --json',{exact:true}).waitFor();
  const triageFile=localAi.getByLabel('AI triage JSON (up to 4 KiB)');
+ const triagePaste=localAi.getByLabel('Paste a single redacted triage JSON line');
+ const pasteTriage=body=>triagePaste.evaluate((input,value)=>{
+  const event=new InputEvent('beforeinput',{data:value,inputType:'insertFromPaste',bubbles:true,cancelable:true});
+  if(input.dispatchEvent(event)){
+   input.value=value;input.dispatchEvent(new InputEvent('input',{data:value,inputType:'insertFromPaste',bubbles:true}));
+  }
+ },body);
  const triageBody=(mode='PROVIDER_FALLBACK',orderedSignals=['high_gc','deadlock','high_gc'])=>JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals});
  const importTriage=(body=triageBody())=>triageFile.setInputFiles({name:'synthetic-triage.json',mimeType:'application/json',buffer:Buffer.from(body)});
  // Exercise the real packaged management entry point, under a new empty synthetic OS-user home.
@@ -347,6 +354,19 @@ try{
  await localAi.getByText(/does not authorize a retry/).waitFor();
  await importTriage(triageBody('MODEL_ORDERED'));await localAi.getByRole('heading',{name:'Reported model ordering'}).waitFor();
  assert.equal(await fixedReview.count(),0);
+ await pasteTriage(triageBody('PROVIDER_FALLBACK'));await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
+ assert.equal(await triagePaste.inputValue(),'');assert.equal(await triagePaste.evaluate(el=>el.tagName),'TEXTAREA');
+ for(const raw of ['private-terminal-prompt '+triageBody(),triageBody()+'\nprivate-terminal-text',triageBody()+'\n',triageBody().replace(',',',\n')]){
+  await pasteTriage(raw);await localAi.getByText(/Triage report refused/).waitFor();
+  assert.equal(await triagePaste.inputValue(),'');assert.equal(await reportedOrder.count(),0);
+ }
+ assert.equal(await localAi.getByText('private-terminal-prompt',{exact:false}).count(),0);
+ // Even where beforeinput.data is unavailable, a textarea preserves the LF
+ // and the strict decoder refuses this otherwise valid report.
+ await triagePaste.evaluate((input,value)=>{
+  input.value=value;input.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ },triageBody().replace(',',',\n'));
+ await localAi.getByText(/Triage report refused/).waitFor();assert.equal(await triagePaste.inputValue(),'');
  for(const invalid of [triageBody('OFFLINE_RULES',['high_gc','deadlock']),triageBody('PROVIDER_FALLBACK',['deadlock',{}]),
   triageBody('PROVIDER_FALLBACK',Array(129).fill('deadlock')),triageBody().replace('{','{\"mode\":\"OFFLINE_RULES\",'),
   JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode:'MODEL_ORDERED',orderedSignals:['deadlock'],raw:'private-triage-secret'}),
@@ -361,7 +381,7 @@ try{
   try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
  },triageBody('BUDGET_DENIED'));
  await localAi.getByText(/Reading triage report/).waitFor();
- await importTriage(actualOffline);await localAi.getByRole('heading',{name:'Reported offline rules review'}).waitFor();
+ await pasteTriage(actualOffline.toString().trimEnd());await localAi.getByRole('heading',{name:'Reported offline rules review'}).waitFor();
  await triageFile.evaluate(async input=>{input.finishTriageRead();delete input.finishTriageRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await localAi.getByRole('heading',{name:'Reported external budget denial'}).count(),0);
  await localAi.getByRole('button',{name:'Clear triage report'}).click();await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
@@ -379,7 +399,7 @@ try{
  await restoreCommand.getByText('openveyra manage ai restore azure-openai --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --host CONFIGURED_DNS_HOST --json',{exact:true}).waitFor();
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
- assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
+ assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea:not(#ai-triage-paste)').count(),0);
  assert.equal(await localAi.locator('input[type=file]').count(),4);
  await profilePicker.selectOption('ollama');
  await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();

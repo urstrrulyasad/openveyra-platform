@@ -95,6 +95,7 @@ final class LocalAiCommand {
                 out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>] [--json]");
                 out.println("openveyra manage ai offline <signal[,signal...]> [--json] | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
+                out.println("Protected triage --json requires an interactive terminal. Copy only the redacted JSON result line to Studio; never copy credentials or terminal logs.");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai restore <provider> --backup-root <absolute-directory> --confirm-offline [--host <dns>] [--json]");
                 out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
