@@ -16,6 +16,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class PackageHealthTest {
     @TempDir Path base;
 
+    @Test void rejectRuntimeWithoutRegularBundledCompiler() throws Exception {
+        boolean windows = System.getProperty("os.name").toLowerCase().startsWith("windows");
+        Path home = Files.createDirectories(base.resolve("app-jdk/bin")).getParent();
+        Path launcher = home.resolve(windows ? "bin/java.exe" : "bin/java");
+        Path compiler = home.resolve(windows ? "bin/javac.exe" : "bin/javac");
+        Files.writeString(launcher, "fixture");
+        if (!windows) assertTrue(launcher.toFile().setExecutable(true));
+        var info = new RuntimeIdentity.Info("test","21",true,"21.0.1","fixture",home.toString(),
+                "21","fixture","dev","DEV-FIXTURE-NOT-FOR-RELEASE");
+        assertEquals("APP_COMPILER_NOT_BUNDLED", OpenVeyraCli.packageHealth(info, base));
+        // A compiler finding cannot by itself authorize Studio operations.
+        assertFalse(OpenVeyraCli.studioRuntimeReady(info, base));
+        Files.createFile(compiler);
+        if (!windows) assertTrue(compiler.toFile().setExecutable(true));
+        assertFalse(OpenVeyraCli.appJdkBundled(info, base));
+        Files.writeString(compiler, "fixture");
+        assertTrue(OpenVeyraCli.appJdkBundled(info, base));
+        if (!windows) {
+            assertTrue(compiler.toFile().setExecutable(false, false));
+            assertFalse(OpenVeyraCli.appJdkBundled(info, base));
+            Files.delete(compiler);
+            Files.createSymbolicLink(compiler, launcher);
+            assertFalse(OpenVeyraCli.appJdkBundled(info, base));
+        }
+    }
+
     @Test
     void brokenExecutableCannotPassWithPlausibleReleaseMetadata() throws Exception {
         Path bin = Files.createDirectories(base.resolve("app-jdk/bin"));

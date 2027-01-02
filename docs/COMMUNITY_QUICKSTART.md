@@ -46,6 +46,19 @@ Use your normal IDE or application server and set its project JDK to
 needed. The installer does not globally replace Java or force monitoring,
 AI, a database server or any subscription. Different JDK majors can coexist.
 
+### Check the installation
+
+Run the installed CLI with **doctor --json**. A complete application JDK
+requires both its Java launcher and its own compiler. If the launcher is
+present but the compiler is missing, empty, non-executable or linked outside
+the expected location, doctor reports **APP_COMPILER_NOT_BUNDLED** and exits
+with code 2. The appCompilerBundled field checks file layout and permissions
+only. It never starts javac or falls back to a compiler from PATH. Check the
+specific compiler version separately as shown above. Repair the installation
+from a trusted package rather than copying a binary from another JDK.
+Windows Studio management still requires the bundled Java runtime and UI,
+not the compiler. You can stop a managed instance before the repair.
+
 ## Optional monitoring and local Studio
 
 Windows users open **OpenVeyra JDK 21 Studio** from Start. It starts a private

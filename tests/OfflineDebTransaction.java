@@ -29,6 +29,11 @@ public class OfflineDebTransaction {
             Files.copy(Path.of("/usr/bin/true"), launcher);
             if (!launcher.toFile().setExecutable(true)) throw new IOException();
         }
+        if (n != 6) {
+            Path compiler = app.resolve("app-jdk/bin/javac");
+            Files.copy(Path.of("/usr/bin/true"), compiler);
+            if (!compiler.toFile().setExecutable(true)) throw new IOException();
+        }
         Path collector = Files.createDirectory(app.resolve("bin")).resolve("openveyra-enterprise.jar");
         try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(collector))) {
             zip.putNextEntry(new java.util.zip.ZipEntry("BOOT-INF/lib/h2-2.4.240.jar"));
@@ -87,6 +92,9 @@ public class OfflineDebTransaction {
         apply(3, bad, next);
         apply(3, fixture(key, 4, true), next); // Same names, different V1 contents.
         apply(3, fixture(key, 5, true), next); // Signed control digest does not match installed bytes.
+        apply(3, fixture(key, 6, true), next); // Runtime present, but missing the JDK compiler.
+        if (!Files.isExecutable(Path.of("/opt/openveyra/jdk-21/app-jdk/bin/javac")))
+            throw new AssertionError("Compiler not restored");
         if (!Files.readString(STATE).equals("seq=2\n")
                 || !Files.readString(Path.of("/opt/openveyra/jdk-21/openveyra-runtime.properties"))
                     .contains("packageVersion=0.1.2")) throw new AssertionError("Package and floor disagree");

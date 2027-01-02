@@ -330,11 +330,12 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         if (state == MsiUpdateCommand.Presence.ABSENT && !Files.notExists(target, NOFOLLOW))
             return MsiUpdateCommand.Presence.OTHER;
         if (state != MsiUpdateCommand.Presence.EXACT) return state;
-        for (String leaf : List.of("openveyra-runtime.properties", "app-jdk/bin/java.exe",
+        for (String leaf : List.of("openveyra-runtime.properties", "app-jdk/bin/java.exe", "app-jdk/bin/javac.exe",
                 "mgmt-runtime/bin/java.exe", "bin/openveyra-enterprise.jar")) {
             Path file = target.resolve(leaf);
             protect(file, false);
-            if (Files.size(file) == 0) return MsiUpdateCommand.Presence.OTHER;
+            if (Files.size(file) == 0 || (leaf.endsWith(".exe") && !Files.isExecutable(file)))
+                return MsiUpdateCommand.Presence.OTHER;
         }
         var props = new java.util.Properties();
         try (var in = Files.newInputStream(target.resolve("openveyra-runtime.properties"), NOFOLLOW)) {

@@ -179,7 +179,7 @@ public final class OpenVeyraCli {
             try {
                 Path base = RuntimeIdentity.resolveInstallBase();
                 var info = RuntimeIdentity.detect(VERSION);
-                if (!"OK".equals(packageHealth(info, base))) throw new IllegalStateException();
+                if (!studioRuntimeReady(info, base)) throw new IllegalStateException();
                 new LocalWindowsStudio(base, info.selectedJdkMajor(), port).rotateToken(args[2]);
                 out.println("Replaced the private " + args[2] + " token. Update that role's clients before restarting Studio.");
                 return 0;
@@ -202,7 +202,7 @@ public final class OpenVeyraCli {
             try {
                 Path base = RuntimeIdentity.resolveInstallBase();
                 var info = RuntimeIdentity.detect(VERSION);
-                boolean installed = "OK".equals(packageHealth(info, base));
+                boolean installed = studioRuntimeReady(info, base);
                 if (installed) {
                     var launcher = new LocalWindowsStudio(base, info.selectedJdkMajor(), port);
                     if (stop) {
@@ -563,19 +563,22 @@ public final class OpenVeyraCli {
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
         Path base = RuntimeIdentity.resolveInstallBase();
         boolean studioPresent = studioBundled(base);
-        boolean appBundled = appJdkBundled(info, base);
+        boolean launcher = appToolBundled(info, base, "java");
+        boolean compiler = appToolBundled(info, base, "javac");
+        boolean appBundled = launcher && compiler;
         boolean managementBundled = managementRuntimeBundled(base);
-        String health = packageHealth(info, base);
+        String health = packageHealth(info, launcher, compiler, managementBundled, studioPresent);
         boolean complete = "OK".equals(health);
         if (json) {
             out.printf("{\"healthy\":%s,\"qualificationStatus\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\","
                             + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"appJdkBundled\":%s,"
-                            + "\"managementRuntimeBundled\":%s,\"healthReason\":\"%s\",\"discoveredJdks\":%d,\"externalDepsRequired\":%s}%n",
+                            + "\"appCompilerBundled\":%s,\"managementRuntimeBundled\":%s,\"healthReason\":\"%s\",\"discoveredJdks\":%d,\"externalDepsRequired\":%s}%n",
                     complete, esc(info.qualificationStatus()), info.appJdkPresent(), esc(info.appJdkVersion()),
-                    esc(info.mgmtRuntimeVersion()), studioPresent, appBundled, managementBundled, health, jdks.size(), !managementBundled);
+                    esc(info.mgmtRuntimeVersion()), studioPresent, appBundled, compiler, managementBundled, health, jdks.size(), !managementBundled);
         } else {
             out.println("Doctor health      : " + health);
             out.println("App JDK bundled    : " + appBundled + " (" + info.appJdkVersion() + ")");
+            out.println("Compiler bundled   : " + compiler);
             out.println("Mgmt runtime       : " + info.mgmtRuntimeVersion() + " (bundled=" + managementBundled + ")");
             out.println("Studio UI bundled  : " + studioPresent);
             out.println("Discovered JDKs    : " + jdks.size());
@@ -602,13 +605,20 @@ public final class OpenVeyraCli {
     }
 
     static boolean appJdkBundled(RuntimeIdentity.Info info, Path base) {
+        return appToolBundled(info, base, "java") && appToolBundled(info, base, "javac");
+    }
+
+    // Check layout only. Do not launch the compiler or fall back to PATH.
+    private static boolean appToolBundled(RuntimeIdentity.Info info, Path base, String tool) {
         if (!info.appJdkPresent()) return false;
         try {
             Path root = base.toRealPath();
             Path home = Path.of(info.appJdkLocation()).toRealPath();
-            Path binary = home.resolve("bin").resolve(System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
-                    .contains("win") ? "java.exe" : "java").toRealPath();
-            return !home.equals(root) && home.startsWith(root) && binary.startsWith(home);
+            boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+            Path binary = home.resolve("bin").resolve(windows ? tool + ".exe" : tool);
+            return !home.equals(root) && home.startsWith(root) && binary.toRealPath().equals(binary)
+                    && Files.isRegularFile(binary, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(binary) > 0 && Files.isExecutable(binary);
         } catch (java.io.IOException | RuntimeException e) {
             return false;
         }
@@ -628,11 +638,27 @@ public final class OpenVeyraCli {
         return false;
     }
 
+    // Studio is a runtime operation. Keep the pre-existing runtime checks
+    // independent of compiler health so a missing javac cannot block a stop
+    // or private token rotation. Never infer runtime readiness from a single
+    // diagnostic reason; another component may be missing at the same time.
+    static boolean studioRuntimeReady(RuntimeIdentity.Info info, Path base) {
+        return info.appJdkUsable() && appToolBundled(info, base, "java")
+                && managementRuntimeBundled(base) && studioBundled(base);
+    }
+
     static String packageHealth(RuntimeIdentity.Info info, Path base) {
+        return packageHealth(info, appToolBundled(info, base, "java"), appToolBundled(info, base, "javac"),
+                managementRuntimeBundled(base), studioBundled(base));
+    }
+
+    private static String packageHealth(RuntimeIdentity.Info info, boolean launcher, boolean compiler,
+                                        boolean management, boolean studio) {
         if (!info.appJdkUsable()) return info.appJdkHealth();
-        if (!appJdkBundled(info, base)) return "APP_JDK_NOT_BUNDLED";
-        if (!managementRuntimeBundled(base)) return "MANAGEMENT_RUNTIME_NOT_BUNDLED";
-        if (!studioBundled(base)) return "STUDIO_NOT_BUNDLED";
+        if (!launcher) return "APP_JDK_NOT_BUNDLED";
+        if (!compiler) return "APP_COMPILER_NOT_BUNDLED";
+        if (!management) return "MANAGEMENT_RUNTIME_NOT_BUNDLED";
+        if (!studio) return "STUDIO_NOT_BUNDLED";
         return "OK";
     }
 
