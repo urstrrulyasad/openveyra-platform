@@ -222,6 +222,19 @@ class MaintainerRemovalPhaseTest(unittest.TestCase):
             self.assertEqual(data.readlink(), sibling)
             data.unlink()
             data.mkdir()
+            # A physical leaf under a redirected ancestor is still unsafe:
+            # configuring this JDK can modify an unrelated storage tree.
+            parent = data.parent
+            retained = parent.with_name("retained-openveyra")
+            parent.rename(retained)
+            parent.symlink_to(retained, target_is_directory=True)
+            self.assertTrue(data.is_dir() and not data.is_symlink())
+            try:
+                self.assertEqual(configure(), (1, []), "redirected service parent")
+                self.assertEqual(parent.readlink(), retained)
+            finally:
+                parent.unlink()
+                retained.rename(parent)
             for name in ("data", "agent-workspaces"):
                 path = data / name
                 for target in (sibling, sibling / "missing"):

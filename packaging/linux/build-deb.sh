@@ -178,6 +178,12 @@ if [ ! -d "${DATA_DIR}" ] || [ -L "${DATA_DIR}" ]; then
   echo "Unsafe or missing OpenVeyra service directory; restore the package directory before configuring this package." >&2
   exit 1
 fi
+# The leaf may be a physical directory under a symbolic-link ancestor.
+# Refuse the redirected tree before provisioning or changing ownership.
+if ! physical_data="\$(cd -P -- "${DATA_DIR}" && pwd -P)" || [[ "\$physical_data" != "${DATA_DIR}" ]]; then
+  echo "Redirected OpenVeyra service storage refused; restore the physical package directory before configuring." >&2
+  exit 1
+fi
 # Never follow redirected or malformed state during package configuration.
 # Both database and agent workspace ownership require explicit migration.
 for child in "${DATA_DIR}/data" "${DATA_DIR}/agent-workspaces"; do
