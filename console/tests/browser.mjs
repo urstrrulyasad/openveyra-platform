@@ -663,7 +663,7 @@ try{
   }finally{rmSync(markerHome,{recursive:true,force:true});}
  }
  const recoveryReceipts=process.platform==='win32'?
-  {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE'),rotationBackup:receiptCheck('BACKUP'),rotatedStatus:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),rotatedActive:receiptCheck('ACTIVE')}:
+  {absent:detailedStatus('ABSENT','MISSING'),older:receiptStatus('ABSENT'),empty:detailedStatus('ABSENT','PRESENT'),backup:receiptCheck('BACKUP'),present:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),active:receiptCheck('ACTIVE'),rotationBackup:receiptCheck('BACKUP'),rotatedStatus:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),rotatedActive:receiptCheck('ACTIVE'),enrollmentBefore:detailedStatus('ABSENT','MISSING'),enrollmentAfter:detailedStatus('PRESENT_UNVERIFIED','PRESENT'),enrollmentActive:receiptCheck('ACTIVE')}:
   JSON.parse(execFileSync('python3',[resolve('tests/fixtures/profile-recovery-receipts.py'),
     resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{timeout:120000,maxBuffer:16384}));
  const recoveryPrepare=localAi.getByRole('button',{name:'Prepare offline recovery handoff'});
@@ -672,6 +672,58 @@ try{
  const afterVerified=localAi.getByRole('heading',{name:'Reported present and locally verified'});
  const importRecoveryStatus=receipt=>statusFile.setInputFiles({name:'recovery-status.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(receipt))});
  const importRecoveryCheck=receipt=>loadCheck(JSON.stringify(receipt));
+ // First-time create-only enrollment and recovery are separate choices.
+ // The Linux receipts above come from an actual hidden-terminal synthetic
+ // configure-new, followed by a read-only status and active check.
+ const enrollmentPrepare=localAi.getByRole('button',{name:'Prepare new local profile'});
+ const enrollmentHandoff=localAi.getByRole('region',{name:'New local profile handoff'});
+ const enrollmentAfter=localAi.getByRole('region',{name:'Post-enrollment checks'});
+ const enrollmentVerified=localAi.getByRole('heading',{name:'Reported present and locally verified after setup review'});
+ const enrollCommand=localAi.getByText('openveyra manage ai configure-new ollama LOCAL_MODEL_NAME',{exact:true});
+ assert(await enrollmentPrepare.isDisabled());
+ for(const refused of [recoveryReceipts.older,recoveryReceipts.empty,markerOnly,recoveryReceipts.present]){
+  await importRecoveryStatus(refused);await localAi.getByText('Profile status loaded.',{exact:true}).waitFor();
+  assert(await enrollmentPrepare.isDisabled());assert.equal(await enrollCommand.count(),0);
+ }
+ await importRecoveryStatus(recoveryReceipts.enrollmentBefore);await enrollmentPrepare.click();
+ await enrollmentHandoff.waitFor();await enrollCommand.waitFor();
+ assert(await recoveryPrepare.isDisabled());assert.equal(await restoreCommand.count(),0);
+ assert.equal(await backupCommand.count(),0);assert.equal(await sourcePicker.inputValue(),'ACTIVE');
+ await enrollmentHandoff.getByText(/reserved placeholder is refused/).waitFor();
+ await enrollmentHandoff.getByText(/Never use the older configure command/).waitFor();
+ await importRecoveryStatus(markerWithPair);await enrollCommand.waitFor({state:'detached'});
+ await enrollmentHandoff.getByText(/Enrollment command withheld/).waitFor();
+ await importRecoveryStatus(recoveryReceipts.enrollmentBefore);await enrollCommand.waitFor();
+ // New setup review explicitly discards the old missing observation.
+ await enrollmentHandoff.getByRole('button',{name:'Review fresh setup reports'}).click();
+ await enrollmentAfter.waitFor();assert.equal(await enrollCommand.count(),0);
+ assert.equal(await backupCommand.count(),0);assert.equal(await enrollmentVerified.count(),0);
+ await importRecoveryStatus(recoveryReceipts.enrollmentAfter);
+ assert.equal(await enrollmentVerified.count(),0);
+ await importRecoveryCheck(recoveryReceipts.backup);await localAi.getByText(/Profile check refused/).waitFor();
+ assert.equal(await enrollmentVerified.count(),0);
+ await importRecoveryCheck(recoveryReceipts.enrollmentActive);await enrollmentVerified.waitFor();
+ await enrollmentAfter.getByText(/do not prove a new profile was created/).waitFor();
+ await enrollmentAfter.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
+ const setupAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(setupAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'AI enrollment mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ await checkFile.evaluate(async(input,body)=>{
+  const file=new File([body],'late-enrollment-check.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishEnrollmentRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify(recoveryReceipts.enrollmentActive));
+ await localAi.getByText(/Reading profile check/).waitFor();
+ await localAi.getByRole('button',{name:'Clear new profile review'}).click();
+ await checkFile.evaluate(async input=>{input.finishEnrollmentRead();delete input.finishEnrollmentRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await enrollmentAfter.count(),0);assert.equal(await enrollmentVerified.count(),0);assert(await enrollmentPrepare.isDisabled());
+ await importRecoveryStatus(recoveryReceipts.enrollmentBefore);await enrollmentPrepare.click();await enrollmentHandoff.waitFor();
+ await sourcePicker.selectOption('BACKUP');await enrollmentHandoff.waitFor({state:'detached'});
+ await profilePicker.selectOption('openai');assert.equal(await enrollmentPrepare.count(),0);
+ await profilePicker.selectOption('ollama');assert(await enrollmentPrepare.isDisabled());
+ await sourcePicker.selectOption('BACKUP');
  // Existing busy or interrupted evidence must not enable the handoff.
  assert(await recoveryPrepare.isDisabled());
  await importRecoveryStatus(markerOnly);await localAi.getByText(/key creation or publication interruption/).waitFor();
@@ -1798,6 +1850,12 @@ try{
  await page.getByRole('tab',{name:/^AI Providers/}).click();await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
  assert.equal(await profilePicker.inputValue(),'');assert.equal(await rotationCommand.count(),0);assert.equal(await rotationBackup.count(),0);
  await profilePicker.selectOption('ollama');assert(await rotationPrepare.isDisabled());
+ await importRecoveryStatus(recoveryReceipts.enrollmentBefore);await enrollmentPrepare.click();await enrollCommand.waitFor();
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await localAi.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:/^AI Providers/}).click();await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
+ assert.equal(await enrollmentHandoff.count(),0);assert.equal(await enrollCommand.count(),0);
+ await profilePicker.selectOption('ollama');assert(await enrollmentPrepare.isDisabled());
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');

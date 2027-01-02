@@ -1112,6 +1112,31 @@ test('loopback passphrase handoff requires explicit detailed present metadata an
  }
 });
 
+import {profileEnrollmentPlan,enrollmentReady,enrollmentVerified} from '../src/local-ai.ts';
+test('new local profile handoff needs detailed missing directory and independently reviewed active check after setup',()=>{
+ for(const provider of ['ollama','lm-studio','llama-cpp']){
+  assert.deepEqual(profileEnrollmentPlan(provider),[
+   'openveyra manage ai status '+provider+' --directory-state --json',
+   'openveyra manage ai configure-new '+provider+' LOCAL_MODEL_NAME',
+   'openveyra manage ai check '+provider+' --json',
+   'openveyra manage ai backup '+provider+' --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json'
+  ]);
+  assert(enrollmentReady(provider,recoveryStatus('ABSENT',provider,'MISSING')));
+  assert(!enrollmentReady(provider,recoveryStatus('ABSENT',provider,'PRESENT')));
+  for(const state of ['PRESENT_UNVERIFIED','INCOMPLETE','BUSY_OR_INTERRUPTED'])assert(!enrollmentReady(provider,recoveryStatus(state,provider)));
+  assert(enrollmentVerified(provider,recoveryStatus('PRESENT_UNVERIFIED',provider),recoveryCheck('ACTIVE',provider)));
+  assert(!enrollmentVerified(provider,recoveryStatus('PRESENT_UNVERIFIED',provider),recoveryCheck('BACKUP',provider)));
+  assert(!enrollmentVerified(provider,recoveryStatus('ABSENT',provider),recoveryCheck('ACTIVE',provider)));
+ }
+ const older=decodeProfileStatus(JSON.stringify({schemaVersion:1,kind:'openveyra-ai-status',provider:'ollama',state:'ABSENT',guidance:'discard'}),'ollama');
+ assert(!enrollmentReady('ollama',older));
+ for(const provider of ['openai','ollama;command',null]){
+  assert.equal(profileEnrollmentPlan(provider),null);
+  assert(!enrollmentReady(provider,recoveryStatus('ABSENT')));
+  assert(!enrollmentVerified(provider,recoveryStatus('PRESENT_UNVERIFIED'),recoveryCheck('ACTIVE')));
+ }
+});
+
 import {compareNativeRecovery,nativeComparisonCopy} from '../src/native-inspection.ts';
 test('interrupted MSI absence never authorizes reinstall, even without a state report',()=>{
  const receipt=decodeNativeInspection('{"jdkMajor":21,"nextAction":"REINSTALL_PREVIOUS","activationPerformed":false}','MSI');

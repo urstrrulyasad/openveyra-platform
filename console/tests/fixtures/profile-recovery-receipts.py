@@ -88,8 +88,19 @@ with tempfile.TemporaryDirectory(prefix="ov-recovery-fixture-") as directory:
     backup = root / "backup"
     source.mkdir(mode=0o700)
     active.mkdir(mode=0o700)
-    cli(source, ["configure", "ollama", "synthetic-local-model"], prompts=2)
+    # Create-only first-time enrollment through the actual local CLI. No
+    # provider transport, model server or real credential is involved.
+    enrollment_before = cli(source, ["status", "ollama", "--directory-state", "--json"])
+    assert enrollment_before["state"] == "ABSENT" and enrollment_before["directoryState"] == "MISSING"
+    assert not (source / ".openveyra").exists()
+    cli(source, ["configure-new", "ollama", "synthetic-local-model"], prompts=2)
     original = files(source / ".openveyra" / "ai")
+    enrollment_after = cli(source, ["status", "ollama", "--directory-state", "--json"])
+    enrollment_active = cli(source, ["check", "ollama", "--json"], prompts=1)
+    assert enrollment_after["state"] == "PRESENT_UNVERIFIED" and enrollment_after["directoryState"] == "PRESENT"
+    assert enrollment_active["source"] == "ACTIVE"
+    cli(source, ["configure-new", "ollama", "synthetic-other-model"], expected=2)
+    assert files(source / ".openveyra" / "ai") == original
     cli(source, ["backup", "ollama", "--to", str(backup), "--json"], prompts=1)
     retained = files(backup)
     older = cli(active, ["status", "ollama", "--json"])
@@ -139,4 +150,5 @@ with tempfile.TemporaryDirectory(prefix="ov-recovery-fixture-") as directory:
     assert files(rotation_backup) == before_rotation and files(active / ".openveyra" / "ai") == after_rotation
     assert not (active / ".openveyra" / "ai" / "usage.state").exists()
     print(json.dumps({"absent": absent, "older": older, "empty": empty_status, "backup": verified_backup, "present": present,
-        "active": verified_active, "rotationBackup": rotation_check, "rotatedStatus": rotated_status, "rotatedActive": rotated_active}))
+        "active": verified_active, "rotationBackup": rotation_check, "rotatedStatus": rotated_status, "rotatedActive": rotated_active,
+        "enrollmentBefore": enrollment_before, "enrollmentAfter": enrollment_after, "enrollmentActive": enrollment_active}))
