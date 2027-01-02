@@ -362,9 +362,10 @@ replace HTTP. It opens no model connection and reads no user profile.
 
 - `exactMappings=6/6`: all permutations of three temporary IDs must map
   back to the expected caller IDs, including the unchanged order.
-- `repeatableFallbacks=7/7`: invented, repeated or omitted IDs, an extra
-  claim, instruction text, a tool request and a truncated generation each
-  must return the original order with the same fallback result twice.
+- `repeatableFallbacks=10/10`: invented, repeated or omitted IDs, an extra
+  claim, instruction text, a tool request, a truncated generation,
+  non-UTF-8 input, malformed UTF-8 and control content each must return
+  the original order with the same fallback result twice.
   Each replay must reach the decoder; preemptive policy denial cannot count.
 
 This checks the contract, **not ranking accuracy**. Any valid permutation
@@ -375,3 +376,51 @@ signals, predeclare expected priorities, and record exact-order matches,
 unsupported replies, fallback outcomes, latency and peak memory separately.
 Retain aggregate results, not credentials or raw responses. Do not count
 timeouts or policy refusals as correct rankings.
+
+### Compare retained local-model runs without contacting a provider
+
+Use the installed management CLI in the account holding your **private
+evaluation files**. These two commands do not open a profile, start a
+model, or send data. The AI kill switch applies.
+
+```sh
+openveyra manage ai evaluation-template --json
+openveyra manage ai compare-evaluations /private/left.json /private/right.json --json
+```
+
+1. Before testing, save the template separately for each approved local
+   model in a private directory. Use new, regular UTF-8 files (32 KiB limit
+   each), absolute paths without symbolic links, and no concurrent writers.
+   Keep the three scenarios, their order and both run slots. The expected
+   orders are fixed synthetic review priorities, not ground truth.
+2. In each copy, enter the local catalog ID (`ollama`, `llama-cpp` or
+   `lm-studio`) as `provider`. Record the lowercase SHA-256 hex digests of
+   the model artifact, runtime binary and a reproducible, nonsecret settings
+   manifest as `modelSha256`, `runtimeSha256` and `settingsSha256`. Never
+   enter credentials, raw settings, model names, prompts or terminal logs.
+   Use two distinct model digests. The command checks syntax and compares
+   declarations, **not** the files behind them or the origin of receipts.
+3. For each case, use two independently retained results for the exact
+   comma-joined `input`, including repeated signals. For example the first
+   case uses `high_gc,heap_pressure,deadlock,heap_pressure`. Replace each
+   `UNTESTED` slot in `runs` with the redacted JSON **object** from the
+   corresponding `manage ai triage ... --json` call, not a quoted string.
+   Keep `PROVIDER_FALLBACK` receipts even though triage exits 2. Use
+   `UNAVAILABLE` for an attempted run with no usable receipt. Never fill
+   a second slot by copying the first. Offline-rule and budget-denial
+   receipts are not local model runs.
+4. Compare the two saved files. Exit 0 means the files were compared,
+   even if every run is untested. Exit 2 means refusal or output error.
+   Check `sameDeclaredProvider`, `sameDeclaredRuntime` and
+   `sameDeclaredSettings` before attributing differences to models.
+
+The left/right summaries show six slots each, in template order. Only a
+valid model permutation contributes to `modelOrders`; `exactOrders` counts
+the subset matching the expected sequence. The first case must preserve
+both heap observations; the receipts do not distinguish their identities.
+`identicalModelPairs` counts equal model orders, even if both are wrong.
+`doubleFallbackPairs` counts pairs of original-order fallback receipts,
+not correct rankings or proof of why fallback happened. A timeout, policy
+refusal and unsupported response can produce the same receipt. Neither
+independent execution nor accuracy, unsupported-output handling, latency,
+memory or model safety is certified. Keep separate experimental evidence.

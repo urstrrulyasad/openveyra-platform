@@ -96,6 +96,7 @@ final class LocalAiCommand {
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>] [--json]");
                 out.println("openveyra manage ai offline <signal[,signal...]> [--json] | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Protected triage --json requires an interactive terminal. Copy only the redacted JSON result line to Studio; never copy credentials or terminal logs.");
+                out.println("openveyra manage ai evaluation-template --json | compare-evaluations <absolute-left> <absolute-right> --json");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai restore <provider> --backup-root <absolute-directory> --confirm-offline [--host <dns>] [--json]");
                 out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
@@ -146,6 +147,19 @@ final class LocalAiCommand {
                 }
                 offline(args[1], args.length == 3, out);
                 return out.checkError() ? 2 : 0;
+            }
+            if ("evaluation-template".equals(args[0]) || "compare-evaluations".equals(args[0])) {
+                if (disabled) {
+                    err.println("Offline review blocked by local policy.");
+                    return 2;
+                }
+                try {
+                    out.println(LocalAiEvaluation.review(args));
+                    return out.checkError() ? 2 : 0;
+                } catch (Exception refused) {
+                    err.println("Evaluation refused. Use two distinct local model digests and complete v1 templates.");
+                    return 2;
+                }
             }
             var usage = new LocalAiUsage(profiles, java.time.Clock.systemUTC());
             if (args.length == 2 && "usage".equals(args[0]) && "--json".equals(args[1])) {
