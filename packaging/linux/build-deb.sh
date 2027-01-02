@@ -3,15 +3,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VERSION="${1:-0.1.0}"
 JDK_MAJOR="${2:-21}"
-DEFAULT_PORT="${3:-18021}"
 AGENT_JAR="${4:-}"
 OUT_DIR="${5:-$ROOT/target/installers}"
 APP_JDK_HOME="${6:-}"
 MGMT_RUNTIME_HOME="${7:-}"
 case "$JDK_MAJOR" in 8|11|17|21|25) ;; *) echo "Unsupported JDK major" >&2; exit 2;; esac
-[[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~:-]*$ && "$DEFAULT_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Invalid package version or port" >&2; exit 2; }
-(( 10#$DEFAULT_PORT >= 1 && 10#$DEFAULT_PORT <= 65535 )) || { echo "Invalid Studio port" >&2; exit 2; }
-DEFAULT_PORT="$((10#$DEFAULT_PORT))"
+[[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~:-]*$ ]] || { echo "Invalid package version" >&2; exit 2; }
+# Resolve before staging, including when invoked directly without build.sh.
+DEFAULT_PORT="$(python3 "$ROOT/scripts/validate_build_registry.py" --jdk-version "$JDK_MAJOR" --deb-port="${3:-}")"
 if [[ -n "$APP_JDK_HOME" || -n "$MGMT_RUNTIME_HOME" ]]; then
   [[ -n "$APP_JDK_HOME" && -n "$MGMT_RUNTIME_HOME" ]] || { echo "Both runtime homes are required" >&2; exit 3; }
   [[ "$(uname -m)" == x86_64 ]] || { echo "Linux DEV fixture currently requires amd64" >&2; exit 3; }

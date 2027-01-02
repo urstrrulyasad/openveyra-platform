@@ -1,5 +1,7 @@
 """Inspect generated DEB control scripts and unit files without installing anything."""
 import hashlib
+import json
+import sys
 import pathlib
 import shlex
 import shutil
@@ -10,11 +12,56 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def copy_registry(root):
+    registry = root / "build/config/jdk-versions.yaml"
+    registry.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / "build/config/jdk-versions.yaml", registry)
+    validator = root / "scripts/validate_build_registry.py"
+    validator.parent.mkdir()
+    shutil.copy2(ROOT / "scripts/validate_build_registry.py", validator)
+    for path in (ROOT / "build/patches").iterdir():
+        if path.is_dir():
+            (root / "build/patches" / path.name).mkdir(parents=True)
+    return validator, registry
+
+
+class CoexistenceRegistryTest(unittest.TestCase):
+    def test_resolve_and_reserve_ports(self):
+        validator = ROOT / "scripts/validate_build_registry.py"
+        for major, port in ((8, 18088), (11, 18011), (17, 18017), (21, 18021), (25, 18025)):
+            cmd = [sys.executable, str(validator), "--jdk-version", str(major)]
+            config = json.loads(subprocess.check_output(cmd))
+            self.assertEqual(int(config["defaultPort"]), port)
+            for requested in ("", str(port), "01234"):
+                resolved = subprocess.check_output(cmd + ["--deb-port=" + requested], text=True)
+                self.assertEqual(resolved.strip(), str(int(requested or port)))
+            for invalid in ("0", "65536", "-1", "x", "18021" if major != 21 else "18017"):
+                result = subprocess.run(cmd + ["--deb-port=" + invalid], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+
+    def test_reject_ambiguous_installer_identities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            validator, registry = copy_registry(pathlib.Path(tmp))
+            original = registry.read_text()
+            cmd = [sys.executable, str(validator), "--jdk-version", "17", "--deb-port="]
+            self.assertEqual(subprocess.check_output(cmd).strip(), b"18017")
+            for old, new in (("18017", "18021"), ("18017", "00008"), ("18017", "65536"),
+                             ("D4B2C9A0-5A18-4F6D-9B72-3C8C4E120017", "d4b2c9a0-5a18-4f6d-9b72-3c8c4e120021"),
+                             ("3C8C4E120017", "3C8C4E120019"),
+                             ("D4B2C9A0-", "D4B2C9A1-")):
+                registry.write_text(original.replace(old, new, 1))
+                result = subprocess.run(cmd, capture_output=True)
+                self.assertEqual(result.returncode, 1, new)
+                self.assertEqual(result.stdout, b"")
+
+
 @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("cc"), "dpkg-deb and C compiler required")
 class ServiceLayoutTest(unittest.TestCase):
     def test_major_specific_unit_and_maintainer_scripts(self):
         with tempfile.TemporaryDirectory() as path:
             root = pathlib.Path(path)
+            copy_registry(root)
             builder = root / "packaging/linux/build-deb.sh"
             builder.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "packaging/linux/build-deb.sh", builder)
@@ -34,8 +81,8 @@ class ServiceLayoutTest(unittest.TestCase):
                     choice = alternatives / f"etc/alternatives/openveyra-{tool}"
                     self.assertEqual(str(choice.readlink()), f"/opt/openveyra/jdk-{major}/app-jdk/bin/{tool}")
                     self.assertFalse((alternatives / "usr/bin" / tool).exists())
-            for major, port, version in ((17, 18017, "0.1.0-0rc2"), (21, 18021, "0.1.0")):
-                subprocess.run(["bash", str(builder), version, str(major), str(port),
+            for major, port, version in ((8, 18088, "0.1.0"), (17, 18017, "0.1.0-0rc2"), (21, 18021, "0.1.0")):
+                subprocess.run(["bash", str(builder), version, str(major), str(port) if major == 21 else "",
                                 str(root / "agent/target/openveyra-agent-fixture.jar")], check=True, capture_output=True)
                 package = root / f"target/installers/openveyra-{major}_{version}_amd64.deb"
                 dest = root / f"extract-{major}"
@@ -46,6 +93,8 @@ class ServiceLayoutTest(unittest.TestCase):
                 self.assertEqual(expected_hash, subprocess.check_output(
                     ["dpkg-deb", "-f", str(package), "X-OpenVeyra-Collector-SHA256"], text=True).strip())
                 self.assertIn(f"packageVersion={version}", (dest / f"opt/openveyra/jdk-{major}/openveyra-runtime.properties").read_text())
+                launcher = (dest / f"usr/local/bin/openveyra-{major}").read_text()
+                self.assertIn(f'-Dopenveyra.port="{port}"', launcher)
                 unit = (dest / f"lib/systemd/system/openveyra-{major}.service").read_text()
                 for expected in (f"User=openveyra-{major}", f"Group=openveyra-{major}", f"OPENVEYRA_PORT={port}",
                                  f"ReadWritePaths=/var/lib/openveyra/jdk-{major}", f"EnvironmentFile=/etc/openveyra/jdk-{major}.env",
