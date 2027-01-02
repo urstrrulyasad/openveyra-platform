@@ -13,6 +13,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.*;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.io.IOException;
+
+import static org.openveyra.security.PersistentAntiRollbackStore.BundleStep.*;
+import static org.openveyra.security.PersistentAntiRollbackStore.RecoveryPhase.*;
+import org.openveyra.security.PersistentAntiRollbackStore.BundleStep;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -146,5 +153,104 @@ class BundleEvidenceTest {
         var out = new PrintStream(result);
         assertEquals(2,OpenVeyraCli.run(new String[]{"update","verify-installed-bundle","21","../key","--json"},out,out));
         assertEquals("{\"installedBundleMatched\":false,\"activated\":false}",result.toString().strip());
+    }
+
+    private void reconcile(BundleStep step, BundleEvidence.InstalledCheck check) throws Exception {
+        BundleEvidence.reconcile(step,"21",replacement,original,root.resolve("release.der"),"fixture",
+                root.resolve("state"),Clock.systemUTC(),check);
+    }
+
+    private BundleEvidence.InstalledCheck installedVersion(int sequence) {
+        return (bundle,product,version,digest) -> {
+            if (!bundle.equals("{AAAAAAAA-1111-2222-3333-00000000000" + sequence + "}")
+                    || !product.equals("{BBBBBBBB-1111-2222-3333-00000000000" + sequence + "}")
+                    || !version.equals(sequence == 1 ? "1.0.0" : "1.1.0")
+                    || !digest.equals(hash((sequence == 1 ? original : replacement).resolve("engine.exe"))))
+                throw new IOException("Not the expected installed product");
+        };
+    }
+
+    @Test void onlyAdvanceAfterExactCandidateAndRecoverInterruptedCleanup() throws Exception {
+        assertThrows(IOException.class,() -> reconcile(PREPARE,installedVersion(2)));
+        assertFalse(store.recoveryRequired());
+        reconcile(PREPARE,installedVersion(1));
+        byte[] marker = Files.readAllBytes(root.resolve(".state.pending"));
+        assertEquals(BUNDLE_PENDING,store.recoveryStatus().phase());
+        assertEquals(1,store.currentSequence());
+        assertThrows(SecurityException.class,() -> store.advanceSequence(3));
+        assertThrows(SecurityException.class,() -> reconcile(PREPARE,installedVersion(1)));
+        assertThrows(IOException.class,() -> reconcile(CONFIRM_CANDIDATE,installedVersion(1)));
+        assertThrows(IOException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(2)));
+        assertArrayEquals(marker,Files.readAllBytes(root.resolve(".state.pending")));
+        reconcile(CONFIRM_CANDIDATE,installedVersion(2));
+        assertEquals(2,store.currentSequence());
+        assertFalse(store.recoveryRequired());
+
+        // Reconstruct the crash window after the floor was persisted and before marker deletion.
+        FileVaultStore.restrictOwnerOnly(Files.write(root.resolve(".state.pending"),marker));
+        assertEquals(BUNDLE_COMMITTED,store.recoveryStatus().phase());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(1)));
+        assertThrows(IOException.class,() -> reconcile(CONFIRM_CANDIDATE,installedVersion(1)));
+        reconcile(CONFIRM_CANDIDATE,installedVersion(2));
+        assertEquals(2,store.currentSequence());
+        assertFalse(store.recoveryRequired());
+    }
+
+    @Test void normalCancellationPreservesPriorFloorAndRejectsReplay() throws Exception {
+        reconcile(PREPARE,installedVersion(1));
+        check(false,"21",replacement);
+        reconcile(CONFIRM_PREVIOUS,installedVersion(1));
+        assertEquals(CLEAR,store.recoveryStatus().phase());
+        assertEquals(1,store.currentSequence());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(1)));
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_CANDIDATE,installedVersion(2)));
+    }
+
+    @Test void keepJournalOnExpirySubstitutionChangedArtifactOrRevocation() throws Exception {
+        reconcile(PREPARE,installedVersion(1));
+        var never = (BundleEvidence.InstalledCheck)(a,b,c,d) -> fail("must not probe");
+        Path state = root.resolve("state"), marker = root.resolve(".state.pending");
+        byte[] saved = Files.readAllBytes(marker);
+        assertThrows(SecurityException.class,() -> BundleEvidence.reconcile(CONFIRM_CANDIDATE,"21",replacement,
+                original,root.resolve("release.der"),"fixture",state,
+                Clock.fixed(Instant.now().plusSeconds(7200), ZoneOffset.UTC),never));
+        Path actual = replacement;
+        replacement = stage(2,"1.2.0",UnaryOperator.identity());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_CANDIDATE,never));
+        replacement = actual;
+        Path file = replacement.resolve("engine.exe");
+        Files.writeString(file,"wrong");
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_CANDIDATE,never));
+        Files.writeString(file,"engine");
+        store.revokeKey("fixture");
+        assertEquals(MANUAL_REVIEW,store.recoveryStatus().phase());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,never));
+        assertArrayEquals(saved,Files.readAllBytes(marker));
+        assertEquals(1,store.currentSequence());
+    }
+
+    @Test void refuseDirectInstallerMarkerAndChangedEvidenceDuringInspection() throws Exception {
+        String hash = "a".repeat(64);
+        Path marker = root.resolve(".state.pending");
+        byte[] bytes = Files.readAllBytes(replacement.resolve("payload.bin"));
+        assertThrows(SecurityException.class,() -> reconcile(PREPARE,
+                (a,b,c,d) -> Files.writeString(replacement.resolve("payload.bin"),"changed")));
+        assertFalse(Files.exists(marker));
+        Files.write(replacement.resolve("payload.bin"),bytes);
+        FileVaultStore.restrictOwnerOnly(Files.writeString(marker,"1:"+hash+"\n2:"+hash+"\nfixture\n"));
+        assertEquals(RESTORE_PREVIOUS,store.recoveryStatus().phase());
+        assertThrows(SecurityException.class,() -> reconcile(CONFIRM_PREVIOUS,installedVersion(1)));
+        assertTrue(store.recoveryRequired());
+    }
+
+    @Test void noImplicitMaintenanceOrCallerPaths() {
+        var bytes = new ByteArrayOutputStream();
+        var out = new PrintStream(bytes);
+        for (String action : List.of("prepare-bundle","confirm-bundle","confirm-bundle-rollback")) {
+            assertEquals(2,OpenVeyraCli.run(new String[]{"update",action,"21","fixture"},out,out));
+            assertEquals(2,OpenVeyraCli.run(new String[]{"update",action,"21","fixture","--json"},out,out));
+            assertEquals(2,OpenVeyraCli.run(new String[]{"update",action,"21","../key","--confirm-offline"},out,out));
+        }
+        assertFalse(bytes.toString().contains("../key"));
     }
 }

@@ -255,8 +255,8 @@ try{
  await rec.getByText(/Recovery phase unknown/).waitFor();
  const recRequests=[];const recCheck=req=>recRequests.push([req.method(),req.url(),req.postData()||'']);
  page.on('request',recCheck);
- const importRecovery=(phase,extra='')=>recFile.setInputFiles({name:'synthetic-recovery.json',mimeType:'application/json',
-  buffer:Buffer.from('{"installedSequence":9223372036854775807,"phase":"'+phase+'","activationPerformed":false'+extra+'}')});
+ const importRecovery=(phase,extra='',sequence='9223372036854775807')=>recFile.setInputFiles({name:'synthetic-recovery.json',mimeType:'application/json',
+  buffer:Buffer.from('{"installedSequence":'+sequence+',"phase":"'+phase+'","activationPerformed":false'+extra+'}')});
  await importRecovery('CLEAR');
  await rec.getByRole('heading',{name:'No pending marker reported'}).waitFor();
  await rec.getByText('9223372036854775807',{exact:true}).waitFor();
@@ -267,6 +267,29 @@ try{
  await importRecovery('CHECK_COMMITTED');
  await rec.getByRole('heading',{name:'New sequence already recorded'}).waitFor();
  await rec.getByText(/Do not downgrade/).waitFor();
+ await importRecovery('BUNDLE_PENDING');
+ await rec.getByRole('heading',{name:'Windows EXE maintenance pending'}).waitFor();
+ await rec.getByText(/prepare-bundle operation creates/).waitFor();
+ await rec.getByText(/confirm-bundle-rollback is the previous-version verification/).waitFor();
+ await rec.getByText(/signed inventories and actual installation/).waitFor();
+ await importRecovery('BUNDLE_COMMITTED');
+ await rec.getByRole('heading',{name:'Windows EXE candidate sequence committed'}).waitFor();
+ await rec.getByText(/recheck only the exact installed candidate/).waitFor();
+ assert.equal(await rec.getByText(/confirm-bundle-rollback/).count(),0);
+ await rec.getByText(/Do not attempt to restore a prior version/).waitFor();
+ // Check the longer EXE-specific text in the mobile viewport and axe scan.
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'EXE recovery mobile overflow');
+ const bundleRecAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(bundleRecAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:1280,height:720});
+ for(const phase of ['BUNDLE_PENDING','BUNDLE_COMMITTED']){
+  await importRecovery(phase);
+  await rec.getByText(phase,{exact:true}).waitFor();
+  await importRecovery(phase,'','0');
+  await rec.getByText(/Recovery report refused/).waitFor();
+  await rec.getByText(/Recovery phase unknown/).waitFor();
+ }
  await importRecovery('MANUAL_REVIEW');
  await rec.getByRole('heading',{name:'Manual review required'}).waitFor();
  await rec.getByText(/Do not reset or reinitialize/).waitFor();

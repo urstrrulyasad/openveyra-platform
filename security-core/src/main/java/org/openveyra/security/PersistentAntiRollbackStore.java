@@ -170,6 +170,72 @@ public final class PersistentAntiRollbackStore {
         });
     }
 
+    /** Separate protocol for a trusted, external Windows bundle operation.
+     * No installer runs under this API. The checker must refuse a mismatch,
+     * never perform changes, and must not call back into the store. */
+    public enum BundleStep { PREPARE, CONFIRM_CANDIDATE, CONFIRM_PREVIOUS }
+    @FunctionalInterface public interface BundleCheck { void verify() throws IOException; }
+
+    public void recordBundleStep(SignedPackage candidate, SignedPackage previous,
+            PublicKey key, Clock clock, BundleStep step, BundleCheck check) throws IOException {
+        java.util.Objects.requireNonNull(step);
+        java.util.Objects.requireNonNull(check);
+        locked(current -> {
+            var prior = previous.manifest();
+            var next = candidate.manifest();
+            boolean starting = step == BundleStep.PREPARE;
+            boolean committing = step == BundleStep.CONFIRM_CANDIDATE;
+            boolean alreadyCommitted = current.sequence() == next.versionSequence();
+            if (prior.versionSequence() <= 0 || next.versionSequence() <= prior.versionSequence()
+                    || !validKey(prior.keyId()) || !prior.keyId().equals(next.keyId())
+                    || (current.sequence() != prior.versionSequence() && !(committing && alreadyCommitted)))
+                throw new SecurityException("Bundle sequence or key mismatch");
+            Path pending = pendingFile();
+            if (starting && !Files.notExists(pending, NOFOLLOW))
+                throw new SecurityException("Unresolved transaction");
+            requireSigned(previous, key, current.revokedKeys(), clock);
+            requireSigned(candidate, key, current.revokedKeys(), clock);
+            // Disjoint from installSignedPair's journal. Bind the exact signed
+            // statements (including expiry), not just their sequence numbers.
+            byte[] intent = (prior.versionSequence() + ":" + fingerprint(prior.canonicalBytes()) + "\n"
+                    + next.versionSequence() + ":" + fingerprint(next.canonicalBytes()) + "\n"
+                    + next.keyId() + "\nBURN_V1:" + fingerprint(key.getEncoded()) + "\n")
+                    .getBytes(StandardCharsets.US_ASCII);
+            if (!starting) requireIntent(pending,intent);
+            check.verify();
+            // A large package inspection may outlive a signature or encounter
+            // changed files. Do not advance or remove the marker on uncertainty.
+            requireSigned(previous, key, current.revokedKeys(), clock);
+            requireSigned(candidate, key, current.revokedKeys(), clock);
+            var now = clock.instant();
+            if (!now.isBefore(prior.expiresAt()) || !now.isBefore(next.expiresAt()))
+                throw new SecurityException("Expired bundle evidence");
+            if (starting) {
+                FileVaultStore.writePrivateAtomic(pending, intent, false);
+            } else {
+                requireIntent(pending,intent);
+                if (committing && !alreadyCommitted)
+                    persist(new Snapshot(next.versionSequence(), current.revokedKeys()), true);
+                // After a crash here only the same candidate may be confirmed.
+                Files.delete(pending);
+            }
+            return null;
+        });
+    }
+
+    private static void requireIntent(Path pending, byte[] expected) throws IOException {
+        if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending,4096), expected))
+            throw new SecurityException("Different or malformed bundle transaction");
+    }
+
+    private static String fingerprint(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
     private Path pendingFile() {
         return stateFile.resolveSibling("." + stateFile.getFileName() + ".pending");
     }
@@ -178,7 +244,7 @@ public final class PersistentAntiRollbackStore {
         return locked(current -> !Files.notExists(pendingFile(), NOFOLLOW));
     }
 
-    public enum RecoveryPhase { CLEAR, RESTORE_PREVIOUS, CHECK_COMMITTED, MANUAL_REVIEW }
+    public enum RecoveryPhase { CLEAR, RESTORE_PREVIOUS, CHECK_COMMITTED, BUNDLE_PENDING, BUNDLE_COMMITTED, MANUAL_REVIEW }
     public record RecoveryStatus(long installedSequence, RecoveryPhase phase) {}
 
     /** Only report what the protected state implies. Never trust journal contents as authorization. */
@@ -190,16 +256,18 @@ public final class PersistentAntiRollbackStore {
             try {
                 String[] lines = new String(FileVaultStore.readPrivateBounded(marker, 4096),
                         StandardCharsets.US_ASCII).split("\n", -1);
-                if (lines.length == 4 && lines[3].isEmpty() && validKey(lines[2])
+                boolean bundle = lines.length == 5 && lines[4].isEmpty() && lines[3].matches("BURN_V1:[0-9a-f]{64}");
+                boolean nativePair = lines.length == 4 && lines[3].isEmpty();
+                if ((nativePair || bundle) && validKey(lines[2])
                         && !current.revokedKeys().contains(lines[2])
                         && lines[0].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")
                         && lines[1].matches("[1-9][0-9]{0,18}:[0-9a-fA-F]{64}")) {
                     long old = Long.parseLong(lines[0].substring(0, lines[0].indexOf(':')));
                     long next = Long.parseLong(lines[1].substring(0, lines[1].indexOf(':')));
                     if (old < next && current.sequence() == old)
-                        return new RecoveryStatus(current.sequence(), RecoveryPhase.RESTORE_PREVIOUS);
+                        return new RecoveryStatus(current.sequence(), bundle ? RecoveryPhase.BUNDLE_PENDING : RecoveryPhase.RESTORE_PREVIOUS);
                     if (old < next && current.sequence() == next)
-                        return new RecoveryStatus(current.sequence(), RecoveryPhase.CHECK_COMMITTED);
+                        return new RecoveryStatus(current.sequence(), bundle ? RecoveryPhase.BUNDLE_COMMITTED : RecoveryPhase.CHECK_COMMITTED);
                 }
             } catch (IOException | IllegalArgumentException | SecurityException unsafe) {
                 // Never claim clear or echo untrusted file contents when evidence is unreadable.

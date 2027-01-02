@@ -362,11 +362,28 @@ test('update recovery inspection preserves exact Java long sequences and all CLI
  assert.match(recoveryGuidance.CHECK_COMMITTED.steps.join(' '),/Do not downgrade/);
  assert.match(recoveryGuidance.MANUAL_REVIEW.steps.join(' '),/Do not reset/);
 });
+test('offline EXE recovery phases offer only operator-confirmation guidance, never an installer action',()=>{
+ for(const phase of ['BUNDLE_PENDING','BUNDLE_COMMITTED'] as const){
+  assert.deepEqual(decodeUpdateRecovery(JSON.stringify({installedSequence:1,phase,activationPerformed:false})),
+   {installedSequence:'1',phase,activationPerformed:false});
+ }
+ const pending=recoveryGuidance.BUNDLE_PENDING.steps.join(' ');
+ assert.match(pending,/prepare-bundle/);
+ assert.match(pending,/confirm-bundle-rollback/);
+ assert.match(pending,/signed inventories and actual installation/);
+ assert.match(pending,/does not run an installer, uninstall or downgrade/);
+ assert.match(pending,/recover-msi\) does not apply to EXE bundles/);
+ const committed=recoveryGuidance.BUNDLE_COMMITTED.steps.join(' ');
+ assert.match(committed,/confirm-bundle operation to recheck only the exact installed candidate/);
+ assert.doesNotMatch(committed,/confirm-bundle-rollback|prepare-bundle/);
+ assert.match(committed,/Do not attempt to restore a prior version or lower the committed floor/);
+});
 test('update recovery refuses malformed, duplicate, oversized, unbounded or non-CLI reports',()=>{
  const valid='{"installedSequence":7,"phase":"CLEAR","activationPerformed":false}';
  for(const patch of [{activationPerformed:true},{activationPerformed:'false'},{phase:'UNKNOWN'},{phase:'CLEAR\n'},
    {phase:[]},{installedSequence:'7'},{installedSequence:null},{installedSequence:-1},{installedSequence:1.5},
    {phase:'RESTORE_PREVIOUS',installedSequence:0},{phase:'CHECK_COMMITTED',installedSequence:0},
+   {phase:'BUNDLE_PENDING',installedSequence:0},{phase:'BUNDLE_COMMITTED',installedSequence:0},
    {state:'/private/state'},{rawError:'secret'},{revokedKeyIds:[]}]){
   assert.throws(()=>decodeUpdateRecovery(JSON.stringify({...JSON.parse(valid),...patch})));
  }

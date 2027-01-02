@@ -202,6 +202,11 @@ marker), **not** proof of a healthy installation. Exit 2 requires attention:
   version. Confirm no installer process remains active before recovery.
 - CHECK_COMMITTED: the new sequence was recorded. Verify that installed
   version with the original signed pair; never manually lower the floor.
+- BUNDLE_PENDING: [operator-managed Windows EXE maintenance](WINDOWS_BUNDLE_EVIDENCE.md)
+  was prepared. Determine whether the exact original or candidate is installed
+  before confirmation. Neither direct MSI nor Debian recovery applies.
+- BUNDLE_COMMITTED: the Windows EXE sequence was advanced. Confirm only
+  the exact new candidate to finish cleanup; do not downgrade.
 - MANUAL_REVIEW: marker data is unsafe, inconsistent, malformed or the key
   was revoked. Preserve operator state and investigate before proceeding.
 - An invalid or missing protected state or lock can prevent the report

@@ -2,6 +2,7 @@ package org.openveyra.cli;
 
 import org.openveyra.security.PersistentAntiRollbackStore;
 import org.openveyra.security.PersistentAntiRollbackStore.SignedPackage;
+import org.openveyra.security.PersistentAntiRollbackStore.BundleStep;
 import org.openveyra.security.UpdateVerifier;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -15,7 +16,7 @@ import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Set;
 
-/** Offline comparison only: the signing authority attests the extracted chain.
+/** Offline comparison and protected journal: the signing authority attests the extracted chain.
  * Never run a candidate to discover its identity. No installer command is exposed here. */
 final class BundleEvidence {
     private static final String GUID = "\\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\\}";
@@ -67,20 +68,71 @@ final class BundleEvidence {
         }
     }
 
-    static void verifyPair(String major, Path nextDir, Path priorDir, Path keyFile, String keyId, Path state,
-                           Clock clock, InstalledCheck check) throws Exception {
+    static int maintenance(String[] args, PrintStream out, PrintStream err, Clock clock) {
+        try {
+            if (args.length != 5 || !"update".equals(args[0]) || !args[2].matches("8|11|17|21|25")
+                    || !args[3].matches("[A-Za-z0-9_.-]{1,64}") || !"--confirm-offline".equals(args[4])
+                    || !LocalWindowsStudio.windows()) throw new IllegalArgumentException();
+            BundleStep step = switch (args[1]) {
+                case "prepare-bundle" -> BundleStep.PREPARE;
+                case "confirm-bundle" -> BundleStep.CONFIRM_CANDIDATE;
+                case "confirm-bundle-rollback" -> BundleStep.CONFIRM_PREVIOUS;
+                default -> throw new IllegalArgumentException();
+            };
+            var windows = new WindowsMsi(args[2]);
+            Path root = windows.protectedBundleRoot();
+            reconcile(step, args[2], root.resolve("candidate"), root.resolve("previous"),
+                    root.resolve("release.der"), args[3], root.resolve("state"), clock, windows::checkBurnCache);
+            out.println(switch (step) {
+                case PREPARE -> "Original verified. Windows bundle maintenance recorded as pending. No installer started.";
+                case CONFIRM_CANDIDATE -> "New Windows bundle verified and sequence committed. No installer started.";
+                case CONFIRM_PREVIOUS -> "Original Windows bundle verified. Sequence unchanged. No installer started.";
+            });
+            return 0;
+        } catch (Exception refused) {
+            err.println("Windows bundle operation not confirmed. Preserve both signed inventories and state; inspect recovery status.");
+            return 2;
+        }
+    }
+
+    static void reconcile(BundleStep step, String major, Path nextDir, Path priorDir, Path keyFile, String keyId,
+                          Path state, Clock clock, InstalledCheck probe) throws Exception {
         var next = stage(nextDir, keyId);
         var prior = stage(priorDir, keyId);
-        if (MsiUpdateCommand.version(next.manifest().versionLabel())
-                <= MsiUpdateCommand.version(prior.manifest().versionLabel())) throw new SecurityException();
         var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyFile, 4096));
         var store = new PersistentAntiRollbackStore(state);
-        store.verifySignedPair(next, prior, key, clock);
+        store.recordBundleStep(next, prior, key, clock, step, () -> {
+            boolean candidate = step == BundleStep.CONFIRM_CANDIDATE;
+            var selected = candidate ? next : prior;
+            var identity = inspectPair(next, prior, major, candidate);
+            try {
+                probe.verify(identity.bundle, identity.product, selected.manifest().versionLabel(), identity.engine);
+            } catch (Exception unavailable) {
+                throw new IOException("Installed Windows bundle not confirmed", unavailable);
+            }
+        });
+    }
+
+    private static Identity inspectPair(SignedPackage next, SignedPackage prior, String major, boolean candidate)
+            throws IOException {
+        if (MsiUpdateCommand.version(next.manifest().versionLabel())
+                <= MsiUpdateCommand.version(prior.manifest().versionLabel())) throw new SecurityException();
         var before = inspect(prior, major);
         var after = inspect(next, major);
         if (Set.of(before.bundle, before.product, after.bundle, after.product).size() != 4
                 || before.executable.equals(after.executable) || before.msi.equals(after.msi))
             throw new SecurityException();
+        return candidate ? after : before;
+    }
+
+    static void verifyPair(String major, Path nextDir, Path priorDir, Path keyFile, String keyId, Path state,
+                           Clock clock, InstalledCheck check) throws Exception {
+        var next = stage(nextDir, keyId);
+        var prior = stage(priorDir, keyId);
+        var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyFile, 4096));
+        var store = new PersistentAntiRollbackStore(state);
+        store.verifySignedPair(next, prior, key, clock);
+        var before = inspectPair(next, prior, major, false);
         if (check != null)
             check.verify(before.bundle, before.product, prior.manifest().versionLabel(), before.engine);
         // Recheck both signatures, expiry, revocation, pending work and floor after long reads.
