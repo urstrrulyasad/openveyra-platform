@@ -25,7 +25,13 @@ truncated at the retained cap; exceeding the drain budget refuses the entire
 operation and cancels the worker instead of spending the full deadline
 draining output. Timeout is reported as termination only after the local
 wrapper confirms exit. Unconfirmed termination or reader cleanup is a
-failure, not a successful advisory. The native die-with-parent boundary
+failure, not a successful advisory. On cancellation or a pipe failure,
+monitor cleanup requests forced termination when needed, waits up to five
+seconds for confirmed wrapper exit and up to two seconds for its output
+reader to finish. Repeated interruptions do not skip these bounded checks;
+the caller's interrupted status and original failure are preserved, with
+unconfirmed cleanup recorded as an additional failure. No advisory or partial
+output is returned on cancellation. The native die-with-parent boundary
 remains necessary for descendant containment. Filesystem inputs are checked for symlinks, hardlinks and special files.
 Agent outputs are untrusted data, not authority to execute further tools.
 
