@@ -135,8 +135,11 @@ commands or returning registration details.
 - Exit 2: unknown or unsupported. Do not proceed.
 
 An exit of 0 only means the query ran. Both outcomes have
-activationPerformed=false. The MSI adapter repeats this check during a
-transaction and retains the journal on uncertainty after replacement starts.
+activationPerformed=false. The direct MSI adapter checks for related EXE
+registrations both before and after inspecting the installed product.
+A registration detected during preflight prevents a new journal from being
+created. During replacement, rollback or committed-product confirmation,
+a late registration or failed query leaves the existing journal intact.
 Keep the maintenance window exclusive: these checks do not lock the registry.
 EXE recovery is not provided by this command. Burn's [cached engine and
 complete bundle](https://docs.firegiant.com/wix/tools/signing/) are different

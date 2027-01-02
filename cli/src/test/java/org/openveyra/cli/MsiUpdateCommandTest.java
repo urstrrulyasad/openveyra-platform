@@ -43,6 +43,7 @@ class MsiUpdateCommandTest {
     private static final class Fixture implements MsiUpdateCommand.Installer {
         final List<Long> attempts = new ArrayList<>();
         int exit;
+        int observations, bundleOnObservation;
         long installed = 1;
         boolean sameCode, transactionChecked, bundled, running, runningAfterInstall;
         @Override public void requireNoKnownTargetProcess() throws IOException {
@@ -54,6 +55,7 @@ class MsiUpdateCommandTest {
             return sameCode ? "same" : item.manifest().versionLabel();
         }
         @Override public Presence presence(SignedPackage item, String code) {
+            if (++observations == bundleOnObservation) bundled = true;
             return installed == 0 ? Presence.ABSENT : installed == item.manifest().versionSequence()
                     ? Presence.EXACT : Presence.OTHER;
         }
@@ -167,6 +169,69 @@ class MsiUpdateCommandTest {
         assertEquals(List.of(2L),f.attempts);
         assertTrue(db.recoveryRequired());
         assertEquals(1,db.currentSequence());
+    }
+
+    @Test void bundleDetectedDuringPriorLookupStopsBeforeJournaling() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        f.bundleOnObservation = 1;
+        var operation = new MsiUpdateCommand(f, next, prior);
+        assertThrows(IOException.class, () -> db.installSignedPair(next, prior, key.getPublic(), clock, operation, false));
+        assertTrue(f.attempts.isEmpty());
+        assertFalse(db.recoveryRequired());
+        assertEquals(1, db.currentSequence());
+    }
+
+    @Test void bundleDuringFinalProductLookupCannotCommitOrClearRecovery() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        var operation = new MsiUpdateCommand(f, next, prior);
+        // The prior was direct at preflight, but Burn appeared during the candidate check.
+        f.bundleOnObservation = 2;
+        assertThrows(IOException.class, () -> db.installSignedPair(next, prior, key.getPublic(), clock, operation, false));
+        assertEquals(2, f.installed);
+        assertEquals(1, db.currentSequence());
+        assertTrue(db.recoveryRequired());
+        Path pending = root.resolve(".state.pending");
+        byte[] marker = Files.readAllBytes(pending);
+
+        // A prior product match cannot finish recovery if ownership changes during observation.
+        f.bundled = false;
+        f.installed = 1;
+        f.bundleOnObservation = f.observations + 1;
+        assertThrows(IOException.class, () -> db.installSignedPair(next, prior, key.getPublic(), clock, operation, true));
+        assertArrayEquals(marker, Files.readAllBytes(pending));
+        assertEquals(1, db.currentSequence());
+        assertEquals(List.of(2L), f.attempts);
+        f.bundled = false;
+        assertEquals(Outcome.RESTORED, db.installSignedPair(next, prior, key.getPublic(), clock, operation, true));
+        assertFalse(db.recoveryRequired());
+    }
+
+    @Test void bundleDuringConfirmationRetainsAlreadyCommittedJournal() throws Exception {
+        var prior = item(1, "1.0.0");
+        var next = item(2, "1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"), 1);
+        var f = new Fixture();
+        var operation = new MsiUpdateCommand(f, next, prior);
+        f.exit = 3010;
+        assertThrows(IOException.class, () -> db.installSignedPair(next, prior, key.getPublic(), clock, operation, false));
+        Path pending = root.resolve(".state.pending");
+        byte[] marker = Files.readAllBytes(pending);
+        assertEquals(Outcome.RESTORED, db.installSignedPair(next, prior, key.getPublic(), clock, operation, true));
+        f.exit = 0;
+        assertEquals(Outcome.COMMITTED, db.installSignedPair(next, prior, key.getPublic(), clock, operation, false));
+        Files.write(pending, marker);
+        FileVaultStore.restrictOwnerOnly(pending);
+        f.bundleOnObservation = f.observations + 1;
+        assertThrows(IOException.class, () -> db.installSignedPair(next, prior, key.getPublic(), clock, operation, true));
+        assertArrayEquals(marker, Files.readAllBytes(pending));
+        assertEquals(2, db.currentSequence());
+        assertEquals(List.of(2L, 2L), f.attempts);
     }
 
     @Test void selectedJdkProcessBlocksMaintenanceNotReadOnlyInspection() throws Exception {

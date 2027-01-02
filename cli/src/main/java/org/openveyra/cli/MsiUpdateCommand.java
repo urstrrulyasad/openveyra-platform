@@ -128,6 +128,8 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         if (installer.relatedBundle()) throw new IOException("Related Windows EXE registration");
     }
 
+    // Recheck both conditions after product observation. An exact MSI match
+    // alone cannot confirm direct ownership if Burn registered during the query.
     private void requireQuiescentDirect() throws IOException {
         requireDirect();
         installer.requireNoKnownTargetProcess();
@@ -139,7 +141,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         String previousCode = installer.productCode(previous, false);
         if (nextCode.equals(previousCode) || installer.presence(previous, previousCode) != Presence.EXACT)
             throw new SecurityException("Expected installed prior product");
-        installer.requireNoKnownTargetProcess();
+        requireQuiescentDirect();
     }
 
     @Override public boolean applyAndCheck() throws IOException {
@@ -151,7 +153,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         if (code == 1603) return false;
         if (code != 0) throw new IOException("Installer outcome requires operator review");
         boolean exact = installer.presence(candidate, nextCode) == Presence.EXACT;
-        installer.requireNoKnownTargetProcess();
+        requireQuiescentDirect();
         return exact;
     }
 
@@ -172,14 +174,14 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             }
             case OTHER -> false;
         };
-        installer.requireNoKnownTargetProcess();
+        requireQuiescentDirect();
         return restored;
     }
 
     @Override public boolean committedVersionPresent() throws IOException {
         requireQuiescentDirect();
         boolean exact = installer.presence(candidate, installer.productCode(candidate, true)) == Presence.EXACT;
-        installer.requireNoKnownTargetProcess();
+        requireQuiescentDirect();
         return exact;
     }
 }
