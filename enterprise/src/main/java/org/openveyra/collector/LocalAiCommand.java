@@ -11,6 +11,8 @@ import org.openveyra.shield.ShieldEngine;
 
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.time.Instant;
 import java.util.*;
 
@@ -58,7 +60,7 @@ final class LocalAiCommand {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
-                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--host <dns>]");
+                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
                 return 0;
@@ -133,7 +135,8 @@ final class LocalAiCommand {
             boolean configure = args.length == 3 && "configure".equals(args[0]);
             boolean triage = (args.length == 3 || args.length == 4 && "--allow-external".equals(args[3]))
                     && "triage".equals(args[0]);
-            boolean check = args.length == 2 && "check".equals(args[0]);
+            boolean backupCheck = args.length == 4 && "check".equals(args[0]) && "--backup-root".equals(args[2]);
+            boolean check = args.length == 2 && "check".equals(args[0]) || backupCheck;
             if (!configure && !triage && !check) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
@@ -155,13 +158,15 @@ final class LocalAiCommand {
                     observations.add(new AiGateway.Observation(observations.size() + 1, signal, Map.of()));
                 }
             }
+            var store = backupCheck
+                    ? backupStore(profiles, Path.of(args[3]), provider)
+                    : new AiProfileStore(profiles);
             if (prompt == null) {
                 err.println("An interactive terminal is required for hidden credential input.");
                 return 2;
             }
             passphrase = prompt.read("Profile passphrase (12+ characters): ");
             if (passphrase == null || passphrase.length < 12 || passphrase.length > 4096) return 2;
-            var store = new AiProfileStore(profiles);
             var audit = new AuditLedger();
             if (configure) {
                 confirmation = prompt.read("Confirm profile passphrase: ");
@@ -173,6 +178,10 @@ final class LocalAiCommand {
             }
             var profile = store.unlock(provider, host, passphrase, audit);
             if (check) {
+                if (backupCheck) {
+                    validateBackup(profiles, Path.of(args[3]), provider);
+                    out.println("Selected encrypted backup verified. Nothing restored or activated.");
+                }
                 out.println("Encrypted profile and provider binding verified locally. No provider contacted.");
                 out.println("Connectivity, credential validity and model availability were not tested.");
                 return 0;
@@ -205,6 +214,37 @@ final class LocalAiCommand {
         } finally {
             for (char[] secret : new char[][]{passphrase, confirmation, apiKey})
                 if (secret != null) Arrays.fill(secret, '\0');
+        }
+    }
+
+    private static AiProfileStore backupStore(Path profiles, Path root, String provider) throws Exception {
+        validateBackup(profiles, root, provider);
+        return new AiProfileStore(root);
+    }
+
+    private static void validateBackup(Path profiles, Path root, String provider) throws Exception {
+        Path active = profiles.toAbsolutePath().normalize();
+        if (!root.isAbsolute() || !root.equals(root.normalize())
+                || root.startsWith(active) || active.startsWith(root))
+            throw new SecurityException("Separate absolute backup root required");
+        // Reuse the existing strict protected-file checks (including symlink,
+        // hardlink and file permission checks), never create paths or locks.
+        if (new AiProfileStore(root).status(provider) != AiProfileStore.State.PRESENT_UNVERIFIED
+                || org.openveyra.security.FileVaultStore.privateFilePresent(root.resolve(provider).resolve("master.key.creating")))
+            throw new SecurityException("Complete idle backup required");
+        Path actual = root.toRealPath();
+        Path actualProvider = root.resolve(provider).toRealPath();
+        if (!actualProvider.equals(actual.resolve(provider)))
+            throw new SecurityException("Backup provider directory must not be redirected");
+        // Reject an alias of the live profile root as well.
+        if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)) {
+            Path live = active.toRealPath();
+            if (actual.startsWith(live) || live.startsWith(actual))
+                throw new SecurityException("Separate backup root required");
+            var liveProvider = live.resolve(provider);
+            if (Files.exists(liveProvider, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isSameFile(actualProvider, liveProvider))
+                throw new SecurityException("Separate provider backup required");
         }
     }
 
