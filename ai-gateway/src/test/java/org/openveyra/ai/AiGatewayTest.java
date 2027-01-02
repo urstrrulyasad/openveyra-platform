@@ -118,6 +118,13 @@ class AiGatewayTest {
         }
         assertThrows(IllegalArgumentException.class, () -> AiGateway.parseAndValidateOrder(
                 "{\"orderedObservationIds\":[1,1]}", List.of(1,1)));
+        for (String bad : List.of("\0{\"orderedObservationIds\":[1,2]}",
+                "{\"orderedObservationIds\":[1,2]}\0", "{\"orderedObservationIds\":[1,\0132]}",
+                "{\"orderedObservationIds\":[1,2]} {}", "{\"orderedObservationIds\":[1,2],\"orderedObservationIds\":[2,1]}",
+                "{\"orderedObservationIds\":[1.0,2]}", "{\"orderedObservationIds\":[1e0,2]}")) {
+            assertThrows(IllegalArgumentException.class, () -> AiGateway.parseAndValidateOrder(bad, List.of(1,2)));
+        }
+
         assertFalse(AiGateway.publicAddress(java.net.InetAddress.getByName("fc00::1")));
         assertFalse(AiGateway.publicAddress(java.net.InetAddress.getByName("100.64.0.1")));
 

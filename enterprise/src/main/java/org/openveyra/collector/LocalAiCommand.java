@@ -38,10 +38,21 @@ final class LocalAiCommand {
         var selected = Set.of(input.split(",", -1)); // duplicates are ambiguous
         if (selected.isEmpty() || !SIGNALS.containsAll(selected)) throw new IllegalArgumentException("Invalid signals");
         out.println("Mode: offline rules. Fixed review order, not a diagnosis. No provider contacted.");
+        checklist(selected, out);
+        out.println("Advisory only; no changes applied.");
+    }
+
+    private static void checklist(Set<String> selected, PrintStream out) {
         for (Step step : PLAYBOOK) {
             if (selected.contains(step.signal())) out.println(step.signal() + ": " + step.guidance());
         }
-        out.println("Advisory only; no changes applied.");
+    }
+
+    /** Additional deterministic review, without another provider request or raw reply data. */
+    private static void fallbackChecklist(List<AiGateway.Observation> observations, PrintStream out) {
+        out.println("Offline review checklist: fixed local priority, not a model diagnosis. No additional provider contacted.");
+        checklist(observations.stream().map(AiGateway.Observation::signal)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet()), out);
     }
 
     @FunctionalInterface interface SecretPrompt { char[] read(String label); }
@@ -55,6 +66,14 @@ final class LocalAiCommand {
 
     static int run(String[] args, Path profiles, SecretPrompt prompt, Map<String, String> env,
                    PrintStream out, PrintStream err) {
+        return run(args, profiles, prompt, env, out, err, HttpAiTransport::new);
+    }
+
+    // Package-local synthetic fixture seam; the installed CLI always uses the
+    // fixed HttpAiTransport factory, never a caller-selected executable or URL.
+    static int run(String[] args, Path profiles, SecretPrompt prompt, Map<String, String> env,
+                   PrintStream out, PrintStream err,
+                   java.util.function.Supplier<AiGateway.ProviderTransport> transport) {
         char[] passphrase = null, confirmation = null, apiKey = null;
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
@@ -223,15 +242,30 @@ final class LocalAiCommand {
                     Set.of(profile.config().endpoint().getHost()), Set.of(), profiles, false, false, 1);
             var gateway = new AiGateway(new SentinelEngine(audit, banking), profile.vault(),
                     new ShieldEngine(policy), audit, banking);
-            var result = usage.invoke(provider, profile.config().maxTokensPerCall(),
-                    () -> gateway.triage(token, profile.config(), observations, new HttpAiTransport(), now));
+            AiGateway.TriageResult result;
+            try {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                result = usage.invoke(provider, profile.config().maxTokensPerCall(), () -> {
+                    // A cancelled caller must not construct a new transport or issue another request.
+                    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                    return gateway.triage(token, profile.config(), observations, transport.get(), now);
+                });
+            } catch (LocalAiUsage.Exhausted exhausted) {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                err.println("External AI daily attempt limit reached. No call made. See manage ai usage.");
+                fallbackChecklist(observations, out);
+                out.println("Advisory only; no changes applied.");
+                return 2;
+            }
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
             out.println("Mode: " + result.mode());
             out.println("Order: " + result.orderedIds().stream().map(id -> observations.get(id - 1).signal()).toList());
             out.println("Reason: " + result.reason());
+            if (result.usedFallback()) fallbackChecklist(observations, out);
             out.println("Advisory only; no changes applied.");
-            return result.usedFallback() ? 2 : 0;
-        } catch (LocalAiUsage.Exhausted e) {
-            err.println("External AI daily attempt limit reached. No call made. See manage ai usage.");
+            return result.usedFallback() || out.checkError() ? 2 : 0;
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            err.println("AI triage interrupted. No advisory returned.");
             return 2;
         } catch (org.openveyra.security.PrivateStateFile.Busy e) {
             err.println("Local AI state is busy. No concurrent call made.");

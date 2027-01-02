@@ -94,6 +94,27 @@ class ProviderMessagesTest {
             assertThrows(IllegalArgumentException.class, () -> ProviderMessages.request(config(id), observations));
     }
 
+    @Test
+    void rejectsNonUtf8EnvelopesAndInvalidBytesEvenInIgnoredMetadata() throws Exception {
+        String valid = "{\"orderedObservationIds\":[2,1]}";
+        for (String provider : List.of("ollama", "lm-studio", "llama-cpp", "anthropic")) {
+            byte[] wire = envelope(provider, valid, false);
+            String text = new String(wire, StandardCharsets.UTF_8);
+            byte[] utf16 = text.getBytes(StandardCharsets.UTF_16);
+            assertThrows(IOException.class, () -> ProviderMessages.response(config(provider), utf16, observations));
+            byte[] bom = ("\uFEFF" + text).getBytes(StandardCharsets.UTF_8);
+            assertThrows(IOException.class, () -> ProviderMessages.response(config(provider), bom, observations));
+            // An otherwise valid message with malformed UTF-8 in unrelated envelope metadata.
+            byte[] prefix = "{\"ignored\":\"".getBytes(StandardCharsets.UTF_8);
+            byte[] suffix = ("\"," + text.substring(1)).getBytes(StandardCharsets.UTF_8);
+            byte[] invalid = java.util.Arrays.copyOf(prefix, prefix.length + 2 + suffix.length);
+            invalid[prefix.length] = (byte)0xC3;
+            invalid[prefix.length+1] = (byte)0x28;
+            System.arraycopy(suffix,0,invalid,prefix.length+2,suffix.length);
+            assertThrows(IOException.class, () -> ProviderMessages.response(config(provider), invalid, observations));
+        }
+    }
+
     private byte[] envelope(String id, String content, boolean maliciousToolCall) throws IOException {
         var root = json.createObjectNode();
         switch (ProviderCatalog.get(id).format()) {
