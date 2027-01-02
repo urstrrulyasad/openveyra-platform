@@ -67,6 +67,37 @@ Neither operation restores customer data. File and registration checks are
 not a service health test. Native lifecycle and power-loss qualification
 remain separate from the Java adapter tests.
 
+## Inspect interrupted direct MSI maintenance without changes
+
+After independently confirming no installer is running, no reboot is
+pending, and that the maintenance window is still exclusive, run:
+
+    openveyra update inspect-msi 21 release-key-1 --json
+
+This read-only inspection requires a matching pending native-pair journal,
+both valid signed MSI payloads, the same per-JDK protected maintenance
+root and trusted key, and the same external elevated CLI. It checks both
+MSI product identities, the candidate rollback guard, current sequence
+and consistent observations from two installed-family queries; it refuses related
+Burn registrations. It does not inspect or change customer databases,
+run any installer, advance the floor, or clear the pending marker.
+
+- CONFIRM_PREVIOUS: previous product matches while the prior floor remains.
+- REINSTALL_PREVIOUS: both related product queries and the installation
+  directory indicate absence while the prior floor remains. Reinstallation
+  is eligible for explicit recovery, not already performed.
+- CONFIRM_COMMITTED: new product matches an already committed floor.
+  Downgrade is not eligible.
+
+The JSON includes the selected JDK major, nextAction, and
+activationPerformed=false. Exit 0 is point-in-time guidance only, not
+permission to proceed. Exit 2 means uncertainty or refusal; keep all
+evidence and review manually. Do not treat a missing package or expired
+signature as permission to reset state. A later explicit recover-msi
+operation rechecks its own requirements and may perform a native package
+operation. The inspection does not change its recovery contract. Real
+Windows lifecycle and interruption qualification remain separate.
+
 ## Check for an EXE-managed installation first
 
     openveyra update bundle-status 21 --json

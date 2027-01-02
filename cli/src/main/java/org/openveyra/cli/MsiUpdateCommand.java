@@ -2,6 +2,8 @@ package org.openveyra.cli;
 
 import org.openveyra.security.PersistentAntiRollbackStore;
 import org.openveyra.security.PersistentAntiRollbackStore.SignedPackage;
+import org.openveyra.security.PersistentAntiRollbackStore.NativeRecoveryStep;
+import org.openveyra.security.PersistentAntiRollbackStore.RecoveryPhase;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -73,6 +75,52 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             err.println("MSI maintenance not confirmed. Inspect Windows Installer, protected state and recovery marker.");
             return 2;
         }
+    }
+
+    static int inspect(String[] args, PrintStream out, PrintStream err) {
+        if (!(args.length == 4 || args.length == 5 && "--json".equals(args[4]))
+                || !"update".equals(args[0]) || !"inspect-msi".equals(args[1])
+                || !args[2].matches("8|11|17|21|25") || !args[3].matches("[A-Za-z0-9_.-]{1,64}")
+                || !LocalWindowsStudio.windows()) {
+            err.println("Expected Windows MSI inspection with a supported JDK, key ID and optional --json.");
+            return 2;
+        }
+        try {
+            WindowsMsi windows = new WindowsMsi(args[2]);
+            Path root = windows.protectedRoot();
+            var next = read(root.resolve("candidate"),args[3]);
+            var prior = read(root.resolve("previous"),args[3]);
+            var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(root.resolve("release.der"),4096));
+            var store = new PersistentAntiRollbackStore(root.resolve("state"));
+            var adapter = new MsiUpdateCommand(windows,next,prior);
+            var step = store.inspectNativeRecovery(next,prior,key,Clock.systemUTC(),adapter::inspectRecovery);
+            if (args.length == 5) out.println("{\"jdkMajor\":" + args[2] + ",\"nextAction\":\"" + step
+                    + "\",\"activationPerformed\":false}");
+            else out.println("MSI recovery observation: " + step + ". No package or state changed.");
+            return out.checkError() ? 2 : 0;
+        } catch (Exception refused) {
+            err.println("MSI recovery inspection refused. Keep both packages and protected state; review manually.");
+            return 2;
+        }
+    }
+
+    NativeRecoveryStep inspectRecovery(RecoveryPhase phase) throws IOException {
+        requireDirect();
+        String next = installer.productCode(candidate,true), prior = installer.productCode(previous,false);
+        if (next.equals(prior)) throw new SecurityException("Ambiguous MSI product codes");
+        Presence nextState = installer.presence(candidate,next), priorState = installer.presence(previous,prior);
+        requireDirect();
+        return inspectPresence(phase,nextState,priorState);
+    }
+
+    static NativeRecoveryStep inspectPresence(RecoveryPhase phase, Presence next, Presence prior) {
+        if (phase == RecoveryPhase.CHECK_COMMITTED && next == Presence.EXACT && prior == Presence.OTHER)
+            return NativeRecoveryStep.CONFIRM_COMMITTED;
+        if (phase == RecoveryPhase.RESTORE_PREVIOUS) {
+            if (next == Presence.OTHER && prior == Presence.EXACT) return NativeRecoveryStep.CONFIRM_PREVIOUS;
+            if (next == Presence.ABSENT && prior == Presence.ABSENT) return NativeRecoveryStep.REINSTALL_PREVIOUS;
+        }
+        throw new SecurityException("Uncertain installed product");
     }
 
     private void requireDirect() throws IOException {

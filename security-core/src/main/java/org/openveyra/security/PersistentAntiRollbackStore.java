@@ -131,9 +131,7 @@ public final class PersistentAntiRollbackStore {
                     || !prior.keyId().equals(next.keyId()))
                 throw new SecurityException("Invalid signed upgrade pair");
             Path pending = pendingFile();
-            byte[] intent = (prior.versionSequence() + ":" + prior.payloadSha256() + "\n"
-                    + next.versionSequence() + ":" + next.payloadSha256() + "\n"
-                    + next.keyId() + "\n").getBytes(StandardCharsets.US_ASCII);
+            byte[] intent = nativeIntent(prior, next);
             if (recover) {
                 if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending, 4096), intent))
                     throw new SecurityException("Different interrupted update");
@@ -167,6 +165,50 @@ public final class PersistentAntiRollbackStore {
             if (!installer.restoreAndCheck()) throw new IOException("Previous package recovery failed");
             Files.delete(pending);
             return Outcome.RESTORED;
+        });
+    }
+
+    private static byte[] nativeIntent(UpdateVerifier.Manifest prior, UpdateVerifier.Manifest next) {
+        return (prior.versionSequence() + ":" + prior.payloadSha256() + "\n"
+                + next.versionSequence() + ":" + next.payloadSha256() + "\n"
+                + next.keyId() + "\n").getBytes(StandardCharsets.US_ASCII);
+    }
+
+    public enum NativeRecoveryStep { CONFIRM_PREVIOUS, REINSTALL_PREVIOUS, CONFIRM_COMMITTED }
+    @FunctionalInterface public interface NativeRecoveryProbe {
+        NativeRecoveryStep inspect(RecoveryPhase phase) throws IOException;
+    }
+
+    /** Read-only snapshot of a pending native package operation. Trusted, non-mutating probe only.
+     * Both signed payloads are mandatory here; actual recovery keeps its existing contract. */
+    public NativeRecoveryStep inspectNativeRecovery(SignedPackage candidate, SignedPackage previous,
+            PublicKey key, Clock clock, NativeRecoveryProbe probe) throws IOException {
+        java.util.Objects.requireNonNull(probe);
+        return locked(current -> {
+            var prior = previous.manifest();
+            var next = candidate.manifest();
+            if (prior.versionSequence() < 1 || next.versionSequence() <= prior.versionSequence()
+                    || !prior.keyId().equals(next.keyId()))
+                throw new SecurityException("Invalid signed upgrade pair");
+            RecoveryPhase phase;
+            if (current.sequence() == prior.versionSequence()) phase = RecoveryPhase.RESTORE_PREVIOUS;
+            else if (current.sequence() == next.versionSequence()) phase = RecoveryPhase.CHECK_COMMITTED;
+            else throw new SecurityException("Unexpected installed sequence");
+            byte[] intent = nativeIntent(prior,next);
+            Path pending = pendingFile();
+            requireIntent(pending,intent);
+            requireSigned(previous,key,current.revokedKeys(),clock);
+            requireSigned(candidate,key,current.revokedKeys(),clock);
+            var step = probe.inspect(phase);
+            if (step == null || (phase == RecoveryPhase.CHECK_COMMITTED) != (step == NativeRecoveryStep.CONFIRM_COMMITTED))
+                throw new SecurityException("Inconsistent native recovery evidence");
+            requireSigned(previous,key,current.revokedKeys(),clock);
+            requireSigned(candidate,key,current.revokedKeys(),clock);
+            var now = clock.instant();
+            if (!now.isBefore(prior.expiresAt()) || !now.isBefore(next.expiresAt()))
+                throw new SecurityException("Expired upgrade evidence");
+            requireIntent(pending,intent);
+            return step;
         });
     }
 
@@ -245,7 +287,7 @@ public final class PersistentAntiRollbackStore {
 
     private static void requireIntent(Path pending, byte[] expected) throws IOException {
         if (!java.util.Arrays.equals(FileVaultStore.readPrivateBounded(pending,4096), expected))
-            throw new SecurityException("Different or malformed bundle transaction");
+            throw new SecurityException("Different or malformed transaction");
     }
 
     private static String fingerprint(byte[] bytes) {

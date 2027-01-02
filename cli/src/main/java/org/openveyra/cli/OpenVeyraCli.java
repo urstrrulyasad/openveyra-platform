@@ -93,6 +93,7 @@ public final class OpenVeyraCli {
         out.println("  optimize --compare <experiment.json> [--json]   Review paired measurements; no changes");
         out.println("  update prepare-bundle|confirm-bundle|confirm-bundle-rollback <major> <key-id> --confirm-offline");
         out.println("         Windows admin: record or reconcile an external EXE operation; never runs the installer");
+        out.println("  update inspect-msi <major> <key-id> [--json]     Read-only direct MSI recovery guidance");
         out.println("  update inspect-bundle <major> <key-id> [--json]  Read-only Windows EXE recovery guidance");
         out.println("  update verify-installed-bundle <major> <key-id> [--json]  Windows admin, read only");
         out.println("  update verify-bundle-pair <major> <candidate> <previous> <public-key> <key-id> <state> [--json]");
@@ -534,6 +535,7 @@ public final class OpenVeyraCli {
             return DebUpdateCommand.run(args, out, err);
         if (args.length > 1 && "bundle-status".equals(args[1]))
             return WindowsMsi.bundleStatus(args, out, err);
+        if (args.length > 1 && "inspect-msi".equals(args[1])) return MsiUpdateCommand.inspect(args, out, err);
         if (args.length > 1 && ("activate-msi".equals(args[1]) || "recover-msi".equals(args[1])))
             return MsiUpdateCommand.run(args, out, err);
         if (args.length > 1 && "state".equals(args[1])) return UpdateStateCommand.run(args, out, err);
