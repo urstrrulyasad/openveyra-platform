@@ -50,6 +50,35 @@ The online backup primitive is covered by live H2 integration tests; this CLI
 uses a stopped database, not a remote online backup administration service.
 No crash/power-loss or production disaster-recovery certification is claimed.
 
+## Linux service accounts without a home
+
+The Debian service account does not need a home directory. For a stopped
+collector, an administrator can provision a dedicated local key directory
+outside the database, snapshots, scratch and restore locations. It must
+already exist, be owned by the account running recovery and have mode 0700.
+Use a physical absolute path without symbolic links. Keep the directory on
+trusted storage, protected from other writers, and available only during
+maintenance where possible.
+
+For example, with the JDK 21 service **already stopped**, the default H2
+database location and pre-provisioned directories, run these in a private
+terminal as the non-root openveyra-21 account. Replace SNAPSHOT_ID with
+the value independently recorded from backup output.
+
+    openveyra-21 manage recovery h2-backup /var/lib/openveyra/jdk-21/data/openveyra /srv/ov-backups/first --key-dir /srv/ov-keys/jdk-21
+    openveyra-21 manage recovery h2-verify /srv/ov-backups/first --key-dir /srv/ov-keys/jdk-21 --snapshot-id SNAPSHOT_ID
+    openveyra-21 manage recovery h2-check /srv/ov-backups/first /srv/ov-scratch/check --snapshot-id SNAPSHOT_ID --key-dir /srv/ov-keys/jdk-21
+
+Only h2-backup can initialize the encrypted **openveyra-h2.key** in that
+directory, after confirmation. Retain a separate protected copy. Supply the
+same --key-dir for h2-restore, h2-upgrade-copy or change-passphrase. It
+does not select configuration backups, move existing keys or fall back to
+the home key. Missing or insecure keys are refused. Omitting the option
+retains the original per-user behavior. Do not run the service as root,
+share the key directory across services or make the database world-readable.
+A trusted local OS identity, private terminal and Linux procfs are required;
+this does not protect against someone controlling that account.
+
 ## Select the exact snapshot independently
 
 New `h2-backup` invocations print a 64-character lowercase hexadecimal

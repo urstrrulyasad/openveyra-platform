@@ -34,36 +34,44 @@ final class LocalH2RecoveryCommand {
                 LocalConfigRecovery.usage(out);
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery change-passphrase");
+                out.println("Linux H2 commands and change-passphrase: optional --key-dir <absolute-private-directory>");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir> [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>] [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
                 out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
                 return 0;
             }
-            if (args.length == 1 && "change-passphrase".equals(args[0]))
-                return ChangePassphrase.run(keyFile, prompt == null ? null : prompt::read, out, err);
             String action = args[0];
             int positional = switch (action) {
                 case "h2-backup", "h2-check" -> 3;
                 case "h2-verify" -> 2;
+                case "change-passphrase" -> 1;
                 case "h2-restore", "h2-upgrade-copy" -> 4;
                 default -> throw new IllegalArgumentException("Invalid recovery action");
             };
-            String dbUser = "sa", snapshotId = null;
+            boolean change = "change-passphrase".equals(action);
+            String dbUser = "sa", snapshotId = null, keyDir = null;
             if (args.length < positional || (args.length - positional) % 2 != 0)
                 throw new IllegalArgumentException("Invalid recovery arguments");
             boolean userSelected = false;
             for (int i = positional; i < args.length; i += 2) {
                 String value = args[i + 1];
-                if ("--db-user".equals(args[i]) && !action.equals("h2-verify") && !userSelected) {
+                if ("--key-dir".equals(args[i]) && keyDir == null) {
+                    keyDir = value;
+                } else if (!change && "--db-user".equals(args[i]) && !action.equals("h2-verify") && !userSelected) {
                     if (!value.matches("[A-Za-z0-9_.-]{1,64}") || value.startsWith("--"))
                         throw new IllegalArgumentException("Invalid database user");
                     dbUser = value;
                     userSelected = true;
-                } else if ("--snapshot-id".equals(args[i]) && !action.equals("h2-backup") && snapshotId == null) {
+                } else if (!change && "--snapshot-id".equals(args[i]) && !action.equals("h2-backup") && snapshotId == null) {
                     if (!value.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid snapshot ID");
                     snapshotId = value;
                 } else throw new IllegalArgumentException("Invalid or duplicate recovery option");
+            }
+            if (change) {
+                phase = "key-directory";
+                if (keyDir != null) keyFile = H2KeyDirectory.select(keyDir, false);
+                return ChangePassphrase.run(keyFile, prompt == null ? null : prompt::read, out, err);
             }
             Path first = path(args[1]);
             Path second = positional >= 3 ? path(args[2]) : null;
@@ -77,6 +85,11 @@ final class LocalH2RecoveryCommand {
                 throw new SecurityException("Destination already exists");
             if (positional == 4 && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
                 throw new SecurityException("Invalid database name");
+            if (keyDir != null) {
+                phase = "key-directory";
+                boolean backup = "h2-backup".equals(action);
+                keyFile = H2KeyDirectory.select(keyDir, backup, backup ? first.getParent() : first, second);
+            }
             if (prompt == null) {
                 err.println("An interactive local terminal is required for recovery key and database passwords.");
                 return 2;
