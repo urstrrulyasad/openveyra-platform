@@ -5,9 +5,9 @@ export type NativePackageKind='MSI'|'DEB';
 export type NativeRecoveryAction='CONFIRM_PREVIOUS'|'REINSTALL_PREVIOUS'|'CONFIRM_COMMITTED';
 export type NativeInspection={jdkMajor:8|11|17|21|25;nextAction:NativeRecoveryAction;activationPerformed:false};
 const majors=[8,11,17,21,25] as const;
+// Accept REINSTALL_PREVIOUS only for display of historical MSI and DEB reports.
 const actions:Record<NativePackageKind,readonly NativeRecoveryAction[]>={
  MSI:['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED'],
- // REINSTALL_PREVIOUS is a historical DEB observation, not current guidance.
  DEB:['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED']
 };
 export function decodeNativeInspection(text:string,kind:NativePackageKind):NativeInspection {
@@ -24,16 +24,16 @@ export function decodeNativeInspection(text:string,kind:NativePackageKind):Nativ
 }
 /** The two legacy reports have no shared transaction identifier, adaptor,
  * timestamp or sequence. Only reject contradictions in their reported enums. */
-export type NativeComparison='NO_NATIVE'|'NEEDS_STATE'|'MIXED_ADAPTERS'|'LEGACY_DEB'|'CONFLICT'|'COMPATIBLE';
+export type NativeComparison='NO_NATIVE'|'NEEDS_STATE'|'MIXED_ADAPTERS'|'LEGACY_REINSTALL'|'CONFLICT'|'COMPATIBLE';
 export function compareNativeRecovery(state:UpdateRecoveryReport|null,kind:NativePackageKind|'',
  inspection:NativeInspection|null,hasBundle:boolean):NativeComparison{
  if(!inspection||!kind)return 'NO_NATIVE';
  if(hasBundle)return 'MIXED_ADAPTERS';
- if(kind==='DEB'&&inspection.nextAction==='REINSTALL_PREVIOUS')return 'LEGACY_DEB';
+ if((kind==='MSI'||kind==='DEB')&&inspection.nextAction==='REINSTALL_PREVIOUS')return 'LEGACY_REINSTALL';
  if(!state)return 'NEEDS_STATE';
  if(!Object.hasOwn(actions,kind)||!actions[kind].includes(inspection.nextAction))return 'CONFLICT';
  if(state.phase==='RESTORE_PREVIOUS'&&
-    (inspection.nextAction==='REINSTALL_PREVIOUS'||inspection.nextAction==='CONFIRM_PREVIOUS'))return 'COMPATIBLE';
+    inspection.nextAction==='CONFIRM_PREVIOUS')return 'COMPATIBLE';
  if(state.phase==='CHECK_COMMITTED'&&inspection.nextAction==='CONFIRM_COMMITTED')return 'COMPATIBLE';
  return 'CONFLICT';
 }
@@ -47,7 +47,7 @@ const committed={title:'Native committed candidate reported',description:'The se
 export const nativeGuidance:Record<NativePackageKind,Partial<Record<NativeRecoveryAction,{title:string;description:string}>>>={
  MSI:{
   CONFIRM_PREVIOUS:{title:'Direct MSI previous identity reported',description:'The previous product identity was reported while the prior floor remains. Later explicit recovery may verify the previous installation and its journal again; no installer or confirmation has been performed.'},
-  REINSTALL_PREVIOUS:{title:'Direct MSI absence reported',description:'Both related product identities and the installation directory were reported absent while the prior floor remains. Only the separate protected recovery procedure can assess whether reinstallation of the original previous package remains eligible. Do not force an uninstall or install a package from this report.'},
+  REINSTALL_PREVIOUS:{title:'Legacy MSI absence reported',description:'Both related product identities and the installation directory were reported absent while the prior floor remains. Do not reinstall. Removing the machine-wide installation can leave a newer per-user H2 database behind. Preserve the journal, signed packages and data. Review schema compatibility independently.'},
   CONFIRM_COMMITTED:committed
  },
  DEB:{

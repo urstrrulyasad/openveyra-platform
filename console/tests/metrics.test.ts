@@ -1113,16 +1113,21 @@ test('loopback passphrase handoff requires explicit detailed present metadata an
 });
 
 import {compareNativeRecovery,nativeComparisonCopy} from '../src/native-inspection.ts';
+test('interrupted MSI absence never authorizes reinstall, even without a state report',()=>{
+ const receipt=decodeNativeInspection('{"jdkMajor":21,"nextAction":"REINSTALL_PREVIOUS","activationPerformed":false}','MSI');
+ assert.equal(compareNativeRecovery(null,'MSI',receipt,false),'LEGACY_REINSTALL');
+ assert.match(nativeGuidance.MSI.REINSTALL_PREVIOUS!.description,/Do not reinstall.*per-user H2/);
+});
 test('native comparison checks only reported phase and action, not exact sequence, host or JDK identity',()=>{
  for(const phase of ['CLEAR','RESTORE_PREVIOUS','CHECK_COMMITTED','BUNDLE_PENDING','BUNDLE_COMMITTED','LEGACY_NATIVE','MANUAL_REVIEW'] as const){
   const state=decodeUpdateRecovery(JSON.stringify({installedSequence:2,phase,activationPerformed:false}));
   for(const kind of ['MSI','DEB'] as const){
    for(const nextAction of ['CONFIRM_PREVIOUS','REINSTALL_PREVIOUS','CONFIRM_COMMITTED'] as const){
     const receipt={jdkMajor:21 as const,nextAction,activationPerformed:false as const};
-    const legacy=kind==='DEB'&&nextAction==='REINSTALL_PREVIOUS';
+    const legacy=nextAction==='REINSTALL_PREVIOUS';
     const compatible=
-      (phase==='RESTORE_PREVIOUS'&&nextAction!=='CONFIRM_COMMITTED'||phase==='CHECK_COMMITTED'&&nextAction==='CONFIRM_COMMITTED');
-    assert.equal(compareNativeRecovery(state,kind,receipt,false),legacy?'LEGACY_DEB':compatible?'COMPATIBLE':'CONFLICT');
+      (phase==='RESTORE_PREVIOUS'&&nextAction==='CONFIRM_PREVIOUS'||phase==='CHECK_COMMITTED'&&nextAction==='CONFIRM_COMMITTED');
+    assert.equal(compareNativeRecovery(state,kind,receipt,false),legacy?'LEGACY_REINSTALL':compatible?'COMPATIBLE':'CONFLICT');
     assert.equal(compareNativeRecovery(state,kind,receipt,true),'MIXED_ADAPTERS');
    }
   }
@@ -1131,7 +1136,7 @@ test('native comparison checks only reported phase and action, not exact sequenc
  const receipt=decodeNativeInspection('{"jdkMajor":8,"nextAction":"CONFIRM_COMMITTED","activationPerformed":false}','DEB');
  assert.equal(compareNativeRecovery(state,'DEB',receipt,false),'COMPATIBLE');
  assert.equal(compareNativeRecovery(null,'DEB',receipt,false),'NEEDS_STATE');
- assert.equal(compareNativeRecovery(null,'DEB',{...receipt,nextAction:'REINSTALL_PREVIOUS'},false),'LEGACY_DEB');
+ assert.equal(compareNativeRecovery(null,'DEB',{...receipt,nextAction:'REINSTALL_PREVIOUS'},false),'LEGACY_REINSTALL');
  assert.equal(compareNativeRecovery(state,'DEB',null,false),'NO_NATIVE');
  assert.equal(compareNativeRecovery(null,'DEB',receipt,true),'MIXED_ADAPTERS');
  assert.match(nativeComparisonCopy.COMPATIBLE,/cannot be matched/);

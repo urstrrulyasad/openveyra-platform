@@ -96,6 +96,12 @@ public final class PersistentAntiRollbackStore {
         default boolean restoreAndCheck(RecoveryCandidateCheck candidateCheck) throws IOException {
             return restoreAndCheck();
         }
+        /** Distinguish rollback inside this invocation from later recovery.
+         * Only the store knows which transition established this scope. */
+        default boolean restoreAndCheck(RecoveryCandidateCheck candidateCheck, boolean interruptedRecovery)
+                throws IOException {
+            return restoreAndCheck(candidateCheck);
+        }
         boolean committedVersionPresent() throws IOException;
     }
 
@@ -197,7 +203,7 @@ public final class PersistentAntiRollbackStore {
                     if (!now.isBefore(prior.expiresAt()) || !now.isBefore(next.expiresAt()))
                         throw new SecurityException("Expired recovery pair");
                     requireIntent(pending, intent);
-                })) throw new IOException("Previous package recovery failed");
+                }, recover)) throw new IOException("Previous package recovery failed");
             } finally {
                 active[0] = false;
             }
