@@ -20,6 +20,31 @@ profile passphrase (12–4096 characters) with terminal echo disabled. An extern
 provider, if explicitly enabled, also prompts for its API key. Neither secret
 is an argument, an environment variable, a Studio field, or a log entry. The
 command refuses configuration and invocation without an interactive console.
+For first-time loopback profile setup, prefer the explicit create-only command:
+
+    openveyra manage ai configure-new ollama LOCAL_MODEL_NAME
+
+Replace LOCAL_MODEL_NAME with the exact independently selected local model
+identifier in your terminal. This reserved placeholder is refused by the
+create-only command. The command is restricted to loopback providers and
+requires an entirely missing provider directory with no unresolved
+publication marker. It rechecks after the interactive hidden prompts and
+under the stable per-provider writer lock shared by cooperating configure,
+restore and passphrase-change writers. Use the trusted OS user's private
+profile directory with exclusive maintenance access. Exclude older tools
+and manual or non-cooperating same-account filesystem changes. This
+boundary protects existing directories and cooperating writers, not hostile
+same-user or administrator code racing the final atomic directory move.
+The encrypted key/vault pair is
+created and authenticated in private staging before create-only publication.
+An observed existing, empty or interrupted directory is refused; preserve it
+and investigate or recover an intended backup. A refused or uncertain
+operation should be followed by a new read-only status observation, not
+an unconditional retry. No provider is contacted.
+This does not qualify the model or establish server availability. The old
+`configure` command remains an explicit update operation when the profile
+already exists. Do not use it to bypass a create-only refusal.
+
 To replace an API key or model, run configure with the existing passphrase.
 To change only the profile passphrase, use the local terminal command
 **openveyra manage ai change-passphrase ollama** (replace ollama with the
@@ -528,6 +553,36 @@ invalidates any prior in-flight file read. Changing the local provider
 changes only the command preview, not the provenance of an imported
 comparison. Clear local AI selection, tab exit and disconnect reset
 both the preview and comparison.
+
+### Guided first-time local profile enrollment in Studio
+
+Choose Ollama, llama.cpp or LM Studio under **AI Providers → Local AI
+review → Guided first-time local profile enrollment**. A fresh-looking
+detailed ABSENT + MISSING report is required to prepare the handoff.
+These unauthenticated observations cannot prove the same account,
+profile, directory or freshness. If you have an intended separate backup,
+use the recovery guide instead of creating a new profile.
+
+Choose **Prepare new local profile** to prepare a fixed create-only
+terminal command, never to execute it from the browser. Recheck status
+under the intended local OS account, exclude other writers and substitute
+the exact selected local model identifier in the terminal. The browser
+never accepts model IDs, hostnames, prompts, passphrases or profile files.
+The CLI requires an interactive console and confirms the new profile
+passphrase with echo disabled. It refuses existing or interrupted profile
+directories. If a new conflicting status is imported, the guide withholds
+the create command, and restore and passphrase-change handoffs stay separate.
+All local policy, including the AI kill switch, still applies.
+
+Use **Review fresh setup reports** after your independent terminal operation.
+This clears the prior reports and selects ACTIVE verification. Import a new
+detailed PRESENT_UNVERIFIED + PRESENT status and a successful local ACTIVE
+check receipt. The browser reports only those observations, not that
+enrollment occurred or that the correct model, account, identity or
+passphrase was independently established. A new separate encrypted backup
+is recommended after independently verifying the setup. Changing provider,
+source, clearing the review, leaving the tab or disconnecting discards it.
+No provider call, profile creation or data upload is available in the browser.
 
 ### Guided local profile passphrase change in Studio
 

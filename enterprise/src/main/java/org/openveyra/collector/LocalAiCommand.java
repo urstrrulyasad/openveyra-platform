@@ -93,6 +93,7 @@ final class LocalAiCommand {
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
+                out.println("openveyra manage ai configure-new <loopback-provider> <model>   Create only a wholly missing profile");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>] [--json]");
                 out.println("openveyra manage ai offline <signal[,signal...]> [--json] | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Protected triage --json requires an interactive terminal. Copy only the redacted JSON result line to Studio; never copy credentials or terminal logs.");
@@ -209,6 +210,7 @@ final class LocalAiCommand {
                 args = Arrays.copyOf(args, args.length-2);
             }
             boolean configure = args.length == 3 && "configure".equals(args[0]);
+            boolean configureNew = args.length == 3 && "configure-new".equals(args[0]) && host == null;
             boolean triage = (args.length == 3 || args.length == 4 && "--allow-external".equals(args[3]))
                     && "triage".equals(args[0]);
             boolean backupCheck = args.length == 4 && "check".equals(args[0]) && "--backup-root".equals(args[2]);
@@ -216,7 +218,7 @@ final class LocalAiCommand {
             boolean backup = args.length == 4 && "backup".equals(args[0]) && "--to".equals(args[2]);
             boolean restore = args.length == 5 && "restore".equals(args[0]) && "--backup-root".equals(args[2])
                     && "--confirm-offline".equals(args[4]);
-            if (!configure && !triage && !check && !backup && !restore) throw new IllegalArgumentException("Invalid command");
+            if (!configure && !configureNew && !triage && !check && !backup && !restore) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
             AiProfileStore.config(provider, "validate", host);
@@ -226,7 +228,9 @@ final class LocalAiCommand {
                 return 2;
             }
             List<AiGateway.Observation> observations = new ArrayList<>();
-            if (configure) {
+            if (configureNew) {
+                AiProfileEnrollment.validate(profiles,provider,args[2]);
+            } else if (configure) {
                 AiProfileStore.config(provider, args[2], host);
             } else if (triage) {
                 if (args[2].length() > 4096) throw new IllegalArgumentException("Invalid signals");
@@ -251,10 +255,15 @@ final class LocalAiCommand {
             passphrase = prompt.read("Profile passphrase (12+ characters): ");
             if (passphrase == null || passphrase.length < 12 || passphrase.length > 4096) return 2;
             var audit = new AuditLedger();
-            if (configure) {
+            if (configure || configureNew) {
                 confirmation = prompt.read("Confirm profile passphrase: ");
                 if (!Arrays.equals(passphrase, confirmation)) return 2;
                 if (!spec.localOnly()) apiKey = prompt.read("Provider API key: ");
+                if (configureNew) {
+                    AiProfileEnrollment.create(profiles,provider,args[2],passphrase,audit);
+                    out.println("New encrypted local AI profile created. No provider call made.");
+                    return out.checkError() ? 2 : 0;
+                }
                 store.configure(provider, args[2], host, passphrase, apiKey, audit);
                 out.println("Encrypted local AI profile saved. No provider call made.");
                 return 0;

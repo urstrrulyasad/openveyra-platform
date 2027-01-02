@@ -7,7 +7,7 @@ import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview,fallbackOfflineSelection} from './local-ai';
 import type {AiTriageReport} from './local-ai';
-import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePlan,passphraseReviewReady} from './local-ai';
+import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePlan,passphraseReviewReady,profileEnrollmentPlan,enrollmentReady,enrollmentVerified} from './local-ai';
 
 @Component({
  selector:'ov-local-ai-review',
@@ -184,13 +184,13 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  <div class="command-preview" role="region" aria-label="Profile backup command"><code>{{command}}</code></div>
  <p>Run only in your local terminal after profile changes have stopped. Replace NEW_BACKUP_ROOT_ABSOLUTE_PATH with a new absolute directory outside the active profile tree, under an existing private parent. Quote paths with spaces. It saves a verified encrypted pair without overwriting or activating a profile. Never enter paths or passphrases here. Select Backup below to review its success JSON.</p>
  }
- @if(!backupCommand()){<p class="muted">Backup command withheld for a missing, incomplete or interrupted observation; preserve evidence and recheck a complete idle profile locally.</p>}
+ @if(!backupCommand()){<p class="muted">Backup command withheld for a missing, incomplete, interrupted or unfinished new-profile review; preserve evidence and recheck a complete idle profile locally.</p>}
  <h4>Restore a wholly missing profile</h4>
  @if(restoreCommand();as command){
  <div class="command-preview" role="region" aria-label="Profile restore command"><code>{{command}}</code></div>
  <p>Use only if the active provider directory is entirely missing, after excluding other profile writers. Recheck an ABSENT and MISSING directory-status report before proceeding. Substitute the absolute private backup root in your local terminal; never enter paths or passphrases here. The CLI refuses existing directories, even empty or interrupted ones, and authenticates the copied encrypted pair. No provider is contacted. Select Active below to review its success JSON.</p>
  }
- @if(!restoreCommand()){<p class="muted">A restore command is shown only with a new ABSENT and MISSING directory-status observation outside the passphrase change review.</p>}
+ @if(!restoreCommand()){<p class="muted">A restore command is shown only with a new ABSENT and MISSING directory-status observation outside another guided profile review.</p>}
  <h4>Review a local verification report</h4>
  <label for="ai-check-source">Profile check source</label>
  <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
@@ -211,10 +211,50 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  <p class="muted">This unauthenticated report may be stale or fabricated. It does not prove this is the intended backup, current profile, accepted API key or available model. Nothing was verified by this browser, restored or activated.</p>
  }
  @if(p.local){
+ <h4>Guided first-time local profile enrollment</h4>
+ <p>Create an encrypted profile for an explicitly chosen loopback model without contacting its server. If you intend to recover an existing profile, use a separate verified backup and the recovery guide instead. New enrollment does not restore prior settings or prove model availability.</p>
+ @switch(enrollmentPhase()){
+ @case('NONE'){
+ <p class="muted">A detailed ABSENT and MISSING status is required, outside another guided profile operation. Older, present, incomplete or interrupted observations are not enrollment candidates.</p>
+ <button type="button" class="secondary" [disabled]="!enrollmentCandidate()" (click)="prepareEnrollment()">Prepare new local profile</button>
+ }
+ @case('PREPARED'){
+ @if(enrollmentPlan();as plan){
+ <div class="command-preview" role="region" aria-label="New local profile handoff">
+ <p>In the intended original OS account, first recheck <code>{{plan[0]}}</code>. Confirm no prior profile or intended backup needs recovery, and exclude other writers. The untrusted observation cannot prove the directory is still missing or that this is the same account or installation.</p>
+ @if(enrollmentCandidate()){
+ <p><code>{{plan[1]}}</code></p>
+ <p>Replace LOCAL_MODEL_NAME in the terminal with the exact model identifier you independently selected for the fixed loopback provider. The reserved placeholder is refused by the CLI. Do not enter model IDs, passphrases, paths, or endpoints in Studio. The terminal prompts for a new 12–4096 character profile passphrase twice with echo disabled, never an API key for a loopback profile.</p>
+ <p class="warning">The create-only command refuses an observed existing provider directory, including an empty one, or an unresolved writer marker. It authenticates the staged encrypted pair before publication. Use a private profile directory and exclusive maintenance; non-cooperating same-account filesystem races are outside this protection. Never use the older configure command or delete evidence to bypass a refusal. Local policy and the AI kill switch still apply.</p>
+ } @else{
+ <p role="status">Enrollment command withheld: a detailed ABSENT and MISSING report is required. Preserve existing or interrupted evidence; stop and recheck locally.</p>
+ }
+ <button type="button" class="secondary" (click)="beginEnrollmentReview()">Review fresh setup reports</button>
+ <p>This clears previous observations and changes the review scope; it does not run, confirm or authorize setup.</p>
+ </div>
+ }
+ }
+ @case('AFTER'){
+ @if(enrollmentPlan();as plan){
+ <div class="command-preview" role="region" aria-label="Post-enrollment checks">
+ <p>After an independent terminal operation, obtain fresh observations in the intended local account:</p>
+ <ol><li><code>{{plan[0]}}</code></li><li><code>{{plan[2]}}</code></li></ol>
+ <p>Import a detailed status and ACTIVE verification report above.</p>
+ @if(enrollmentOutcome()){
+ <h5>Reported present and locally verified after setup review</h5>
+ <p>These unauthenticated observations do not prove a new profile was created or identify its model, account, credentials, provenance or availability. After independent verification, keep a separate encrypted backup with its passphrase retained privately: <code>{{plan[3]}}</code>.</p>
+ } @else{
+ <p role="status">Fresh detailed present status and ACTIVE verification are required. Preserve any interrupted or incomplete evidence; do not assume setup succeeded.</p>
+ }
+ </div>
+ }
+ }
+ }
+ @if(enrollmentPhase()!=='NONE'){<button type="button" class="secondary" (click)="clearEnrollment()">Clear new profile review</button>}
  <h4>Guided offline profile recovery</h4>
  <p>Review a missing-profile status and a separately authenticated backup before preparing a local recovery handoff. The reports identify only a provider and scope, not the same machine, backup or authenticated bytes. This guide does not authorize a restore.</p>
  @if(recoveryPhase()==='NONE'){
- <p class="muted">Prepare only after importing a directory-status report with ABSENT and MISSING and a BACKUP verification above, outside the passphrase change review. Interrupted, incomplete or present status is not a restore candidate.</p>
+ <p class="muted">Prepare only after importing a directory-status report with ABSENT and MISSING and a BACKUP verification above, outside another guided profile review. Interrupted, incomplete or present status is not a restore candidate.</p>
  <button type="button" class="secondary" [disabled]="!recoveryCandidate()" (click)="prepareRecovery()">Prepare offline recovery handoff</button>
  } @else if(recoveryPhase()==='PREPARED'){
  @if(recoveryPlan();as plan){
@@ -305,8 +345,8 @@ export class LocalAiReview implements OnDestroy{
  readonly offline=computed(()=>offlineCommand(this.selection()));
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
- readonly backupCommand=computed(()=>this.snapshot()&&this.snapshot()?.state!=='PRESENT_UNVERIFIED'?null:profileBackupCommand(this.providerId()));
- readonly restoreCommand=computed(()=>this.rotationPhase()==='NONE'&&this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
+ readonly backupCommand=computed(()=>((this.enrollmentPhase()!=='NONE'&&!this.enrollmentOutcome())||(this.snapshot()&&this.snapshot()?.state!=='PRESENT_UNVERIFIED'))?null:profileBackupCommand(this.providerId()));
+ readonly restoreCommand=computed(()=>this.enrollmentPhase()==='NONE'&&this.rotationPhase()==='NONE'&&this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
@@ -359,7 +399,7 @@ export class LocalAiReview implements OnDestroy{
  }
  readonly recoveryPhase=signal<'NONE'|'PREPARED'|'AFTER'>('NONE');
  readonly recoveryPlan=signal<readonly string[]|null>(null);
- readonly recoveryCandidate=computed(()=>this.rotationPhase()==='NONE'?recoveryHandoff(this.providerId(),this.snapshot(),this.checkReport()):null);
+ readonly recoveryCandidate=computed(()=>this.enrollmentPhase()==='NONE'&&this.rotationPhase()==='NONE'?recoveryHandoff(this.providerId(),this.snapshot(),this.checkReport()):null);
  readonly recoveryOutcome=computed(()=>reviewRecovery(this.snapshot(),this.checkReport()));
  readonly recoveryLabels=recoveryReviewLabels;
  private invalidateRecovery(){this.recoveryPhase.set('NONE');this.recoveryPlan.set(null);}
@@ -367,7 +407,7 @@ export class LocalAiReview implements OnDestroy{
   this.statusRequest++;this.snapshot.set(null);this.statusMessage.set('');
   this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');this.checkSource.set('ACTIVE');
  }
- clearRecovery(){this.invalidateRecovery();this.invalidateRotation();this.clearProfileObservations();}
+ clearRecovery(){this.invalidateRecovery();this.invalidateRotation();this.invalidateEnrollment();this.clearProfileObservations();}
  prepareRecovery(){const plan=this.recoveryCandidate();this.invalidateRecovery();if(plan){this.invalidateRotation();this.recoveryPlan.set(plan);this.recoveryPhase.set('PREPARED');}}
  beginRecoveryReview(){
   if(this.recoveryPhase()!=='PREPARED'||!this.recoveryCandidate()||!this.recoveryPlan())return;
@@ -375,10 +415,10 @@ export class LocalAiReview implements OnDestroy{
  }
  readonly rotationPhase=signal<'NONE'|'BACKUP'|'AFTER'>('NONE');
  readonly rotationPlan=computed(()=>profilePassphrasePlan(this.providerId()));
- readonly rotationCandidate=computed(()=>passphraseReviewReady(this.providerId(),this.snapshot(),this.checkReport(),'ACTIVE'));
+ readonly rotationCandidate=computed(()=>this.enrollmentPhase()==='NONE'&&passphraseReviewReady(this.providerId(),this.snapshot(),this.checkReport(),'ACTIVE'));
  readonly rotationBackupReady=computed(()=>passphraseReviewReady(this.providerId(),this.snapshot(),this.checkReport(),'BACKUP'));
  private invalidateRotation(){this.rotationPhase.set('NONE');}
- clearRotation(){this.invalidateRotation();this.invalidateRecovery();this.clearProfileObservations();}
+ clearRotation(){this.invalidateRotation();this.invalidateRecovery();this.invalidateEnrollment();this.clearProfileObservations();}
  prepareRotation(){
   if(!this.rotationCandidate())return;
   this.invalidateRecovery();this.clearProfileObservations();this.checkSource.set('BACKUP');
@@ -387,6 +427,22 @@ export class LocalAiReview implements OnDestroy{
  beginRotationReview(){
   if(this.rotationPhase()!=='BACKUP'||!this.rotationBackupReady())return;
   this.clearProfileObservations();this.rotationPhase.set('AFTER');
+ }
+ readonly enrollmentPhase=signal<'NONE'|'PREPARED'|'AFTER'>('NONE');
+ readonly enrollmentPlan=computed(()=>profileEnrollmentPlan(this.providerId()));
+ readonly enrollmentCandidate=computed(()=>this.rotationPhase()==='NONE'&&this.recoveryPhase()==='NONE'&&enrollmentReady(this.providerId(),this.snapshot()));
+ readonly enrollmentOutcome=computed(()=>this.enrollmentPhase()==='AFTER'&&enrollmentVerified(this.providerId(),this.snapshot(),this.checkReport()));
+ private invalidateEnrollment(){this.enrollmentPhase.set('NONE');}
+ clearEnrollment(){this.invalidateEnrollment();this.invalidateRecovery();this.invalidateRotation();this.clearProfileObservations();}
+ prepareEnrollment(){
+  if(!this.enrollmentCandidate()||this.enrollmentPhase()!=='NONE')return;
+  this.invalidateRecovery();this.invalidateRotation();
+  this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');this.checkSource.set('ACTIVE');
+  this.enrollmentPhase.set('PREPARED');
+ }
+ beginEnrollmentReview(){
+  if(this.enrollmentPhase()!=='PREPARED')return;
+  this.clearProfileObservations();this.enrollmentPhase.set('AFTER');
  }
  readonly snapshot=signal<ReturnType<typeof decodeProfileStatus>|null>(null);
  readonly statusMessage=signal('');
@@ -413,7 +469,7 @@ export class LocalAiReview implements OnDestroy{
  readonly checkMessage=signal('');
  private checkRequest=0;
  chooseSource(source:string){
-  this.invalidateRecovery();this.invalidateRotation();this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
+  this.invalidateRecovery();this.invalidateRotation();this.invalidateEnrollment();this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
   this.checkSource.set(source==='BACKUP'?'BACKUP':'ACTIVE');
  }
  async loadCheck(input:HTMLInputElement){

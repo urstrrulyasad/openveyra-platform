@@ -224,3 +224,23 @@ export function passphraseReviewReady(provider:unknown,status:Status,check:Check
  return !!profilePassphrasePlan(provider)&&status?.state==='PRESENT_UNVERIFIED'&&status.directoryState==='PRESENT'&&
   (source==='ACTIVE'||source==='BACKUP')&&check?.source===source&&check.state==='LOCAL_VERIFIED';
 }
+
+/** Create-only loopback enrollment. The placeholder is rejected by the CLI
+ * until replaced by the operator in the terminal, never parsed by Studio. */
+export function profileEnrollmentPlan(provider:unknown):readonly string[]|null{
+ const choice=providerChoice(provider);
+ if(!choice?.local)return null;
+ return [
+  'openveyra manage ai status '+choice.id+' --directory-state --json',
+  'openveyra manage ai configure-new '+choice.id+' LOCAL_MODEL_NAME',
+  profileReportCommand(choice.id,'ACTIVE')!,
+  profileBackupCommand(choice.id)!
+ ];
+}
+export function enrollmentReady(provider:unknown,status:Status):boolean{
+ return !!profileEnrollmentPlan(provider)&&status?.state==='ABSENT'&&status.directoryState==='MISSING';
+}
+export function enrollmentVerified(provider:unknown,status:Status,check:Check):boolean{
+ return !!profileEnrollmentPlan(provider)&&status?.state==='PRESENT_UNVERIFIED'&&status.directoryState==='PRESENT'&&
+  check?.source==='ACTIVE'&&check.state==='LOCAL_VERIFIED';
+}
