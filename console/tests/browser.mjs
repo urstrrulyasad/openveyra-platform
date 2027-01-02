@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdtempSync,readdirSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {readFile,readdir} from 'node:fs/promises';
@@ -314,6 +316,55 @@ try{
  await offline.getByText('openveyra manage ai offline heap_pressure,high_gc',{exact:true}).waitFor();
  await localAi.getByRole('checkbox',{name:'Heap pressure',exact:true}).uncheck();
  await offline.getByText('openveyra manage ai offline high_gc',{exact:true}).waitFor();
+ const offlineJsonCommand=localAi.getByRole('region',{name:'Offline JSON report command'});
+ await offlineJsonCommand.getByText('openveyra manage ai offline high_gc --json',{exact:true}).waitFor();
+ const triageFile=localAi.getByLabel('AI triage JSON (up to 4 KiB)');
+ const triageBody=(mode='PROVIDER_FALLBACK',orderedSignals=['high_gc','deadlock','high_gc'])=>JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals});
+ const importTriage=(body=triageBody())=>triageFile.setInputFiles({name:'synthetic-triage.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ // Exercise the real packaged management entry point, under a new empty synthetic OS-user home.
+ const cliHome=mkdtempSync(resolve(tmpdir(),'ov-studio-offline-'));
+ let actualOffline;
+ try{
+  actualOffline=execFileSync('java',['-Duser.home='+cliHome,'-jar',resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar'),
+   '--openveyra-local-ai','offline','high_gc','--json'],{env:{...process.env,OPENVEYRA_BANKING_MODE:'true',OPENVEYRA_AI_KILL_SWITCH:'false'},timeout:30000,maxBuffer:16384});
+  assert.deepEqual(readdirSync(cliHome),[],'offline CLI must not create profile or usage files');
+ }finally{rmSync(cliHome,{recursive:true,force:true});}
+ await importTriage(actualOffline);await localAi.getByRole('heading',{name:'Reported offline rules review'}).waitFor();
+ await localAi.getByText(/Distinct signal codes match your current selection/).waitFor();
+ const reportedOrder=localAi.getByRole('list',{name:'Reported signal order'}),fixedReview=localAi.getByRole('list',{name:'Fixed offline review checklist'});
+ assert.deepEqual(await reportedOrder.locator('li').allTextContents(),['High GC activity (high_gc)']);
+ assert.match(await fixedReview.textContent(),/collection time deltas/);
+ await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
+ await localAi.getByText(/Distinct signal codes differ from your current selection/).waitFor();
+ assert.deepEqual(await reportedOrder.locator('li').allTextContents(),['High GC activity (high_gc)','Deadlock (deadlock)','High GC activity (high_gc)']);
+ assert.equal(await fixedReview.locator('li').count(),2);
+ assert.match(await fixedReview.locator('li').first().textContent(),/Deadlock/);
+ await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
+ await localAi.getByText(/Distinct signal codes match your current selection/).waitFor();
+ await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).uncheck();
+ await importTriage(triageBody('BUDGET_DENIED'));await localAi.getByRole('heading',{name:'Reported external budget denial'}).waitFor();
+ await localAi.getByText(/does not authorize a retry/).waitFor();
+ await importTriage(triageBody('MODEL_ORDERED'));await localAi.getByRole('heading',{name:'Reported model ordering'}).waitFor();
+ assert.equal(await fixedReview.count(),0);
+ for(const invalid of [triageBody('OFFLINE_RULES',['high_gc','deadlock']),triageBody('PROVIDER_FALLBACK',['deadlock',{}]),
+  triageBody('PROVIDER_FALLBACK',Array(129).fill('deadlock')),triageBody().replace('{','{\"mode\":\"OFFLINE_RULES\",'),
+  JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode:'MODEL_ORDERED',orderedSignals:['deadlock'],raw:'private-triage-secret'}),
+  Buffer.alloc(4097,32),Buffer.from([255,254,0])]){
+  await importTriage(invalid);await localAi.getByText(/Triage report refused/).waitFor();assert.equal(await reportedOrder.count(),0);
+ }
+ assert.equal(await localAi.getByText('private-triage-secret',{exact:false}).count(),0);
+ await triageFile.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-triage.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishTriageRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },triageBody('BUDGET_DENIED'));
+ await localAi.getByText(/Reading triage report/).waitFor();
+ await importTriage(actualOffline);await localAi.getByRole('heading',{name:'Reported offline rules review'}).waitFor();
+ await triageFile.evaluate(async input=>{input.finishTriageRead();delete input.finishTriageRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await localAi.getByRole('heading',{name:'Reported external budget denial'}).count(),0);
+ await localAi.getByRole('button',{name:'Clear triage report'}).click();await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
+ await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  const profilePicker=localAi.getByLabel('Local CLI profile provider');
  await profilePicker.selectOption('ollama');
  const backupCommand=localAi.getByRole('region',{name:'Profile backup command'});
@@ -328,7 +379,7 @@ try{
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
- assert.equal(await localAi.locator('input[type=file]').count(),3);
+ assert.equal(await localAi.locator('input[type=file]').count(),4);
  await profilePicker.selectOption('ollama');
  await localAi.getByText('openveyra manage ai status ollama --json',{exact:true}).waitFor();
  const statusFile=localAi.getByLabel('Profile status JSON (up to 1 KiB)');
@@ -431,6 +482,8 @@ try{
  await aiSummary.waitFor({state:'detached'});
  await statusAdvice.waitFor({state:'detached'});
  await checkReport.waitFor({state:'detached'});
+ await reportedOrder.waitFor({state:'detached'});
+ await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  await loadAiUsage();
  await aiSummary.waitFor();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
@@ -442,9 +495,10 @@ try{
  assert.equal(await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).isChecked(),false);
  assert.equal(await profilePicker.inputValue(),'');
  assert.equal(await aiSummary.count(),0);
+ await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-check')&&!url.includes('profile-state')&&!url.includes('untrusted-guidance')&&!url.includes('offline-counts')&&!url.includes('private-triage-secret')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
@@ -962,6 +1016,7 @@ try{
  await check.getByText('openveyra manage ai check ollama',{exact:true}).waitFor();
  await loadAiUsage();
  await aiSummary.waitFor();
+ await importTriage();await localAi.getByRole('heading',{name:'Reported provider fallback'}).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await localAi.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -971,6 +1026,7 @@ try{
  assert.equal(await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).isChecked(),false);
  assert.equal(await profilePicker.inputValue(),'');
  assert.equal(await aiSummary.count(),0);
+ await localAi.getByText('No valid triage report loaded.',{exact:true}).waitFor();
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');

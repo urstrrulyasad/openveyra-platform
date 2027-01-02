@@ -99,6 +99,36 @@ accepted. This command never prompts, opens profiles, contacts a provider,
 or records an attempt. It does not change the fallback order or exit
 status of existing provider-backed triage.
 
+To review the same deterministic result in Studio, save only the redacted CLI
+stdout (keep stderr separate):
+
+    openveyra manage ai offline heap_pressure,high_gc,deadlock --json
+
+The **AI Providers → Local AI review → Review a redacted triage report** panel
+imports a bounded 4 KiB UTF-8 JSON report. It shows the reported order and a
+fixed checklist; the offline report preserves the CLI's distinct priority
+order. You may compare the distinct codes with the current Studio selection;
+this compares only code names, not telemetry, host, authorization or origin.
+The report is held in memory and cleared on replacement, explicit clear, tab
+exit or disconnect. No profile, model, provider or terminal is accessed by
+Studio.
+
+An independently authorized provider-backed `manage ai triage` invocation
+also accepts `--json` as its final option. Its stdout has precisely the same
+four fields (`schemaVersion`, `kind`, `mode`, `orderedSignals`), distinguishing
+`MODEL_ORDERED`, `PROVIDER_FALLBACK` and `BUDGET_DENIED`. The latter two
+return exit 2 with the original selected input order; duplicates remain
+separate observations, while the fixed checklist in Studio shows each code
+once. `MODEL_ORDERED` returns exit 0 with model order, not a diagnosis. A
+policy or profile authentication refusal, invalid input or cancellation
+returns exit 2 without a report. This flag never changes external opt-in,
+Banking Mode, the kill switch, attempt accounting or profile credentials.
+Reports are unauthenticated and have no provider, model, host, profile,
+raw reason, timestamp or measurement data. Do not infer permission to
+retry or operate from an imported report. No provider action is available
+in Studio.
+
+
 To check a previously enrolled, encrypted profile from an interactive
 terminal, without making a request:
 
