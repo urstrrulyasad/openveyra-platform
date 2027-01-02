@@ -141,9 +141,12 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         try (var in = Files.newInputStream(trusted(base.resolve("openveyra-runtime.properties")))) {
             metadata.load(in);
         }
+        Path compiler = base.resolve("app-jdk/bin/javac");
+        if (Files.notExists(compiler, LinkOption.NOFOLLOW_LINKS)) return null;
         if (!(major.equals(metadata.getProperty("selectedJdkMajor"))
                 && item.manifest().versionLabel().equals(metadata.getProperty("packageVersion"))
                 && Files.isExecutable(trusted(base.resolve("app-jdk/bin/java")))
+                && Files.isExecutable(trusted(compiler)) && Files.size(compiler) > 0
                 && Files.isExecutable(trusted(base.resolve("mgmt-runtime/bin/java"))))) return null;
         return DebUpdateLayout.inspect(trusted(base.resolve("bin/openveyra-enterprise.jar")), collectorHash(item));
     }
