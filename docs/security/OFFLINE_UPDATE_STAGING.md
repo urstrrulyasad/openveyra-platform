@@ -141,7 +141,12 @@ checks are snapshots, not a lock on systemd or on manually started processes.
 
 Without a running systemd manager, package-only images are supported only
 when the selected major has no packaged or administrator unit in the checked
-system paths, no service configuration and no service data directory. Do not
+system paths, no service configuration and no service data directory. A
+remaining per-major unit drop-in or boot enablement link under
+`multi-user.target.wants` / `multi-user.target.requires` is also service
+evidence, even if the referenced unit was removed. These known paths are
+checked without following a dangling final link; sibling JDK artifacts are
+not a reason to refuse the selected JDK. Do not
 remove state to make a check pass. If the service or manager state becomes
 uncertain during a transaction, automatic repair is withheld. Preserve the
 pending marker, resolve service state and use the recovery procedure below.

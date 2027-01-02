@@ -45,9 +45,18 @@ final class LinuxServiceState {
                 || !Files.notExists(root.resolve("var/lib/openveyra/jdk-" + major), NOFOLLOW_LINKS)
                 || !Files.notExists(root.resolve("etc/openveyra/jdk-" + major + ".env"), NOFOLLOW_LINKS))
             throw new IOException("Cannot verify installed collector state");
+        // A failed removal can leave the selected systemd drop-in or the
+        // packaged boot enablement link behind even after the unit file is
+        // gone. Treat those as service evidence rather than proof of an
+        // unmanaged image; a dangling link is evidence too.
+        String unit = "openveyra-" + major + ".service";
         for (String dir : UNIT_DIRS) {
-            Path unit = root.resolve(dir).resolve("openveyra-" + major + ".service");
-            if (!Files.notExists(unit, NOFOLLOW_LINKS)) throw new IOException("Cannot verify collector unit");
+            Path units = root.resolve(dir);
+            for (String entry : List.of(unit, unit + ".d",
+                    "multi-user.target.wants/" + unit, "multi-user.target.requires/" + unit)) {
+                if (!Files.notExists(units.resolve(entry), NOFOLLOW_LINKS))
+                    throw new IOException("Cannot verify collector unit");
+            }
         }
     }
 }

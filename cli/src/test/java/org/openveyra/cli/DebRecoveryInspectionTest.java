@@ -47,9 +47,13 @@ class DebRecoveryInspectionTest {
         final List<String> events = new ArrayList<>();
         boolean nextInstalled, priorInstalled = true, invalidPackage, invalidOrder;
         int offlineChecks, failOfflineAt = -1;
+        Path serviceFixtureRoot;
         public void requireOffline() throws IOException {
             events.add("offline");
             if (++offlineChecks == failOfflineAt) throw new IOException("Service not stopped");
+            if (serviceFixtureRoot != null)
+                LinuxServiceState.checkInstallation(serviceFixtureRoot, "21",
+                        () -> fail("No real systemd query in package-only fixture"));
         }
         public void checkPackage(SignedPackage pkg) {
             events.add("package-" + pkg.manifest().versionSequence());
@@ -204,6 +208,48 @@ class DebRecoveryInspectionTest {
         assertThrows(SecurityException.class, () -> store.inspectNativeRecovery(next,prior,key,clock,probe));
         assertArrayEquals(intent,Files.readAllBytes(marker));
         assertEquals(2,store.currentSequence());
+    }
+
+    @Test void interruptedInspectionCannotAssumeOfflineWithRemainingSelectedServiceEvidence() throws Exception {
+        var prior = item(1,"1.0.0"); var next = item(2,"1.0.1");
+        var store = PersistentAntiRollbackStore.initialize(home.resolve("state"),1);
+        var key = signing.getPublic();
+        assertThrows(IOException.class, () -> store.installSignedPair(next,prior,key,clock,new Interrupted(),false));
+        Path marker = home.resolve(".state.pending");
+        byte[] intent = Files.readAllBytes(marker), floor = Files.readAllBytes(home.resolve("state"));
+
+        var f = new Fixture();
+        f.serviceFixtureRoot = Files.createDirectory(home.resolve("service-root"));
+        Path units = Files.createDirectories(f.serviceFixtureRoot.resolve("etc/systemd/system"));
+        Path sibling = Files.createDirectory(units.resolve("openveyra-17.service.d"));
+        Path siblingConf = Files.writeString(sibling.resolve("override.conf"), "synthetic sibling");
+        var probe = (PersistentAntiRollbackStore.NativeRecoveryProbe) phase ->
+                DebUpdateCommand.inspectRecovery(phase,next,prior,f);
+
+        Path selected = Files.createDirectory(units.resolve("openveyra-21.service.d"));
+        assertThrows(IOException.class, () -> store.inspectNativeRecovery(next,prior,key,clock,probe));
+        assertEquals(List.of("offline"), f.events);
+        Files.delete(selected);
+
+        Path wanted = Files.createDirectories(units.resolve("multi-user.target.wants"));
+        Path enablement = wanted.resolve("openveyra-21.service");
+        if (Files.getFileStore(home).supportsFileAttributeView("posix"))
+            Files.createSymbolicLink(enablement,Path.of("../openveyra-21.service"));
+        else Files.writeString(enablement,"synthetic leftover enablement");
+        f.events.clear();
+        assertThrows(IOException.class, () -> store.inspectNativeRecovery(next,prior,key,clock,probe));
+        assertEquals(List.of("offline"), f.events);
+        assertTrue(Files.exists(enablement,java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        Files.delete(enablement);
+
+        // The selected JDK is now a package-only fixture; sibling evidence is
+        // retained and must not block this read-only inspection.
+        f.events.clear();
+        assertEquals(NativeRecoveryStep.REINSTALL_PREVIOUS,store.inspectNativeRecovery(next,prior,key,clock,probe));
+        assertEquals(List.of("offline","package-2","package-1","versions","installed-2","installed-1","offline"),f.events);
+        assertEquals("synthetic sibling",Files.readString(siblingConf));
+        assertArrayEquals(intent,Files.readAllBytes(marker));
+        assertArrayEquals(floor,Files.readAllBytes(home.resolve("state")));
     }
 
     @Test void committedObservationNeverAdvisesReinstallationAndRejectsAmbiguity() throws Exception {

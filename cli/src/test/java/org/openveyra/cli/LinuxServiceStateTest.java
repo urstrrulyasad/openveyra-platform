@@ -50,6 +50,40 @@ class LinuxServiceStateTest {
         }
     }
 
+    @Test void selectedServiceOverrideOrEnablementEvidencePreventsPackageOnlyRecovery() throws Exception {
+        // A run/systemd/system directory itself indicates the manager path;
+        // the separate managed-host tests already require a live stopped probe.
+        for (String location : List.of("lib/systemd/system", "usr/lib/systemd/system",
+                "etc/systemd/system")) {
+            Path units = root.resolve(location);
+            Files.createDirectories(units);
+            Path override = Files.createDirectory(units.resolve("openveyra-21.service.d"));
+            Path file = Files.writeString(override.resolve("administrator.conf"), "synthetic override");
+            assertThrows(IOException.class, () -> LinuxServiceState.checkInstallation(root,"21",NEVER));
+            LinuxServiceState.checkInstallation(root,"17",NEVER);
+            assertEquals("synthetic override", Files.readString(file));
+            Files.delete(file);
+            Files.delete(override);
+
+            for (String target : List.of("multi-user.target.wants", "multi-user.target.requires")) {
+                Path wants = Files.createDirectories(units.resolve(target));
+                Path enablement = wants.resolve("openveyra-21.service");
+                // On POSIX use the actual dangling link shape left by a removed unit;
+                // Windows fixture runners need not have permission to create links.
+                boolean link = Files.getFileStore(root).supportsFileAttributeView("posix");
+                if (link) Files.createSymbolicLink(enablement, Path.of("../openveyra-21.service"));
+                else Files.writeString(enablement, "synthetic enablement");
+                assertThrows(IOException.class, () -> LinuxServiceState.checkInstallation(root,"21",NEVER));
+                LinuxServiceState.checkInstallation(root,"17",NEVER);
+                assertTrue(Files.exists(enablement, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+                Files.delete(enablement);
+                Files.delete(wants);
+            }
+            Files.delete(units);
+        }
+        LinuxServiceState.checkInstallation(root,"21",NEVER);
+    }
+
     @Test void packageOnlyImageAllowsOfflineMaintenanceOfOneSupportedMajor() throws Exception {
         Files.createDirectories(root.resolve("var/lib/openveyra/jdk-17"));
         LinuxServiceState.checkInstallation(root,"21",NEVER);
