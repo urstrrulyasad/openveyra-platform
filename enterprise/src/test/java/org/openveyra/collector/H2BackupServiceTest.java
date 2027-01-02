@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -55,6 +56,13 @@ class H2BackupServiceTest {
         // Restore into clean target dir and confirm exact point-in-time consistency (id1 present, id2 absent)
         Path restoreDir = temp.resolve("restored");
         H2BackupService.restoreOnlineBackup(snapDir, restoreDir, "openveyra", macKey);
+
+        try (var files = Files.list(restoreDir)) {
+            assertEquals(java.util.List.of(restoreDir.resolve("openveyra.mv.db")), files.toList());
+        }
+        Path scratch = Files.createDirectory(temp.resolve("check-only"));
+        H2BackupService.checkOnlineBackup(snapDir, scratch, macKey, "sa", "", snapshotId);
+        try (var files = Files.list(scratch)) { assertEquals(0, files.count()); }
 
         JdbcDataSource restoredDs = new JdbcDataSource();
         restoredDs.setURL("jdbc:h2:file:" + restoreDir.resolve("openveyra").toAbsolutePath() + ";AUTO_SERVER=FALSE");

@@ -85,6 +85,37 @@ class H2UpgradeCopyTest {
                         () -> H2BackupService.requireExactStagingContents(stage, db)).getMessage());
     }
 
+    @Test void refusesDirectoryOrEmptyFileUnderTheExpectedName() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("isolated"));
+        Path db = Files.createDirectory(stage.resolve("private.mv.db"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt == 1) {
+                Files.delete(db);
+                Files.createFile(db);
+            }
+            var refusal = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                    () -> H2BackupService.requireExactStagingContents(stage, db));
+            assertEquals("Unexpected staging contents: [INVALID_DATABASE]", refusal.getMessage());
+            assertTrue(Files.exists(db));
+        }
+    }
+
+    @Test void refusesDatabaseSymlinkWithoutTouchingItsTarget() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("isolated"));
+        Path external = Files.writeString(root.resolve("untouched"), "control");
+        Path db = stage.resolve("private.mv.db");
+        try {
+            Files.createSymbolicLink(db, external);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) {
+            org.junit.jupiter.api.Assumptions.abort("Symlink creation not available");
+        }
+        var refusal = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                () -> H2BackupService.requireExactStagingContents(stage, db));
+        assertEquals("Unexpected staging contents: [INVALID_DATABASE]", refusal.getMessage());
+        assertEquals("control", Files.readString(external));
+        assertTrue(Files.isSymbolicLink(db));
+    }
+
     @Test void acceptsAlreadyCurrentSnapshot() throws Exception {
         prepare(snapshot("2",null));
         assertTrue(Files.isRegularFile(root.resolve("ready/openveyra.mv.db")));

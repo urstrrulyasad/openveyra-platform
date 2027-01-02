@@ -120,12 +120,13 @@ the temporary private workspaces even when verification fails. An abnormal
 termination or filesystem cleanup failure can leave private staging data;
 inspect and remove the abandoned workspace only after the process is stopped.
 
-An upgrade refuses to publish if its staging directory contains anything
-other than the expected database file. If that check fails, the CLI reports
-fixed categories: TRACE, TEMP, LOCK, UNKNOWN or MISSING_DATABASE. The
+Check, restore and upgrade-copy all refuse to proceed unless the final
+staging directory contains only the expected nonempty regular database file.
+A directory, symlink or empty file in its place is INVALID_DATABASE. If that check fails, the CLI reports
+fixed categories: TRACE, TEMP, LOCK, UNKNOWN, INVALID_DATABASE or MISSING_DATABASE. The
 categories describe observed entries, not the underlying cause or proof of
 an active writer. No sidecar contents, paths or database credentials are
-reported. Retain the original snapshot and investigate the failed upgrade;
+reported. Retain the original snapshot and investigate the failed operation;
 do not delete sidecars to force publication.
 No arbitrary SQL or JDBC URL is accepted. Do not open snapshots from
 untrusted database sources, even if authenticated locally. Successful
