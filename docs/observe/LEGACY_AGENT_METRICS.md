@@ -59,6 +59,34 @@ disabling the property stops new recording and export, not counter retention.
 A registered MBean takes precedence even when invalid; do not mix producers.
 No MBean, connector or outbound connection is created by these hooks.
 
+## Standard JDBC connection acquisition
+
+Instead of wrapping every pool call separately, enable observation before
+wiring the application and pass the following standard DataSource view to
+consumers. Use the original pool to configure it, manage its lifecycle and
+close it. The view is not a concrete vendor type and is not a serializable
+pool replacement.
+
+    DataSource measured = org.openveyra.agent.LegacyDataSource.wrap(pool);
+    try (Connection connection = measured.getConnection()) {
+        // Use the original connection as usual.
+    }
+
+Both standard getConnection overloads time acquisition only. A thrown
+exception or null result counts as a failure. The view does not wrap
+connections or statements, retry, record login arguments, or capture SQL.
+It forwards JDBC settings, vendor unwrap requests and newer connection
+builders. Calls through an unwrapped pool or a builder are not counted.
+Do not also time these calls with Kind.POOL or combine the agent's local
+counters with an external operation MBean. Acquisition latency differs from
+the optional HikariCP active/idle/waiting gauges.
+
+With observation disabled the factory returns the original pool. To turn
+observation on later, wire the view again. Rewrapping the same view is
+idempotent, and disabling the property stops new recording. No framework
+auto-registration, additional runtime library or instrumentation of other
+applications is required.
+
 ## HTTPS transport on legacy JVMs
 
 The agent uses the JVM's normal trust store and HTTPS endpoint identity

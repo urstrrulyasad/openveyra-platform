@@ -2,6 +2,10 @@ package org.openveyra.agent;
 
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.SQLException;
+import javax.sql.DataSource;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -60,6 +64,7 @@ public final class LegacyOptionalMetricsSmoke {
                     && enabled.contains("\"directBufferUsedBytes\":"), "memory metrics");
             require(!enabled.contains("\"httpCount\":"), "missing operation MBean omitted");
             checkLocalOperations(id);
+            checkPoolAdapter(id);
             String[] prefixes = {"http", "jdbc", "pool", "kafkaPublish", "kafkaConsume"};
             String[] suffixes = {"Count", "Errors", "TotalMicros", "MaxMicros", "Le1ms",
                     "Le10ms", "Le100ms", "Le1000ms", "Over1000ms"};
@@ -174,6 +179,65 @@ public final class LegacyOptionalMetricsSmoke {
         System.clearProperty("openveyra.observe.memory.enabled");
         require(Java8TelemetryAgent.sample(id).contains("\"schemaVersion\":2"), "operation-only sample");
         System.setProperty("openveyra.observe.memory.enabled", "true");
+    }
+
+    private static void checkPoolAdapter(String id) throws Exception {
+        final String secret = "synthetic-login-marker";
+        final SQLException failure = new SQLException(secret);
+        final Connection connection = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class}, (p,m,a) -> { throw new AssertionError("Connection was touched"); });
+        final int[] attempts = {0};
+        DataSource raw = (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class}, (p,m,a) -> {
+                    switch (m.getName()) {
+                        case "getConnection":
+                            int call = ++attempts[0];
+                            if (call == 2) require(a.length == 2 && secret.equals(a[0]) && secret.equals(a[1]),"login arguments");
+                            else require(a == null, "wrong connection overload");
+                            if (call == 3) throw failure;
+                            return call == 4 ? null : connection;
+                        case "getLoginTimeout": return 42;
+                        case "setLoginTimeout":
+                        case "createConnectionBuilder": throw failure;
+                        case "toString": return secret;
+                        default: throw new AssertionError("Unexpected delegate call");
+                    }
+                });
+        System.clearProperty("openveyra.observe.enabled");
+        require(LegacyDataSource.wrap(raw) == raw,"disabled pool should not be wrapped");
+        System.setProperty("openveyra.observe.enabled","true");
+        DataSource observed = LegacyDataSource.wrap(raw);
+        require(observed != raw && observed == LegacyDataSource.wrap(observed),"pool double wrapping");
+        require(observed.equals(observed) && !observed.equals(raw) && !observed.toString().contains(secret),"wrapper identity");
+        require(observed.isWrapperFor(DataSource.class) && observed.unwrap(DataSource.class) == observed,"JDBC wrapper");
+        require(observed.getLoginTimeout() == 42, "timeout not delegated");
+        try {
+            observed.setLoginTimeout(3);
+            throw new AssertionError("delegate failure swallowed");
+        } catch (SQLException expected) { require(expected == failure, "metadata exception identity"); }
+        try {
+            DataSource.class.getMethod("createConnectionBuilder").invoke(observed);
+            throw new AssertionError("builder should reach the pool");
+        } catch (NoSuchMethodException java8) {
+            // Not available until JDBC 4.3.
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            require(expected.getCause() == failure, "pool builder was masked");
+        }
+        require(observed.getConnection() == connection, "default acquisition");
+        require(observed.getConnection(secret, secret) == connection,"login acquisition");
+        try {
+            observed.getConnection();
+            throw new AssertionError("pool failure swallowed");
+        } catch (SQLException expected) { require(expected == failure,"pool exception identity"); }
+        require(observed.getConnection() == null && attempts[0] == 4, "null or duplicate acquisition");
+        System.clearProperty("openveyra.observe.enabled");
+        require(observed.getConnection() == connection && attempts[0] == 5, "disabled delegation");
+        System.setProperty("openveyra.observe.enabled","true");
+        // checkLocalOperations has already recorded one synthetic pool sample.
+        String sample = Java8TelemetryAgent.sample(id);
+        require(sample.contains("\"poolCount\":5,") && sample.contains("\"poolErrors\":2,"),
+                "unexpected pool totals");
+        require(!sample.contains(secret) && !sample.contains("SQLException"), "login data leaked");
     }
 
     private static CompositeData snapshot(Map<String, Object> values) throws Exception {

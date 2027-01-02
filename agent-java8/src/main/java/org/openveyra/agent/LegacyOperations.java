@@ -30,7 +30,7 @@ public final class LegacyOperations {
 
     private LegacyOperations() {}
 
-    private static boolean enabled() {
+    static boolean enabled() {
         try { return Boolean.getBoolean("openveyra.observe.enabled"); }
         catch (SecurityException denied) { return false; }
     }
