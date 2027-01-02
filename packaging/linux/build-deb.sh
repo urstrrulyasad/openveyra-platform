@@ -162,6 +162,18 @@ EOF
 cat > "$STAGE/DEBIAN/postinst" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+# An abort is not a fresh configuration. Preserve the operator's credentials,
+# data ownership and boot enablement; reload restored unit definitions only.
+case "\$1" in
+  configure) ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
@@ -234,9 +246,6 @@ if [ -d /run/systemd/system ]; then
   case "\$1" in
     remove|upgrade|deconfigure)
       systemctl stop "openveyra-${JDK_MAJOR}.service"
-      if [ "\$1" = remove ]; then
-        systemctl disable "openveyra-${JDK_MAJOR}.service" >/dev/null 2>&1 || true
-      fi
       ;;
   esac
 fi
@@ -250,6 +259,18 @@ set -e
 case "\$1" in
   remove|purge)
     update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
+    # Remove only the enablement link declared by the packaged unit after
+    # removal commits. systemctl disable is not reliable for a missing
+    # unit, and can remove administrator-owned override/alias links.
+    wants=/etc/systemd/system/multi-user.target.wants
+    enabled="\$wants/openveyra-${JDK_MAJOR}.service"
+    if [ -L "\$enabled" ] && [ "\$(readlink -f -- "\$wants")" = "\$wants" ]; then
+      case "\$(readlink -- "\$enabled")" in
+        /lib/systemd/system/openveyra-${JDK_MAJOR}.service|/usr/lib/systemd/system/openveyra-${JDK_MAJOR}.service|../../../../lib/systemd/system/openveyra-${JDK_MAJOR}.service|../../../../usr/lib/systemd/system/openveyra-${JDK_MAJOR}.service)
+          unlink -- "\$enabled"
+          ;;
+      esac
+    fi
     ;;
 esac
 EOF

@@ -71,7 +71,9 @@ class MaintainerRemovalPhaseTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             (root / "DEBIAN").mkdir()
             env = dict(os.environ, STAGE=tmp, INSTALL_DIR="/opt/openveyra/jdk-17", JDK_MAJOR="17")
-            subprocess.run(["bash", "-e", "-c", "\n".join(blocks)], env=env, check=True)
+            fragment = "\n".join(blocks).replace("/run/systemd/system", str(root / "run/systemd/system"))
+            fragment = fragment.replace("wants=/etc/systemd/system", f"wants={root}/etc/systemd/system")
+            subprocess.run(["bash", "-e", "-c", fragment], env=env, check=True)
             shim = root / "bin"
             shim.mkdir()
             log = root / "calls"
@@ -94,6 +96,165 @@ class MaintainerRemovalPhaseTest(unittest.TestCase):
                 self.assertEqual(call("postrm", phase), [
                     f"{shim}/update-alternatives --remove openveyra-java /opt/openveyra/jdk-17/app-jdk/bin/java"])
 
+
+    def test_aborted_maintenance_preserves_provisioning_and_boot_enablement(self):
+        builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
+        blocks = re.findall(r'''(?m)^cat (?:>|>>) "\$STAGE/DEBIAN/(?:postinst|prerm|postrm)" <<(?:EOF|'EOF')\n.*?^EOF''',
+                            builder, re.DOTALL)
+        self.assertEqual(len(blocks), 6)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "DEBIAN").mkdir()
+            data = root / "var/lib/openveyra/jdk-17"
+            data.mkdir(parents=True)
+            db = data / "data"
+            db.mkdir()
+            state = db / "operator.mv.db"
+            state.write_bytes(b"synthetic data")
+            config = root / "etc/openveyra"
+            config.mkdir(parents=True)
+            credentials = config / "jdk-17.env"
+            credentials.write_bytes(b"synthetic operator configuration")
+            systemd = root / "run/systemd/system"
+            systemd.mkdir(parents=True)
+            env = dict(os.environ, STAGE=tmp, INSTALL_DIR=str(root / "jdk-17"), JDK_MAJOR="17",
+                       DATA_DIR=str(data), SERVICE_USER="openveyra-17", LABEL="DEV-FIXTURE-NOT-FOR-RELEASE")
+            # Replace only fixed absolute service/config roots with isolated
+            # fixture paths; all potentially privileged commands are shims.
+            fragment = "\n".join(blocks).replace("/run/systemd/system", str(systemd)).replace("/etc/openveyra", str(config))
+            fragment = fragment.replace("wants=/etc/systemd/system", f"wants={root}/etc/systemd/system")
+            subprocess.run(["bash", "-e", "-c", fragment], env=env, check=True)
+            shim = root / "shim"
+            shim.mkdir()
+            log = root / "calls"
+            for command in ("systemctl", "update-alternatives"):
+                path = shim / command
+                path.write_text('#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n')
+                path.chmod(0o755)
+            for command in ("id", "useradd", "chown", "chmod", "install", "stat", "mktemp", "od", "ln", "rm", "tr"):
+                path = shim / command
+                path.write_text('#!/bin/bash\nexit 99\n')
+                path.chmod(0o755)
+            env.update(PATH=str(shim), CALLS=str(log))
+
+            def call(script, phase):
+                log.write_text("")
+                subprocess.run(["/bin/bash", str(root / "DEBIAN" / script), phase], env=env, check=True)
+                self.assertEqual(state.read_bytes(), b"synthetic data")
+                self.assertEqual(credentials.read_bytes(), b"synthetic operator configuration")
+                return log.read_text().splitlines()
+
+            for phase in ("remove", "upgrade", "deconfigure"):
+                self.assertEqual(call("prerm", phase), ["systemctl stop openveyra-17.service"])
+            for phase in ("abort-remove", "abort-upgrade", "abort-deconfigure"):
+                self.assertEqual(call("postinst", phase), ["systemctl daemon-reload"])
+            for phase in ("upgrade", "failed-upgrade", "abort-install", "abort-upgrade", "disappear"):
+                self.assertEqual(call("postrm", phase), ["systemctl daemon-reload"])
+            for phase in ("remove", "purge"):
+                self.assertEqual(call("postrm", phase), [
+                    f"update-alternatives --remove openveyra-java {root}/jdk-17/app-jdk/bin/java",
+                    "systemctl daemon-reload"])
+            # In a non-systemd boot or chroot, abort does not provision or
+            # contact systemd; final removal can still clear enablement links.
+            systemd.rmdir()
+            self.assertEqual(call("postinst", "abort-remove"), [])
+            self.assertEqual(call("postrm", "remove"), [
+                f"update-alternatives --remove openveyra-java {root}/jdk-17/app-jdk/bin/java"])
+
+    def fixture_postrm(self, root):
+        builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
+        blocks = re.findall(r'''(?m)^cat (?:>|>>) "\$STAGE/DEBIAN/postrm" <<(?:EOF|'EOF')\n.*?^EOF$''',
+                            builder, re.DOTALL)
+        self.assertEqual(len(blocks), 2)
+        (root / "DEBIAN").mkdir()
+        env = dict(os.environ, STAGE=str(root), INSTALL_DIR=str(root / "jdk-17"), JDK_MAJOR="17")
+        fragment = "\n".join(blocks).replace("/run/systemd/system", str(root / "run/systemd/system"))
+        fragment = fragment.replace("wants=/etc/systemd/system", f"wants={root}/etc/systemd/system")
+        subprocess.run(["bash", "-e", "-c", fragment], env=env, check=True)
+        shim = root / "shim"
+        shim.mkdir()
+        log = root / "calls"
+        for command in ("systemctl", "update-alternatives"):
+            script = shim / command
+            # Model a systemctl version refusing a missing unit. The generated
+            # postrm must not need disable at all; no host systemd is touched.
+            script.write_text('#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n'
+                              '[[ "$0" != */systemctl || "$1" = daemon-reload ]] || exit 1\n')
+            script.chmod(0o755)
+        for command in ("readlink", "unlink"):
+            (shim / command).symlink_to(shutil.which(command))
+        env.update(PATH=str(shim), CALLS=str(log))
+
+        def call(phase):
+            log.write_text("")
+            subprocess.run(["/bin/bash", str(root / "DEBIAN/postrm"), phase], env=env, check=True)
+            self.assertEqual(log.read_text().splitlines(), [] if phase not in ("remove", "purge") else [
+                f"update-alternatives --remove openveyra-java {root}/jdk-17/app-jdk/bin/java"])
+        return call
+
+    def test_missing_unit_cleanup_does_not_depend_on_systemctl_or_remove_foreign_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            wants = root / "etc/systemd/system/multi-user.target.wants"
+            wants.mkdir(parents=True)
+            removed = wants / "openveyra-17.service"
+            sibling = wants / "openveyra-21.service"
+            sibling.symlink_to("/lib/systemd/system/openveyra-21.service")
+            call = self.fixture_postrm(root)
+            for target in ("/lib/systemd/system/openveyra-17.service", "/usr/lib/systemd/system/openveyra-17.service",
+                           "../../../../lib/systemd/system/openveyra-17.service",
+                           "../../../../usr/lib/systemd/system/openveyra-17.service"):
+                removed.symlink_to(target)
+                call("abort-upgrade")
+                self.assertEqual(str(removed.readlink()), target)
+                call("remove")
+                self.assertFalse(removed.is_symlink())
+                call("purge")
+                self.assertFalse(removed.is_symlink())
+                self.assertEqual(str(sibling.readlink()), "/lib/systemd/system/openveyra-21.service")
+            removed.symlink_to("/etc/systemd/system/administrator-override.service")
+            call("remove")
+            self.assertEqual(str(removed.readlink()), "/etc/systemd/system/administrator-override.service")
+            removed.unlink()
+            removed.write_text("administrator file")
+            call("purge")
+            self.assertEqual(removed.read_text(), "administrator file")
+            # A redirected wants directory must never let cleanup follow it.
+            alternate = root / "alternate"
+            wants.rename(alternate)
+            wants.symlink_to(alternate, target_is_directory=True)
+            redirected = alternate / "openveyra-17.service"
+            redirected.unlink()
+            redirected.symlink_to("/lib/systemd/system/openveyra-17.service")
+            call("purge")
+            self.assertEqual(str(redirected.readlink()), "/lib/systemd/system/openveyra-17.service")
+
+    @unittest.skipUnless(shutil.which("systemctl"), "systemctl offline client required")
+    def test_offline_disable_removes_only_removed_jdk_even_without_unit_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            units = root / "usr/lib/systemd/system"
+            units.mkdir(parents=True)
+            (root / "lib").symlink_to("usr/lib", target_is_directory=True)
+            # Generate real enablement links using the offline client, never
+            # a running systemd or an actual OpenVeyra installation.
+            for major in (17, 21):
+                service = f"openveyra-{major}.service"
+                (units / service).write_text("[Unit]\nDescription=synthetic fixture\n[Service]\nExecStart=/bin/false\n[Install]\nWantedBy=multi-user.target\n")
+                subprocess.run(["systemctl", "--root", tmp, "--no-reload", "enable", service],
+                               check=True, capture_output=True)
+            wants = root / "etc/systemd/system/multi-user.target.wants"
+            selected = wants / "openveyra-21.service"
+            selected_target = selected.readlink()
+            removed = wants / "openveyra-17.service"
+            self.assertTrue(removed.is_symlink())
+            (units / "openveyra-17.service").unlink()
+            call = self.fixture_postrm(root)
+            for phase in ("remove", "purge"):
+                call(phase)
+                self.assertFalse(removed.is_symlink())
+                self.assertEqual(selected.readlink(), selected_target)
+                self.assertTrue((units / "openveyra-21.service").is_file())
 
     def test_bundled_configuration_preserves_selection_on_missing_tools(self):
         builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
