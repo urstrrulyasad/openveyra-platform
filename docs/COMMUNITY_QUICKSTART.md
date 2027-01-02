@@ -202,7 +202,14 @@ or the publisher.
 
 Explain reports the nearest project pin, user default or built-in fallback,
 the previous default and matching installation paths. It exits 0 for one
-match or 2 for missing/ambiguous choices. Its JSON can contain local paths;
+match or 2 for missing/ambiguous choices. Explain is an advisory, best-effort
+view of the inventory; malformed candidates may be omitted. Actual home/run
+resolution and checked preference changes use strict discovery and refuse
+that uncertainty instead of silently selecting another runtime. An inaccessible
+search root or candidate is not evidence of absence; confirmed absent optional
+roots remain supported. Narrow the
+trusted search root if a separate installation has damaged metadata. Its
+JSON can contain local paths;
 do not post it publicly without reviewing it.
 
 Unlike the preference-only use/rollback commands, select-installed and

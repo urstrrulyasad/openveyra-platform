@@ -63,14 +63,18 @@ public final class JdkManager {
         String currentDefault = readActiveDefault();
         if (currentDefault == null) currentDefault = DEFAULT_MAJOR;
         for (Path root : searchRoots) {
-            if (root == null || !Files.isDirectory(root)) continue;
+            if (root == null || !isDirectory(root,strictMetadata)) continue;
             // Both an explicitly selected application JDK and the actual installed
             // side-by-side layout (/opt/openveyra/jdk-N/app-jdk) are supported.
             addCandidate(found, root, currentDefault,strictMetadata);
-            if (isJdkHome(root) || isJdkHome(root.resolve("app-jdk"))) continue;
+            if (isJdkHome(root,strictMetadata) || isJdkHome(root.resolve("app-jdk"),strictMetadata)) continue;
             try (Stream<Path> children = Files.list(root)) {
-                var it = children.filter(Files::isDirectory).iterator();
-                while (it.hasNext()) addCandidate(found, it.next(), currentDefault,strictMetadata);
+                var it = children.iterator();
+                while (it.hasNext()) {
+                    Path child = it.next();
+                    if (isDirectory(child,strictMetadata))
+                        addCandidate(found, child, currentDefault,strictMetadata);
+                }
             } catch (java.nio.file.AccessDeniedException denied) {
                 // Inventory is best-effort, but checked selection may not
                 // infer uniqueness when a recognized root cannot be enumerated.
@@ -83,21 +87,20 @@ public final class JdkManager {
                 .toList();
     }
 
-    private static void addCandidate(Map<Path, JdkInstallation> found, Path candidate, String active, boolean strictMetadata) {
+    private static void addCandidate(Map<Path, JdkInstallation> found, Path candidate, String active, boolean strictMetadata) throws IOException {
         if (candidate.getFileName() != null && candidate.getFileName().toString().equalsIgnoreCase("mgmt-runtime")) return;
-        if (isJdkHome(candidate)) addIfValid(found, candidate, active,strictMetadata);
+        if (isJdkHome(candidate,strictMetadata)) addIfValid(found, candidate, active,strictMetadata);
         Path bundled = candidate.resolve("app-jdk");
-        if (isJdkHome(bundled)) addIfValid(found, bundled, active,strictMetadata);
+        if (isJdkHome(bundled,strictMetadata)) addIfValid(found, bundled, active,strictMetadata);
         // Never recurse into mgmt-runtime or arbitrary project directories.
     }
 
     /** Resolve the effective preference to exactly one locally discovered application JDK. */
     public JdkInstallation resolveInstallation(Path project, List<Path> roots) throws IOException {
-        return checkedSelection(unique(matching(resolveEffectiveVersion(project), roots)));
-    }
-
-    private List<JdkInstallation> matching(String desired, List<Path> roots) throws IOException {
-        return matching(desired,roots,false);
+        // A best-effort inventory may omit a damaged installation. Explicit
+        // resolution must use the same strict discovery boundary as checked
+        // preference changes, before returning a launcher or starting a JVM.
+        return checkedSelection(unique(matching(resolveEffectiveVersion(project), roots, true)));
     }
 
     private List<JdkInstallation> matching(String desired, List<Path> roots, boolean strictMetadata) throws IOException {
@@ -462,6 +465,33 @@ public final class JdkManager {
 
     private static String javaExecutable() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
+    }
+
+    private static BasicFileAttributes strictAttributes(Path path) throws IOException {
+        try {
+            // Canonical aliases of an entire JDK are supported; validate the
+            // selected release and launcher physically at the later boundary.
+            return Files.readAttributes(path,BasicFileAttributes.class);
+        } catch (java.nio.file.NoSuchFileException missing) {
+            if (Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) return null;
+            // A dangling final link or ambiguous absence is not a known
+            // absent installation. Do not quietly shrink the candidate set.
+            throw missing;
+        }
+    }
+
+    private static boolean isDirectory(Path path, boolean strictMetadata) throws IOException {
+        if (!strictMetadata) return Files.isDirectory(path);
+        var attributes = strictAttributes(path);
+        return attributes != null && attributes.isDirectory();
+    }
+
+    private static boolean isJdkHome(Path dir, boolean strictMetadata) throws IOException {
+        if (!strictMetadata) return isJdkHome(dir);
+        var release = strictAttributes(dir.resolve("release"));
+        if (release == null || !release.isRegularFile()) return false;
+        var launcher = strictAttributes(dir.resolve("bin").resolve(javaExecutable()));
+        return launcher != null && launcher.isRegularFile();
     }
 
     public static boolean isJdkHome(Path dir) {
