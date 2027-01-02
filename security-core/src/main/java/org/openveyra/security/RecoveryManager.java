@@ -48,6 +48,18 @@ public final class RecoveryManager {
     }
 
     public static Map<String, String> createAuthenticatedSnapshot(Path snapshotDir, List<Path> files, SecretKey macKey) throws IOException {
+        return create(snapshotDir, files, macKey).files();
+    }
+
+    private record Created(Map<String,String> files, String id) {}
+
+    /** Opaque ID for separately selecting the intended authenticated file set. */
+    public static String createPinnedSnapshot(Path snapshotDir, List<Path> files, SecretKey key) throws IOException {
+        if (key == null) throw new SecurityException("Snapshot key required");
+        return create(snapshotDir, files, key).id();
+    }
+
+    private static Created create(Path snapshotDir, List<Path> files, SecretKey macKey) throws IOException {
         if (files == null || files.isEmpty() || files.size() > MAX_FILES)
             throw new IllegalArgumentException("Invalid snapshot source count");
         Path target = newDestination(snapshotDir);
@@ -75,10 +87,10 @@ public final class RecoveryManager {
             }
             byte[] manifestBytes = lines.toString().getBytes(StandardCharsets.US_ASCII);
             writePrivate(staging.resolve(MANIFEST), manifestBytes);
-            if (macKey != null) writePrivate(staging.resolve(HMAC_FILE),
-                    hmacSha256(macKey, manifestBytes).getBytes(StandardCharsets.US_ASCII));
+            String id = macKey == null ? null : hmacSha256(macKey, manifestBytes);
+            if (id != null) writePrivate(staging.resolve(HMAC_FILE), id.getBytes(StandardCharsets.US_ASCII));
             publishNewDirectory(staging, target);
-            return Map.copyOf(manifest);
+            return new Created(Map.copyOf(manifest), id);
         } finally {
             deleteWorkspace(staging);
         }
@@ -89,9 +101,23 @@ public final class RecoveryManager {
     }
 
     public static boolean verifyAuthenticatedSnapshot(Path snapshotDir, SecretKey macKey) throws IOException {
+        return verify(snapshotDir, macKey, null);
+    }
+
+    public static boolean verifyPinnedSnapshot(Path snapshotDir, SecretKey key, String id) throws IOException {
+        requireSelection(key,id);
+        return verify(snapshotDir, key, id);
+    }
+
+    private static void requireSelection(SecretKey key, String id) {
+        if (key == null || id == null || !id.matches("[0-9a-f]{64}"))
+            throw new SecurityException("Expected snapshot key and selected ID");
+    }
+
+    private static boolean verify(Path snapshotDir, SecretKey macKey, String id) throws IOException {
         try {
             Path root = snapshotRoot(snapshotDir);
-            for (var entry : readManifest(root, macKey).entrySet())
+            for (var entry : readManifest(root, macKey, id).entrySet())
                 if (!digestEqual(sha256(root.resolve(entry.getKey())), entry.getValue())) return false;
             return true;
         } catch (SecurityException | IllegalArgumentException e) {
@@ -104,9 +130,23 @@ public final class RecoveryManager {
     }
 
     public static void restoreAuthenticatedSnapshot(Path snapshotDir, Path targetDir, SecretKey macKey) throws IOException {
+        restore(snapshotDir, targetDir, macKey, null);
+    }
+
+    public static void restorePinnedSnapshot(Path snapshotDir, Path targetDir, SecretKey key, String id) throws IOException {
+        requireSelection(key,id);
+        Path parent = targetDir.toAbsolutePath().normalize().getParent();
+        if (parent == null || !Files.isDirectory(parent, NOFOLLOW)
+                || !parent.toRealPath().equals(parent.toRealPath(NOFOLLOW))
+                || parent.toRealPath().startsWith(snapshotDir.toRealPath()))
+            throw new SecurityException("Expected separate protected restore parent");
+        restore(snapshotDir, targetDir, key, id);
+    }
+
+    private static void restore(Path snapshotDir, Path targetDir, SecretKey macKey, String id) throws IOException {
         Path root = snapshotRoot(snapshotDir);
         // Keep the exact authenticated manifest in memory; never reread it after verification.
-        Map<String, String> manifest = readManifest(root, macKey);
+        Map<String, String> manifest = readManifest(root, macKey, id);
         Path target = newDestination(targetDir);
         Path staging = createPrivateWorkspace(target.getParent());
         try {
@@ -130,14 +170,15 @@ public final class RecoveryManager {
         return root;
     }
 
-    private static Map<String, String> readManifest(Path root, SecretKey macKey) throws IOException {
+    private static Map<String, String> readManifest(Path root, SecretKey macKey, String selectedId) throws IOException {
         byte[] manifestBytes = readBounded(root.resolve(MANIFEST), MAX_MANIFEST);
         // Do not silently downgrade an authenticated snapshot to integrity-only verification.
         boolean hasMac = Files.exists(root.resolve(HMAC_FILE), NOFOLLOW);
         if (macKey == null && hasMac) throw new SecurityException("Authenticated snapshot requires its MAC key");
         if (macKey != null) {
             String expected = new String(readBounded(root.resolve(HMAC_FILE), 64), StandardCharsets.US_ASCII);
-            if (!expected.matches("[0-9a-f]{64}") || !digestEqual(hmacSha256(macKey, manifestBytes), expected))
+            if (!expected.matches("[0-9a-f]{64}") || !digestEqual(hmacSha256(macKey, manifestBytes), expected)
+                    || (selectedId != null && !digestEqual(expected, selectedId)))
                 throw new SecurityException("Snapshot authentication failed");
         }
         for (byte b : manifestBytes) if ((b & 0x80) != 0) throw new SecurityException("Invalid manifest encoding");

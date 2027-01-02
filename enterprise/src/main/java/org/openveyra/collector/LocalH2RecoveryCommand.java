@@ -24,11 +24,14 @@ final class LocalH2RecoveryCommand {
     }
 
     static int run(String[] args, Path keyFile, SecretPrompt prompt, PrintStream out, PrintStream err) {
+        if (args.length > 0 && args[0].startsWith("config-"))
+            return LocalConfigRecovery.run(args, keyFile.resolveSibling("config.key"), prompt, out, err);
         char[] passphrase = null, confirm = null, dbPassword = null;
         byte[] rawKey = null;
         String phase = "arguments";
         try {
             if (args.length == 0 || args.length == 1 && "--help".equals(args[0])) {
+                LocalConfigRecovery.usage(out);
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery change-passphrase");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir>");

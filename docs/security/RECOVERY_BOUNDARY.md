@@ -8,9 +8,47 @@ openveyra manage recovery verify --dir recovery/policy-20261231
 openveyra manage recovery restore --dir recovery/policy-20261231 --target recovery/restored-policy
 ```
 
-The generic CLI remains an **integrity-only** local snapshot/restore tool. HMAC-authenticated snapshots require the matching key through the internal service; the CLI cannot verify or restore them as if they were ordinary snapshots. SHA-256 alone is not proof of authenticity. Select a trusted local parent directory; symbolic-link path components, unsafe/duplicate names, manifest collisions and unexpected payloads are rejected. A private random sibling workspace is created before writing content. Restore uses the exact manifest read and authenticated once, verifies the staged bytes, and publishes a complete new directory using an atomic same-volume move. There is no non-atomic or overwrite fallback.
+The three generic commands above remain **integrity-only**. Use the separate authenticated commands below when authenticity matters. The generic commands refuse snapshots with an authentication tag. SHA-256 alone is not proof of authenticity. Select a trusted local parent directory; symbolic-link path components, unsafe/duplicate names, manifest collisions and unexpected payloads are rejected. A private random sibling workspace is created before writing content. Restore uses the exact manifest read and authenticated once, verifies the staged bytes, and publishes a complete new directory using an atomic same-volume move. There is no non-atomic or overwrite fallback.
 
 An exclusive publish marker prevents concurrent cooperating OpenVeyra publishers from replacing one another. A crash may leave a marker or private staging directory. An administrator must investigate and manually remove an abandoned marker/workspace only after confirming no process is active. Power-loss durability, hostile same-user or OS administrator behavior, shared network filesystems and rollback of live services are outside this boundary.
+
+## Authenticated configuration recovery
+
+Use a trusted, stopped source and private, existing local parent directories.
+The installed CLI prompts for the passphrase in a local terminal without echo.
+It accepts explicit file paths, not directories, archive paths, or HTTP input.
+
+    openveyra manage recovery config-backup backups/before policy.conf app.properties .openveyra-java-version
+    openveyra manage recovery config-verify backups/before SAVED_ID
+    openveyra manage recovery config-restore backups/before SAVED_ID review/previous
+    openveyra manage recovery config-change-passphrase
+
+The first command creates a new snapshot and prints a 64-character snapshot
+ID. Save it separately in a trusted change record. Substitute that saved ID
+for SAVED_ID above; do not read it from the backup you are trying to check.
+It is the authentication tag of the ordered manifest. Identical contents,
+filenames and order under the same key share an ID. It is not a secret key or
+proof of freshness. A different valid snapshot is rejected when its ID differs.
+
+The configuration key is independent of H2 recovery. At first backup confirm
+a new passphrase of 12 or more characters and independently back up the
+protected file under ~/.openveyra/recovery/config.key. Verification and restore
+never create missing keys. The optional passphrase change rewraps the same key.
+Keep the new key file backed up and protect any old copies as well.
+
+Select 1–128 small files with distinct portable basenames (case-insensitive)
+and up to 64 MiB total before copying: .conf, .properties, .policy, .json,
+.ini, .yaml, .yml, .toml, .xml, or the project .openveyra-java-version file.
+Quiesce writers first. Files are stored flat under their basenames. Do not
+include secrets, key material, protected update state or live databases.
+**Contents are authenticated, not encrypted.** Use private encrypted storage.
+
+Restore publishes only a new review directory outside the snapshot. It
+never applies settings, resets an anti-rollback counter or starts services.
+Before cutover, independently verify that the policy version is permitted
+and security controls remain enabled. A saved ID cannot decide which
+policy version is authorized. Do not deploy older policy simply because
+its content passed authentication.
 
 ## Embedded H2
 
