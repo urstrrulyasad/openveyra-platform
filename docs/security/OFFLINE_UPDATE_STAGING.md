@@ -156,8 +156,11 @@ the package and perform the normal service health and data checks.
 Exit 0 means committed; exit 3 means a failed candidate was replaced by
 the verified previous package. Exit 2 means refusal or an uncertain result:
 inspect package manager state and the protected sibling .state.pending
-marker (for a state filename of state). On interruption, first ensure no
-package operations or post-install scripts are still running. Resolve any
+marker (for a state filename of state). If the native dpkg wait times out
+or is interrupted, or its input pipe cannot be closed reliably, the command
+does not forcibly terminate dpkg or attempt automatic rollback. The
+original package operation may still be running. Before any recovery, ensure
+no package operations or post-install scripts are still running. Resolve any
 dpkg lock or database issues through normal system administration. Keep the
 marker intact and invoke the same command with **recover-deb** instead of
 activate-deb. Use exactly the original package pair and trust material.
