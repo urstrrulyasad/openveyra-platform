@@ -24,6 +24,7 @@ final class LocalConfigRecovery {
         out.println("openveyra manage recovery config-restore <snapshot-dir> <saved-id> <new-directory>");
         out.println("openveyra manage recovery config-change-passphrase");
         out.println("Linux config commands: optionally append --key-dir <absolute-private-directory>");
+        out.println("Config backup, verify and restore: optionally append --json for a success receipt (interactive terminal, no stdout redirection)");
     }
 
     static int run(String[] args, Path keyFile, LocalH2RecoveryCommand.SecretPrompt prompt,
@@ -31,12 +32,15 @@ final class LocalConfigRecovery {
         char[] secret = null, confirm = null;
         byte[] key = null;
         try {
+            boolean json = args.length >= 2 && "--json".equals(args[args.length-1]);
+            if (json) args = Arrays.copyOf(args,args.length-1);
             String keyDir = null;
             if (args.length >= 3 && "--key-dir".equals(args[args.length - 2])) {
                 keyDir = args[args.length - 1];
                 args = Arrays.copyOf(args, args.length - 2);
             }
             if (args.length == 1 && "config-change-passphrase".equals(args[0])) {
+                if (json) throw new IllegalArgumentException();
                 if (keyDir != null) keyFile = H2KeyDirectory.selectConfig(keyDir, false);
                 return ChangePassphrase.run(keyFile,prompt == null ? null : prompt::read,out,err);
             }
@@ -92,16 +96,21 @@ final class LocalConfigRecovery {
                 var mac = new SecretKeySpec(key,"HmacSHA256");
                 if (create) {
                     String id = RecoveryManager.createPinnedSnapshot(snapshot,sources,mac);
-                    out.println("Configuration snapshot authenticated, not encrypted. Retain the ID separately.");
-                    out.println("Snapshot ID: " + id);
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.CONFIG_BACKUP,id);
+                    else {
+                        out.println("Configuration snapshot authenticated, not encrypted. Retain the ID separately.");
+                        out.println("Snapshot ID: " + id);
+                    }
                 } else if (restore) {
                     RecoveryManager.restorePinnedSnapshot(snapshot,target,mac,args[2]);
-                    out.println("Configuration files restored for review. No live files or policies changed.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.CONFIG_RESTORE,args[2]);
+                    else out.println("Configuration files restored for review. No live files or policies changed.");
                 } else {
                     if (!RecoveryManager.verifyPinnedSnapshot(snapshot,mac,args[2])) throw new SecurityException();
-                    out.println("Selected configuration snapshot verified. Freshness and policy approval not checked.");
+                    if (json) RecoveryReceipt.write(out,RecoveryReceipt.Action.CONFIG_VERIFY,args[2]);
+                    else out.println("Selected configuration snapshot verified. Freshness and policy approval not checked.");
                 }
-                return 0;
+                return out.checkError() ? 2 : 0;
             }
         } catch (Exception refused) {
             err.println("Configuration recovery refused. Check local terminal, arguments, saved ID, credentials and private files.");

@@ -4,6 +4,7 @@ import {JdkReview} from './jdk-review';
 import {CustomAgentStudio} from './custom-agent-studio';
 import {LocalAiReview} from './local-ai-review';
 import {UpdateRecoveryReview} from './update-recovery-review';
+import {BackupRecoveryReview} from './backup-recovery-review';
 import {TuningWorksheet} from './tuning-worksheet';
 import {jdkInventory} from './jdk-selection';
 import type {JdkRow} from './jdk-selection';
@@ -24,7 +25,7 @@ import {ScheduleMaintenancePanel} from './schedule-maintenance-panel';
 
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
 import type {AuditRow} from './policy-review';
-type StudioTab = 'recovery'|'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
+type StudioTab = 'backup'|'recovery'|'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
@@ -33,7 +34,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview,HeapHandoffPanel,ScheduleMaintenancePanel,ArchiveReview,ObserveReview,PerformanceTrends],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview,BackupRecoveryReview,HeapHandoffPanel,ScheduleMaintenancePanel,ArchiveReview,ObserveReview,PerformanceTrends],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -61,6 +62,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
   <button type="button" role="tab" [attr.aria-selected]="tab()==='observe'" (click)="selectTab('observe')">Observe</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='settings'" (click)="selectTab('settings')">Settings</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='recovery'" (click)="selectTab('recovery')">Update recovery</button>
+  <button type="button" role="tab" [attr.aria-selected]="tab()==='backup'" (click)="selectTab('backup')">Backup recovery</button>
   <button type="button" role="tab" [attr.aria-selected]="tab()==='policy'" (click)="selectTab('policy')">Policy review</button>
  </nav>
 
@@ -324,6 +326,11 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </section>
  }
 
+ @if(tab()==='backup'){
+ @defer (on immediate){<ov-backup-recovery-review/>}
+ @placeholder {<p role="status">Loading local backup recovery…</p>}
+ @error {<p role="alert">Backup recovery review could not load. Refresh Studio to try again.</p>}
+ }
  @if(tab()==='recovery'){
  @defer (on immediate) {<ov-update-recovery-review/>}
  @error {<p role="alert">Recovery review could not load. Refresh Studio to try again.</p>}
