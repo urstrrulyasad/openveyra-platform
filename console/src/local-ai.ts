@@ -97,3 +97,10 @@ export function profileBackupCommand(id:unknown):string|null{
  return 'openveyra manage ai backup '+p.id+' --to NEW_BACKUP_ROOT_ABSOLUTE_PATH'+
   (p.host?' --host CONFIGURED_DNS_HOST':'')+' --json';
 }
+
+export function profileRestoreCommand(id:unknown):string|null{
+ const p=providerChoice(id);
+ if(!p)return null;
+ return 'openveyra manage ai restore '+p.id+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline'+
+  (p.host?' --host CONFIGURED_DNS_HOST':'')+' --json';
+}

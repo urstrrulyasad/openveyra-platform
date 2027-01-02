@@ -62,6 +62,7 @@ final class LocalAiCommand {
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
+                out.println("openveyra manage ai restore <provider> --backup-root <absolute-directory> --confirm-offline [--host <dns>] [--json]");
                 out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
                 out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
                 return 0;
@@ -128,7 +129,7 @@ final class LocalAiCommand {
                         Instant.ofEpochMilli(row.at()), row.provider(), row.outcome(), row.amount());
                 return 0;
             }
-            boolean reportJson = ("check".equals(args[0]) || "backup".equals(args[0])) && args.length >= 3 && "--json".equals(args[args.length-1]);
+            boolean reportJson = ("check".equals(args[0]) || "backup".equals(args[0]) || "restore".equals(args[0])) && args.length >= 3 && "--json".equals(args[args.length-1]);
             if (reportJson) args = Arrays.copyOf(args, args.length-1);
             String host = null;
             if (args.length >= 4 && "--host".equals(args[args.length-2])) {
@@ -141,7 +142,9 @@ final class LocalAiCommand {
             boolean backupCheck = args.length == 4 && "check".equals(args[0]) && "--backup-root".equals(args[2]);
             boolean check = args.length == 2 && "check".equals(args[0]) || backupCheck;
             boolean backup = args.length == 4 && "backup".equals(args[0]) && "--to".equals(args[2]);
-            if (!configure && !triage && !check && !backup) throw new IllegalArgumentException("Invalid command");
+            boolean restore = args.length == 5 && "restore".equals(args[0]) && "--backup-root".equals(args[2])
+                    && "--confirm-offline".equals(args[4]);
+            if (!configure && !triage && !check && !backup && !restore) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
             AiProfileStore.config(provider, "validate", host);
@@ -164,6 +167,8 @@ final class LocalAiCommand {
             }
             Path backupDestination = backup ? Path.of(args[3]) : null;
             if (backup) AiProfileBackup.validate(profiles,provider,backupDestination);
+            Path restoreSource = restore ? Path.of(args[3]) : null;
+            if (restore) AiProfileRestore.validate(profiles,provider,restoreSource);
             var store = backupCheck
                     ? backupStore(profiles, Path.of(args[3]), provider)
                     : new AiProfileStore(profiles);
@@ -188,10 +193,16 @@ final class LocalAiCommand {
                 else out.println("New encrypted profile backup verified and saved. Active profile unchanged; no provider contacted.");
                 return out.checkError() ? 2 : 0;
             }
+            if (restore) {
+                AiProfileRestore.restore(profiles,provider,host,restoreSource,passphrase,audit);
+                if (reportJson) out.println(checkReport(spec.id(),false));
+                else out.println("Missing encrypted profile restored. No provider contacted or model invoked.");
+                return out.checkError() ? 2 : 0;
+            }
             var profile = store.unlock(provider, host, passphrase, audit);
             if (check) {
                 if (backupCheck) {
-                    validateBackup(profiles, Path.of(args[3]), provider);
+                    AiProfileBackup.validateSource(profiles, Path.of(args[3]), provider);
                 }
                 if (reportJson) {
                     // Report only a successful local authentication; no private profile, path,
@@ -223,7 +234,7 @@ final class LocalAiCommand {
             err.println("External AI daily attempt limit reached. No call made. See manage ai usage.");
             return 2;
         } catch (org.openveyra.security.PrivateStateFile.Busy e) {
-            err.println("AI ledger is busy. No concurrent call made.");
+            err.println("Local AI state is busy. No concurrent call made.");
             return 2;
         } catch (Exception e) {
             // Provider errors and invalid configuration may contain credentials; never echo them.
@@ -236,34 +247,8 @@ final class LocalAiCommand {
     }
 
     private static AiProfileStore backupStore(Path profiles, Path root, String provider) throws Exception {
-        validateBackup(profiles, root, provider);
+        AiProfileBackup.validateSource(profiles, root, provider);
         return new AiProfileStore(root);
-    }
-
-    private static void validateBackup(Path profiles, Path root, String provider) throws Exception {
-        Path active = profiles.toAbsolutePath().normalize();
-        if (!root.isAbsolute() || !root.equals(root.normalize())
-                || root.startsWith(active) || active.startsWith(root))
-            throw new SecurityException("Separate absolute backup root required");
-        // Reuse the existing strict protected-file checks (including symlink,
-        // hardlink and file permission checks), never create paths or locks.
-        if (new AiProfileStore(root).status(provider) != AiProfileStore.State.PRESENT_UNVERIFIED
-                || org.openveyra.security.FileVaultStore.privateFilePresent(root.resolve(provider).resolve("master.key.creating")))
-            throw new SecurityException("Complete idle backup required");
-        Path actual = root.toRealPath();
-        Path actualProvider = root.resolve(provider).toRealPath();
-        if (!actualProvider.equals(actual.resolve(provider)))
-            throw new SecurityException("Backup provider directory must not be redirected");
-        // Reject an alias of the live profile root as well.
-        if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)) {
-            Path live = active.toRealPath();
-            if (actual.startsWith(live) || live.startsWith(actual))
-                throw new SecurityException("Separate backup root required");
-            var liveProvider = live.resolve(provider);
-            if (Files.exists(liveProvider, LinkOption.NOFOLLOW_LINKS)
-                    && Files.isSameFile(actualProvider, liveProvider))
-                throw new SecurityException("Separate provider backup required");
-        }
     }
 
     private static String checkReport(String provider, boolean backup) throws java.io.IOException {
