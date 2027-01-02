@@ -18,3 +18,19 @@ Standalone installs **do not require** Docker, Kubernetes, Helm, external Postgr
 ## Tooling Notes
 - **Windows:** WiX Toolset v4 (`packaging/windows/openveyra.wxs`) + EXE bootstrapper (`packaging/windows/build-windows.ps1`). Verify exact `jpackage` ↔ WiX v4 compatibility on the Windows CI runner before locking release builds (WiX v3/v4 CLI flags differ across JDK 17 vs. JDK 21+ `jpackage`).
 - **Linux:** `dpkg-deb` packaging (`packaging/linux/build-deb.sh`) with hardened non-root systemd unit (`NoNewPrivileges=true`, `ProtectSystem=strict`, `PrivateTmp=true`).
+
+### Side-by-side installer identity
+
+The build registry reserves a distinct Studio port for each JDK major, including
+8 (18088), 17 (18017) and 21 (18021). The Debian builder uses that registry even
+when called directly with the third positional argument omitted or empty. A
+custom port must not use another major's reserved port. Check an assignment
+without building a package:
+
+    python3 scripts/validate_build_registry.py --jdk-version 17 --deb-port=
+    python3 scripts/validate_build_registry.py --jdk-version 17 --deb-port=19017
+
+This is build-time validation only: it does not detect other processes or
+conflicts between independently customized ports. The registry also checks MSI
+UpgradeCodes case-insensitively against the per-major identity used for offline
+recovery, separate from the derived D4B2C9A1 Burn bundle identities.

@@ -51,18 +51,22 @@ def validate(entries, root=ROOT):
         if missing:
             errors.append(f"JDK {major}: missing keys {sorted(missing)}")
             continue
-        if not major.isdigit():
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", major):
             errors.append(f"Invalid major: {major}")
             continue
         if major in seen_majors:
             errors.append(f"Duplicate JDK major: {major}")
         seen_majors.add(major)
         port = e["defaultPort"]
-        if not port.isdigit() or port in seen_ports:
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535 or port in seen_ports:
             errors.append(f"JDK {major}: invalid or duplicate defaultPort {port}")
         seen_ports.add(port)
-        guid = e["windowsUpgradeCode"]
-        if not re.fullmatch(r"[0-9A-Fa-f-]{36}", guid) or guid in seen_guids:
+        # Match WindowsMsi's per-major offline recovery identity, not just
+        # uniqueness: swapping otherwise valid codes would target a sibling.
+        # The Burn bundle uses D4B2C9A1 instead of the MSI's D4B2C9A0.
+        guid = e["windowsUpgradeCode"].upper()
+        expected = f"D4B2C9A0-5A18-4F6D-9B72-3C8C4E12{major.zfill(4)}"
+        if guid != expected or guid in seen_guids:
             errors.append(f"JDK {major}: invalid or duplicate windowsUpgradeCode {guid}")
         seen_guids.add(guid)
         if not (root / e["patchDir"]).is_dir():
@@ -77,7 +81,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--jdk-version", help="Return JSON config for a specific JDK major")
     p.add_argument("--require-pinned", action="store_true", help="Fail if selected JDK has UNPINNED commit")
+    p.add_argument("--deb-port", metavar="PORT", help="Return only the DEB port; empty selects the registered default")
     args = p.parse_args()
+    if args.deb_port is not None and not args.jdk_version:
+        p.error("--deb-port requires --jdk-version")
     entries = parse_registry()
     errors = validate(entries)
     if errors:
@@ -93,6 +100,14 @@ def main():
         if args.require_pinned and selected["pinnedCommit"] == "UNPINNED":
             print(f"ERROR: JDK {args.jdk_version} has UNPINNED upstream commit; pin before release/source build.", file=sys.stderr)
             return 3
+        if args.deb_port is not None:
+            port = args.deb_port or selected["defaultPort"]
+            if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+                p.error("Invalid DEB port")
+            if any(e != selected and int(e["defaultPort"]) == int(port) for e in entries):
+                p.error("DEB port reserved for another JDK")
+            print(int(port))
+            return 0
         print(json.dumps(selected, indent=2))
         return 0
     print(json.dumps({"valid": True, "supportedMajors": [e["major"] for e in entries], "count": len(entries)}, indent=2))
