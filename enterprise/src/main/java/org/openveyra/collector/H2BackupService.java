@@ -121,6 +121,7 @@ final class H2BackupService {
             throw new SecurityException("Invalid database path");
         Path workspace = RecoveryManager.createPrivateWorkspace(parent);
         Path database = null;
+        Throwable primaryFailure = null;
         try {
             Path verified = workspace.resolve("verified");
             // Verify the selection within the same authenticated manifest read used for
@@ -143,35 +144,112 @@ final class H2BackupService {
             // IFEXISTS prevents a malformed archive from being accepted as a newly created empty database.
             String url = "jdbc:h2:file:" + real.resolve(dbName)
                     + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r";
-            try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
-                verifyOpenVeyraSchema(conn);
-            }
-            requireExactStagingContents(database, dbFile, StagingPhase.INITIAL_SCHEMA_CHECK);
+            verifyStagedReadOnly(url, dbUser, dbPassword, dbFile, false);
+            requireClosedStagingContents(database, dbFile, StagingPhase.INITIAL_SCHEMA_CHECK);
             if (action == Action.UPGRADE_COPY) {
                 // Never run DDL against the original DB or the snapshot. H2 DDL can auto-commit;
                 // a failed or partial migration must stay inside disposable private staging.
                 migrateCopy("jdbc:h2:file:" + real.resolve(dbName) + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE",
                         dbUser, dbPassword, database, dbFile);
-                try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
-                    verifyOpenVeyraSchema(conn);
-                    verifySampleIndex(conn);
-                }
-                requireExactStagingContents(database, dbFile, StagingPhase.FINAL_SCHEMA_CHECK);
+                verifyStagedReadOnly(url, dbUser, dbPassword, dbFile, true);
+                requireClosedStagingContents(database, dbFile, StagingPhase.FINAL_SCHEMA_CHECK);
             }
             // Check and restore must enforce the same final file boundary as upgrade.
             // Close all database handles before inspecting; never ignore an unexpected sidecar.
-            requireExactStagingContents(database, dbFile, StagingPhase.FINAL_BOUNDARY);
+            requireClosedStagingContents(database, dbFile, StagingPhase.FINAL_BOUNDARY);
             if (publish) {
                 FileVaultStore.restrictOwnerOnly(dbFile);
                 RecoveryManager.publishNewDirectory(database, target);
             }
+        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            primaryFailure = failure;
+            throw failure;
         } finally {
+            IOException cleanupFailure = null;
             try {
-                if (database != null) deleteWorkspace(database);
+                if (database != null) {
+                    Path dbFile = database.resolve(dbName + ".mv.db");
+                    // Do not unlink a still-open staged database (possible on
+                    // Linux). Leave the private workspace for offline cleanup.
+                    if (closureUnconfirmed(primaryFailure)) throw new H2StagedLifecycle.UnconfirmedClosure();
+                    if (!Files.notExists(dbFile, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                        H2StagedLifecycle.requireClosedFile(dbFile);
+                    deleteWorkspace(database);
+                }
+            } catch (IOException uncertain) {
+                cleanupFailure = uncertain;
+            } catch (RuntimeException uncertain) {
+                cleanupFailure = new IOException("Private H2 staging cleanup refused");
             } finally {
-                deleteWorkspace(workspace);
+                try { deleteWorkspace(workspace); }
+                catch (IOException uncertain) {
+                    if (cleanupFailure == null) cleanupFailure = uncertain;
+                    else cleanupFailure.addSuppressed(uncertain);
+                }
+            }
+            if (cleanupFailure != null) {
+                if (primaryFailure == null) throw cleanupFailure;
+                primaryFailure.addSuppressed(cleanupFailure);
             }
         }
+    }
+
+    static boolean closureUnconfirmed(Throwable failure) {
+        return failure instanceof H2StagedLifecycle.UnconfirmedClosure || failure != null
+                && java.util.Arrays.stream(failure.getSuppressed()).anyMatch(H2StagedLifecycle.UnconfirmedClosure.class::isInstance);
+    }
+
+    @FunctionalInterface private interface StagedReadClosure extends AutoCloseable {
+        @Override void close() throws IOException, SQLException;
+    }
+
+    private static void verifyStagedReadOnly(String url, String user, String password, Path dbFile, boolean verifyIndex)
+            throws IOException, SQLException {
+        // Resource order matters: close the JDBC connection first, then prove
+        // file closure even if schema verification failed. A read-only H2 open
+        // can apply a persisted delay without exposing it in SETTINGS.
+        H2StagedLifecycle.Identity[] original = {null};
+        boolean[] acquired = {false};
+        try (StagedReadClosure closure = () -> {
+                 if (acquired[0] && original[0] == null) throw new H2StagedLifecycle.UnconfirmedClosure();
+                 closeReadOnlyStage(url,user,password,dbFile,original[0]);
+             };
+             Connection conn = DriverManager.getConnection(url, user, password)) {
+            acquired[0] = true;
+            original[0] = H2StagedLifecycle.identity(conn,dbFile);
+            verifyOpenVeyraSchema(conn);
+            if (verifyIndex) verifySampleIndex(conn);
+        }
+    }
+
+    private static void closeReadOnlyStage(String url, String user, String password, Path dbFile, H2StagedLifecycle.Identity original)
+            throws IOException, SQLException {
+        try {
+            H2StagedLifecycle.requireClosedFile(dbFile);
+        } catch (H2StagedLifecycle.RetainedLocalLock retained) {
+            // Only an overlapping lock in this JVM on this fresh private file
+            // permits trying the same embedded, authenticated staged database.
+            // Another process's lock or any other uncertainty remains refusal.
+            try (Connection conn = DriverManager.getConnection(url,user,password);
+                 var lifecycle = H2StagedLifecycle.retainedReadOnly(conn,dbFile,original)) {
+                // Normal authorized SHUTDOWN on close; no data writes or settings changes.
+            } catch (SQLException | IOException | RuntimeException uncertain) {
+                // A failed reopen/shutdown never authorizes deletion even if
+                // an OS lock probe could subsequently give a misleading result.
+                var failure = new H2StagedLifecycle.UnconfirmedClosure();
+                failure.addSuppressed(uncertain);
+                throw failure;
+            }
+        }
+        if (original != null) original.requireClosed(dbFile);
+        else H2StagedLifecycle.requireClosedFile(dbFile);
+    }
+
+    private static void requireClosedStagingContents(Path database, Path dbFile, StagingPhase phase)
+            throws IOException, SQLException {
+        requireExactStagingContents(database, dbFile, phase);
+        H2StagedLifecycle.requireClosedFile(dbFile);
+        requireExactStagingContents(database, dbFile, phase);
     }
 
     private enum StagingIssue { MISSING_DATABASE, INVALID_DATABASE, TRACE, TEMP, LOCK, UNKNOWN }
@@ -232,8 +310,8 @@ final class H2BackupService {
         source.setURL(url);
         source.setUser(user);
         source.setPassword(password);
-        var history = migrationStep(source, flyway -> flyway.info().applied());
-        requireExactStagingContents(database, dbFile, StagingPhase.HISTORY_CHECK);
+        var history = migrationStep(source, dbFile, flyway -> flyway.info().applied());
+        requireClosedStagingContents(database, dbFile, StagingPhase.HISTORY_CHECK);
         if (history.length < 1 || history.length > 2) throw new SQLException("Unsupported history");
         for (int i = 0; i < history.length; i++) {
             var row = history[i];
@@ -241,14 +319,35 @@ final class H2BackupService {
                     || !Integer.toString(i + 1).equals(row.getVersion().getVersion())
                     || row.getChecksum() == null) throw new SQLException("Unexpected migration");
         }
-        migrationStep(source, Flyway::migrate);
-        requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION);
-        migrationStep(source, flyway -> { flyway.validate(); return null; });
-        requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION_VALIDATION);
-        var current = migrationStep(source, flyway -> flyway.info().current());
-        requireExactStagingContents(database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK);
+        migrationStep(source, dbFile, Flyway::migrate);
+        requireClosedStagingContents(database, dbFile, StagingPhase.MIGRATION);
+        migrationStep(source, dbFile, flyway -> { flyway.validate(); return null; });
+        requireClosedStagingContents(database, dbFile, StagingPhase.MIGRATION_VALIDATION);
+        var current = migrationStep(source, dbFile, flyway -> flyway.info().current());
+        requireClosedStagingContents(database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK);
         if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
                 || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
+    }
+
+    private static <T> T migrationStep(javax.sql.DataSource source, Path dbFile,
+                                       java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
+        // Flyway closes its own handles. Retain a dedicated staging connection
+        // solely until that scope ends, then normal SHUTDOWN through the same
+        // authorized, isolated database. No staged handle survives the step.
+        H2StagedLifecycle.Identity[] original = {null};
+        boolean[] acquired = {false};
+        try (StagedReadClosure proof = () -> {
+                 if (original[0] != null) original[0].requireClosed(dbFile);
+                 else if (acquired[0]) throw new H2StagedLifecycle.UnconfirmedClosure();
+                 else H2StagedLifecycle.requireClosedFile(dbFile);
+             };
+             Connection keeper = source.getConnection()) {
+            acquired[0] = true;
+            try (var lifecycle = new H2StagedLifecycle(keeper, dbFile)) {
+                original[0] = lifecycle.identity();
+                return migrationStep(source, step);
+            }
+        }
     }
 
     private static <T> T migrationStep(javax.sql.DataSource source, java.util.function.Function<Flyway,T> step)

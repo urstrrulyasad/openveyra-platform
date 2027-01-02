@@ -222,3 +222,28 @@ failure. A failed close prevents publication; it is not treated as a successful
 schema check. Trace and other unexpected staging sidecars remain hard refusals.
 This addresses the dependency lifecycle boundary; it does not establish the
 cause of any particular intermittent H2 trace.
+
+## Authenticated staged database closure
+
+The recovery check, restore and upgrade-copy paths use an exclusively owned,
+new private staged database. A persisted nonzero `DB_CLOSE_DELAY` can keep
+that store open even after JDBC closes. Read-only H2 settings metadata may
+not expose this delay. For the exact same embedded database identity in this
+private workspace, recovery may perform normal H2 `SHUTDOWN` using the
+provided user's existing admin rights, and only when that session is the sole
+remaining one. The operation does not execute `SET DB_CLOSE_DELAY` or change
+the stored setting; it never sends shutdown to the original source or to the
+online backup primitive. Nonadmin delayed stores and uncertain identity,
+closure or authorization are refused.
+
+Before moving or deleting a staged database, recovery requires confirmed H2
+store closure plus a nonblocking exclusive file-lock check, while retaining
+the exact staging-file and unexpected sidecar checks. The extra store-close
+observation waits at most two seconds; refusal leaves the private staged
+workspace intact rather than unlinking an open database. A background observer
+may remain until the stuck store or maintenance JVM exits. H2's own normal
+JDBC close/SHUTDOWN is still synchronous; this is not a process-level deadline
+or power-loss certification. On a closure refusal, the CLI reports a fixed
+redacted warning; stop the maintenance process before inspecting or removing
+any abandoned private staging. No success or publication is authorized on
+uncertain closure. The original online backup lifecycle is separate.

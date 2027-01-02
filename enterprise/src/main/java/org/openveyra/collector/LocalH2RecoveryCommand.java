@@ -159,6 +159,8 @@ final class LocalH2RecoveryCommand {
             // This final exception class constructs its message solely from fixed issue and phase enums.
             if (e instanceof H2BackupService.UnexpectedStagingContents staging)
                 err.println(staging.getMessage());
+            if (H2BackupService.closureUnconfirmed(e))
+                err.println("Staged H2 closure not confirmed. Private staging may remain; stop the maintenance process before inspecting or removing it.");
             // Other database errors can include URL parameters or filesystem information.
             err.println("H2 recovery refused (" + phase + "). Check stopped service, paths, permissions, credentials and snapshot integrity.");
             return 2;
