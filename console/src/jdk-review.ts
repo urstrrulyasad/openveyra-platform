@@ -5,6 +5,8 @@ import {decodeJdkIntegrity,MAX_JDK_INTEGRITY_BYTES} from './jdk-integrity';
 import type {JdkIntegrity} from './jdk-integrity';
 import {decodePackageDoctor,healthReasons,MAX_DOCTOR_BYTES} from './package-doctor';
 import type {PackageDoctor} from './package-doctor';
+import {prepareMaintenance,compareMaintenance,maintenanceActions} from './jdk-maintenance';
+import type {MaintenancePlan} from './jdk-maintenance';
 
 @Component({
  selector:'ov-jdk-review',
@@ -41,6 +43,47 @@ import type {PackageDoctor} from './package-doctor';
  <p><code>openveyra jdk rollback-installed</code> restores the previous preference only if it resolves uniquely on the project host. It does not downgrade an installed package.</p>
  } @else {<p>No previous user default was recorded.</p>}
  <p class="muted">This comparison uses an imported snapshot and the collector’s last inventory. Equal counts do not prove the same installation. Neither preference affects the private management runtime.</p>
+ }
+ <h3>Plan a checked local JDK preference change</h3>
+ <p>Review an independently retained selection report first, then plan one local command. This changes a preference, not an installed package or the OS Java default. Use the same trusted project directory, user account and search roots for every step. Studio never executes commands.</p>
+ @if(!report()){<p class="muted">Load a selection report above to plan maintenance.</p>}
+ @else if(report()?.source==='PROJECT_PIN'){<p class="warning">A project pin is active. This report does not distinguish a local pin from an inherited one or show the effective user default. Use a trusted project without a pin for this workflow.</p>}
+ @else{
+ <label for="jdk-maintenance-action">Preference operation</label>
+ <select id="jdk-maintenance-action" [value]="maintenanceAction()" (change)="chooseMaintenance($any($event.target).value)">
+ <option value="">Choose an operation</option>
+ <option value="PIN">Create a new project pin</option>
+ <option value="SELECT">Change user default</option>
+ <option value="ROLLBACK">Restore recorded previous user default</option>
+ </select>
+ @if(maintenanceAction()==='PIN'||maintenanceAction()==='SELECT'){
+ <label for="jdk-target-version">Verified exact application JDK version</label>
+ <input id="jdk-target-version" type="text" maxlength="32" autocomplete="off" spellcheck="false" [value]="maintenanceVersion()" (input)="editMaintenanceVersion($any($event.target))">
+ <p class="muted">Use an exact supported release from local discovery, such as 17.0.10. Major-only targets are not accepted by this handoff.</p>
+ } @else if(maintenanceAction()==='ROLLBACK'){
+ <p>Recorded previous default: {{report()?.previousDefault ?? 'None'}}</p>
+ }
+ <button type="button" class="secondary" [disabled]="!maintenanceCandidate()" (click)="prepareMaintenancePlan()">Prepare preference handoff</button>
+ @if(maintenancePlan();as plan){
+ <div class="command-preview" role="region" aria-label="JDK preference handoff">
+ <ol>
+ <li>Recheck the baseline locally: <code>openveyra jdk explain --project . --json</code></li>
+ <li>If the local baseline still matches and the intended JDK is trusted, run <code>{{plan.command}}</code></li>
+ <li>Only after success, retain the new observation: <code>openveyra jdk explain --project . --json</code></li>
+ </ol>
+ <p>If needed, append the same explicit trusted <code>--root</code> in your own terminal to every command. Stop on refusal. Never replace an existing project pin or bypass checked resolution.</p>
+ <p>Expected requested version: <strong>{{plan.target}}</strong> · {{sources[plan.expectedSource]}}. Expected previous default: {{plan.previousDefault ?? 'None'}}.</p>
+ <button type="button" class="secondary" (click)="clearMaintenance()">Clear preference handoff</button>
+ </div>
+ <label for="jdk-maintenance-result">After-change JDK explain JSON (up to 64 KiB)</label>
+ <input id="jdk-maintenance-result" type="file" accept=".json,application/json" (change)="loadMaintenanceResult($any($event.target))">
+ @if(maintenanceMessage()){<p role="status">{{maintenanceMessage()}}</p>}
+ @if(maintenanceAfter();as result){
+ @if(maintenanceIssues().length){<h4>Reported preference differs from plan</h4><ul class="warning">@for(issue of maintenanceIssues();track issue){<li>{{issue}}</li>}</ul>}
+ @else{<h4>Reported metadata agrees with plan</h4>}
+ <p class="muted">This comparison does not prove the command ran, the same machine or project was used, the installed Java is trusted, or that rollback occurred. Check the result in your own terminal before continuing.</p>
+ }
+ }
  }
  <h3>Check the selected Java launcher's bytes</h3>
  <div class="command-preview" role="region" aria-label="JDK launcher integrity command"><code>openveyra jdk verify-selection --project . --sha256 EXPECTED_JAVA_SHA256 --json</code></div>
@@ -128,6 +171,41 @@ export class JdkReview implements OnDestroy {
    if(request===this.integrityRequest)this.integrityMessage.set('Integrity report refused. Choose the redacted CLI verify-selection JSON.');
   }
  }
+ readonly maintenanceAction=signal('');
+ readonly maintenanceVersion=signal('');
+ readonly maintenancePlan=signal<MaintenancePlan|null>(null);
+ readonly maintenanceAfter=signal<JdkSelection|null>(null);
+ readonly maintenanceMessage=signal('');
+ readonly maintenanceCandidate=computed(()=>prepareMaintenance(this.report(),this.maintenanceAction(),this.maintenanceVersion()));
+ readonly maintenanceIssues=computed(()=>{
+  const plan=this.maintenancePlan(),after=this.maintenanceAfter();return plan&&after?compareMaintenance(plan,after):[];
+ });
+ private maintenanceRequest=0;
+ private invalidateMaintenance(){
+  this.maintenanceRequest++;this.maintenancePlan.set(null);this.maintenanceAfter.set(null);this.maintenanceMessage.set('');
+ }
+ chooseMaintenance(value:string){
+  this.invalidateMaintenance();this.maintenanceAction.set(maintenanceActions.some(a=>a===value)?value:'');this.maintenanceVersion.set('');
+ }
+ editMaintenanceVersion(input:HTMLInputElement){
+  this.invalidateMaintenance();const value=input.value;
+  if(value&&!/^[0-9][0-9A-Za-z._+-]{0,31}$/.test(value)){input.value='';this.maintenanceVersion.set('');return;}
+  this.maintenanceVersion.set(value);
+ }
+ prepareMaintenancePlan(){const candidate=this.maintenanceCandidate();this.invalidateMaintenance();if(candidate)this.maintenancePlan.set(candidate);}
+ clearMaintenance(){this.invalidateMaintenance();this.maintenanceAction.set('');this.maintenanceVersion.set('');}
+ async loadMaintenanceResult(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';const plan=this.maintenancePlan();if(!file||!plan)return;
+  this.maintenanceAfter.set(null);this.maintenanceMessage.set('Reading after-change report…');const id=++this.maintenanceRequest;
+  try{
+   if(file.size>MAX_JDK_REPORT_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.maintenanceRequest||this.maintenancePlan()!==plan)return;
+   if(bytes.byteLength>MAX_JDK_REPORT_BYTES)throw Error('Too large');
+   this.maintenanceAfter.set(decodeJdkSelection(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)));
+   this.maintenanceMessage.set('After-change report loaded locally.');
+  }catch{if(id===this.maintenanceRequest)this.maintenanceMessage.set('After-change report refused. Choose only the local JDK explain JSON.');}
+ }
  readonly doctor=signal<PackageDoctor|null>(null);
  readonly doctorMessage=signal('');
  readonly doctorReasons=healthReasons;
@@ -148,7 +226,7 @@ export class JdkReview implements OnDestroy {
   }
  }
  private request=0;
- clear(){this.request++;this.report.set(null);this.message.set('');this.clearIntegrity();}
+ clear(){this.clearMaintenance();this.request++;this.report.set(null);this.message.set('');this.clearIntegrity();}
  ngOnDestroy(){this.clear();this.clearDoctor();}
  async load(input:HTMLInputElement){
   const file=input.files?.[0];

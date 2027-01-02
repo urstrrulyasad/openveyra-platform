@@ -226,6 +226,26 @@ launched by these checked preference operations. The separate jdk run command pr
 selected binary before running it. These commands never change OS PATH,
 system alternatives or JAVA_HOME.
 
+In protected Studio, **JDKs → Project JDK selection → Plan a checked local
+JDK preference change** uses an imported `jdk explain --project . --json`
+baseline to prepare one operation: a new exact-version project pin, an
+exact-version user default, or the recorded rollback. A report with an active
+project pin hides whether that pin is inherited and what user default is
+effective, so the handoff is intentionally unavailable there. No path from
+the report is retained or placed into a command. The exact target is supplied
+by the operator after trusted local inventory review. If nonstandard roots
+are needed, specify the same root in your own terminal for every step.
+
+Confirm the baseline locally before changing anything; stop if the checked
+CLI refuses the operation. Save a new `jdk explain --project . --json` result
+after success. The local after-change review compares preference source,
+requested version, previous default and unique resolution with the prepared
+operation. Equal metadata does not authenticate the reports, prove the same
+project or host, establish runtime safety or prove that a change occurred.
+No command is executed, no package is installed or downgraded, and no reports
+are transmitted or stored by Studio. Editing the intent or replacing the
+baseline invalidates the handoff and any pending after-change read.
+
 ### Check the selected application launcher digest
 
     openveyra jdk verify-selection --project . --sha256 EXPECTED_JAVA_SHA256 --json
