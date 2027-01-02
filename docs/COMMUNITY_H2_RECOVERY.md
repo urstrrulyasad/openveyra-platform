@@ -180,3 +180,12 @@ the real recovery prompts. It verifies both sides of the transition, a
 forced JVM termination with H2 WRITE_DELAY=0, refusal to overwrite existing
 data, and detection of an altered backup. This is not a power-loss test,
 a test of default delayed-write durability, or native package qualification.
+
+
+Each private-copy Flyway history, migration, and validation step now owns its
+actual acquired JDBC handles until the step ends. All handles are explicitly
+closed before checking the staging directory, including when Flyway reports a
+failure. A failed close prevents publication; it is not treated as a successful
+schema check. Trace and other unexpected staging sidecars remain hard refusals.
+This addresses the dependency lifecycle boundary; it does not establish the
+cause of any particular intermittent H2 trace.

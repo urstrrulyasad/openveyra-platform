@@ -228,11 +228,11 @@ final class H2BackupService {
 
     private static void migrateCopy(String url, String user, String password, Path database, Path dbFile)
             throws IOException, SQLException {
-        Flyway flyway = Flyway.configure().dataSource(url, user, password)
-                .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
-                .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)
-                .skipDefaultCallbacks(true).validateOnMigrate(true).load();
-        var history = flyway.info().applied();
+        var source = new org.h2.jdbcx.JdbcDataSource();
+        source.setURL(url);
+        source.setUser(user);
+        source.setPassword(password);
+        var history = migrationStep(source, flyway -> flyway.info().applied());
         requireExactStagingContents(database, dbFile, StagingPhase.HISTORY_CHECK);
         if (history.length < 1 || history.length > 2) throw new SQLException("Unsupported history");
         for (int i = 0; i < history.length; i++) {
@@ -241,14 +241,25 @@ final class H2BackupService {
                     || !Integer.toString(i + 1).equals(row.getVersion().getVersion())
                     || row.getChecksum() == null) throw new SQLException("Unexpected migration");
         }
-        flyway.migrate();
+        migrationStep(source, Flyway::migrate);
         requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION);
-        flyway.validate();
+        migrationStep(source, flyway -> { flyway.validate(); return null; });
         requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION_VALIDATION);
-        var current = flyway.info().current();
+        var current = migrationStep(source, flyway -> flyway.info().current());
         requireExactStagingContents(database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK);
         if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
                 || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
+    }
+
+    private static <T> T migrationStep(javax.sql.DataSource source, java.util.function.Function<Flyway,T> step)
+            throws SQLException {
+        try (var scope = new H2MigrationConnections(source)) {
+            Flyway flyway = Flyway.configure().dataSource(scope)
+                    .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
+                    .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)
+                    .skipDefaultCallbacks(true).validateOnMigrate(true).load();
+            return step.apply(flyway);
+        }
     }
 
     private static void verifySampleIndex(Connection connection) throws SQLException {
