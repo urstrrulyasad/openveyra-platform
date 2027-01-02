@@ -1,3 +1,4 @@
+import type {UpdateRecoveryReport} from './update-recovery';
 /** Local report data is not authenticated; the operator selects the command/installation type. */
 export const MAX_NATIVE_INSPECTION_BYTES=1024;
 export type NativePackageKind='MSI'|'DEB';
@@ -20,6 +21,26 @@ export function decodeNativeInspection(text:string,kind:NativePackageKind):Nativ
     !actions[kind].some(action=>action===data.nextAction))throw Error('Invalid native inspection');
  return {jdkMajor:data.jdkMajor,nextAction:data.nextAction,activationPerformed:false};
 }
+/** The two legacy reports have no shared transaction identifier, adaptor,
+ * timestamp or sequence. Only reject contradictions in their reported enums. */
+export type NativeComparison='NO_NATIVE'|'NEEDS_STATE'|'MIXED_ADAPTERS'|'CONFLICT'|'COMPATIBLE';
+export function compareNativeRecovery(state:UpdateRecoveryReport|null,kind:NativePackageKind|'',
+ inspection:NativeInspection|null,hasBundle:boolean):NativeComparison{
+ if(!inspection||!kind)return 'NO_NATIVE';
+ if(hasBundle)return 'MIXED_ADAPTERS';
+ if(!state)return 'NEEDS_STATE';
+ if(!Object.hasOwn(actions,kind)||!actions[kind].includes(inspection.nextAction))return 'CONFLICT';
+ if(state.phase==='RESTORE_PREVIOUS'&&
+    (inspection.nextAction==='REINSTALL_PREVIOUS'||inspection.nextAction==='CONFIRM_PREVIOUS'))return 'COMPATIBLE';
+ if(state.phase==='CHECK_COMMITTED'&&inspection.nextAction==='CONFIRM_COMMITTED')return 'COMPATIBLE';
+ return 'CONFLICT';
+}
+export const nativeComparisonCopy={
+ NEEDS_STATE:'No state receipt is loaded. Import a recovery report from the same intended maintenance session before reviewing phase/action compatibility.',
+ MIXED_ADAPTERS:'Direct MSI/DEB and EXE inspections are separate adapter observations. Clear an unrelated inspection or re-inspect the actual installation before reviewing either next step.',
+ CONFLICT:'The reported recovery phase cannot accompany the reported direct native action for the same operation. Stop for manual review.',
+ COMPATIBLE:'The phase and action are compatible only. The state receipt reports a sequence; the inspection reports a JDK major, but neither has the corresponding other field. Exact sequence, adapter identity, installed instance, authenticity and freshness cannot be matched.'
+} as const;
 const committed={title:'Native committed candidate reported',description:'The selected inspection reports the candidate identity matches the committed sequence. Never downgrade or lower the protected floor. Recheck the exact candidate and protected state under the original exclusive maintenance conditions before any recovery.'};
 export const nativeGuidance:Record<NativePackageKind,Partial<Record<NativeRecoveryAction,{title:string;description:string}>>>={
  MSI:{

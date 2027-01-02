@@ -114,6 +114,14 @@ and consistent observations from two installed-family queries; it refuses relate
 Burn registrations. It is not blocked merely by a detectable live target executable; it does not confirm maintenance downtime. It does not inspect or change customer databases,
 run any installer, advance the floor, or clear the pending marker.
 
+For Studio review, import the direct MSI inspection and the intended
+matching read-only state recovery receipt. RESTORE_PREVIOUS is compatible
+only with CONFIRM_PREVIOUS or REINSTALL_PREVIOUS; CHECK_COMMITTED only
+with CONFIRM_COMMITTED. Incompatible phases and mixed EXE/direct-native
+inspection reports withhold next-step guidance. The reports have no shared
+sequence, JDK major, adapter identity or journal identifier. Even compatible
+phase/action values do not authenticate the pair or authorize maintenance.
+
 - CONFIRM_PREVIOUS: previous product matches while the prior floor remains.
 - REINSTALL_PREVIOUS: both related product queries and the installation
   directory indicate absence while the prior floor remains. Reinstallation

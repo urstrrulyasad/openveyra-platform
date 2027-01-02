@@ -1,3 +1,4 @@
+import type {UpdateRecoveryReport} from './update-recovery';
 /** An untrusted local EXE inspection snapshot, never confirmation authority. */
 export const MAX_BUNDLE_INSPECTION_BYTES=1024;
 export const bundleActions=['confirm-bundle','confirm-bundle-rollback','MANUAL_REVIEW'] as const;
@@ -14,6 +15,23 @@ export function decodeBundleInspection(text:string):BundleInspection {
     data.activated!==false||data.journalChanged!==false||!bundleActions.some(action=>action===data.nextAction))throw Error('Invalid bundle inspection');
  return {nextAction:data.nextAction,activated:false,journalChanged:false};
 }
+
+/** No shared identifier, sequence or JDK major exists across these reports. */
+export type BundleComparison='NO_BUNDLE'|'NEEDS_STATE'|'MANUAL_REVIEW'|'CONFLICT'|'COMPATIBLE';
+export function compareBundleRecovery(state:UpdateRecoveryReport|null,inspection:BundleInspection|null):BundleComparison{
+ if(!inspection)return 'NO_BUNDLE';
+ if(inspection.nextAction==='MANUAL_REVIEW')return 'MANUAL_REVIEW';
+ if(!state)return 'NEEDS_STATE';
+ if(state.phase==='BUNDLE_PENDING'&&(inspection.nextAction==='confirm-bundle'||inspection.nextAction==='confirm-bundle-rollback'))return 'COMPATIBLE';
+ if(state.phase==='BUNDLE_COMMITTED'&&inspection.nextAction==='confirm-bundle')return 'COMPATIBLE';
+ return 'CONFLICT';
+}
+export const bundleComparisonCopy={
+ NEEDS_STATE:'No state receipt is loaded. Import the intended state observation before reviewing EXE phase/action compatibility.',
+ MANUAL_REVIEW:'The EXE inspection identifies no eligible confirmation. Preserve the evidence and stop for manual review, irrespective of the reported state phase.',
+ CONFLICT:'The reported state phase cannot accompany this EXE confirmation result for the same operation. Stop for manual review.',
+ COMPATIBLE:'The phase and action are compatible only. The EXE inspection has no sequence or JDK major. Exact sequence, installed instance, identity, authenticity and freshness cannot be matched.'
+} as const;
 
 export const bundleGuidance:Record<BundleAction,{title:string;description:string}>={
  'confirm-bundle':{title:'Candidate identity reported',description:'The report identifies the new candidate as eligible for a separate candidate confirmation. It does not establish that the candidate is still installed, that confirmation was completed, or that it is safe to proceed.'},

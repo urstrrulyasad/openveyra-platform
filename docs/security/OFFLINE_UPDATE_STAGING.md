@@ -211,7 +211,8 @@ failure or a hostile root user.
 
 After confirming no package manager or maintainer scripts are running,
 use the original signed pair and trusted key from the original root
-maintenance session:
+maintenance session. Invoke a trusted independent management JVM and CLI
+outside the target installation (never its bundled runtime):
 
     openveyra update inspect-deb 21 /root/ov/next /root/ov/prior /root/ov/release.der release-key-1 /root/ov/state --json
 
@@ -245,8 +246,19 @@ importing the exact `inspect-deb --json` stdout. Studio distinguishes the
 reported previous installation from a committed candidate, displays only
 fixed fields, and never invokes package commands or reads protected state.
 The same three fields are used by direct MSI inspection, so the selected
-installation type is operator-supplied context, not proof of origin. Neither
-report proves authenticity, current state, or recovery eligibility; keep the
+installation type is operator-supplied context, not proof of origin.
+For an intended matching operation, also import the read-only
+`update state recovery --state STATE_FILE --json` observation. Studio
+compares phase/action compatibility only: RESTORE_PREVIOUS allows the
+prior-installation observation; CHECK_COMMITTED allows CONFIRM_COMMITTED.
+Other phases (including EXE and legacy native phases), a contradictory
+action, or simultaneous EXE and direct-native reports withhold next-step
+guidance. Preserve evidence and recheck independently on the maintenance
+host; clear unrelated inspections before comparing. The state receipt has
+the installed sequence but no JDK major; the native inspection has the
+JDK major but no sequence or adapter identity. Even compatible phases
+cannot prove matching sequence, installation, identity, time or journal.
+Neither report proves authenticity, current state, or recovery eligibility; keep the
 original trusted inputs and independently recheck them locally. No files are
 uploaded or retained; switching type, invalid replacement, leaving the tab,
 or disconnecting clears the report.

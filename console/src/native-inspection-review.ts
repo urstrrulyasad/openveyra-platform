@@ -1,6 +1,7 @@
-import {Component,OnDestroy,signal} from '@angular/core';
-import {decodeNativeInspection,MAX_NATIVE_INSPECTION_BYTES,nativeGuidance} from './native-inspection';
+import {Component,OnDestroy,signal,input,computed} from '@angular/core';
+import {decodeNativeInspection,MAX_NATIVE_INSPECTION_BYTES,nativeGuidance,compareNativeRecovery,nativeComparisonCopy} from './native-inspection';
 import type {NativeInspection,NativePackageKind} from './native-inspection';
+import type {UpdateRecoveryReport} from './update-recovery';
 
 @Component({
  selector:'ov-native-inspection-review',
@@ -19,11 +20,11 @@ import type {NativeInspection,NativePackageKind} from './native-inspection';
  <p><code>openveyra update inspect-msi MAJOR KEY_ID --json</code></p>
  }
  @case('DEB'){
- <p>After confirming no package manager or maintainer scripts are running, use the original root maintenance inputs.</p>
+ <p>After confirming no package manager or maintainer scripts are running, use the original root maintenance inputs and a trusted independent maintenance JVM and CLI outside the installation being updated. Never run maintenance from the target installation.</p>
  <p><code>openveyra update inspect-deb MAJOR CANDIDATE_STAGE PREVIOUS_STAGE PUBLIC_KEY KEY_ID STATE_FILE --json</code></p>
  }
  }
- <p class="muted">Replace placeholders locally. Import only the UTF-8 JSON report, never packages, protected state, key files or logs. MSI and DEB reports share the same field names; the selected type is your own assertion, not a verified report origin. Studio cannot link this report to another report, host, time, journal or installation.</p>
+ <p class="muted">Replace placeholders locally. Import only the UTF-8 JSON report, never packages, protected state, key files or logs. MSI and DEB reports share the same field names; the selected type is your own assertion, not a verified report origin. Compare its phase/action compatibility with the intended state receipt, but Studio cannot identify the same sequence, installation, host, time or journal.</p>
  <label for="native-inspection-file">Native inspection JSON (up to 1 KiB)</label>
  <input id="native-inspection-file" type="file" accept=".json,application/json" [disabled]="!kind()" (change)="load($any($event.target))">
  @if(message()){<p role="status">{{message()}}</p>}
@@ -32,7 +33,28 @@ import type {NativeInspection,NativePackageKind} from './native-inspection';
  @if(guidance[selected][result.nextAction];as content){
  <h4>{{content.title}}</h4>
  <dl><div><dt>Operator-selected installation type</dt><dd>{{selected}}</dd></div><div><dt>Reported JDK major</dt><dd>{{result.jdkMajor}}</dd></div><div><dt>Reported next action</dt><dd>{{result.nextAction}}</dd></div><div><dt>Activation performed by inspection</dt><dd>No</dd></div></dl>
+ @if(state();as current){<p>Intended state observation: <strong>{{current.phase}} · reported sequence {{current.installedSequence}}</strong></p>}
+ @switch(comparison()){
+ @case('COMPATIBLE'){
+ <h4>Phase/action compatible only</h4>
+ <p role="status">{{comparisonCopy.COMPATIBLE}}</p>
  <p class="warning">{{content.description}}</p>
+ }
+ @case('NEEDS_STATE'){
+ <p role="status">{{comparisonCopy.NEEDS_STATE}}</p>
+ }
+ @case('CONFLICT'){
+ <h4>Reports cannot be paired</h4>
+ <p role="status" class="warning">{{comparisonCopy.CONFLICT}}</p>
+ }
+ @case('MIXED_ADAPTERS'){
+ <h4>Reports cannot be paired</h4>
+ <p role="status" class="warning">{{comparisonCopy.MIXED_ADAPTERS}}</p>
+ }
+ }
+ @if(comparison()!=='COMPATIBLE'){
+ <p class="warning">No native next-step guidance is available from this pair. Preserve the original evidence; obtain fresh, independent reports for the intended maintenance operation.</p>
+ }
  }
  }
  } @else {<p class="muted">No valid native inspection loaded. Installed identity and recovery eligibility are unknown.</p>}
@@ -43,6 +65,9 @@ import type {NativeInspection,NativePackageKind} from './native-inspection';
 export class NativeInspectionReview implements OnDestroy {
  readonly kind=signal<NativePackageKind|''>('');readonly report=signal<NativeInspection|null>(null);readonly message=signal('');
  readonly guidance=nativeGuidance;
+ readonly state=input<UpdateRecoveryReport|null>(null);readonly bundlePresent=input(false);
+ readonly comparison=computed(()=>compareNativeRecovery(this.state(),this.kind(),this.report(),this.bundlePresent()));
+ readonly comparisonCopy=nativeComparisonCopy;
  private request=0;
  clear(){this.request++;this.report.set(null);this.message.set('');}
  choose(value:string){this.clear();this.kind.set(value==='MSI'||value==='DEB'?value:'');}

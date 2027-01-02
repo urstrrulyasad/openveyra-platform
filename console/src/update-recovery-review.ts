@@ -1,8 +1,8 @@
-import {Component,signal,OnDestroy} from '@angular/core';
+import {Component,signal,OnDestroy,computed,viewChild} from '@angular/core';
 import {NativeInspectionReview} from './native-inspection-review';
 import {decodeUpdateRecovery,MAX_RECOVERY_REPORT_BYTES,recoveryGuidance} from './update-recovery';
 import type {UpdateRecoveryReport} from './update-recovery';
-import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleGuidance} from './bundle-inspection';
+import {decodeBundleInspection,MAX_BUNDLE_INSPECTION_BYTES,bundleGuidance,compareBundleRecovery,bundleComparisonCopy} from './bundle-inspection';
 import type {BundleInspection} from './bundle-inspection';
 
 @Component({
@@ -25,8 +25,12 @@ import type {BundleInspection} from './bundle-inspection';
  <div><dt>Reported recovery phase</dt><dd>{{current.phase}}</dd></div>
  <div><dt>Activation performed by inspection</dt><dd>No</dd></div></dl>
  <p [class.warning]="current.phase!=='CLEAR'">{{guidance[current.phase].description}}</p>
+ @if(stateBlocked()){
+ <p class="warning">The imported inspection reports do not support paired next-step guidance. Stop: do not follow either snapshot’s suggested next step. Preserve the original signed evidence and protected state; recheck locally in the same exclusive maintenance session.</p>
+ } @else{
  <h3>Local operator review</h3>
  <ol>@for(step of guidance[current.phase].steps;track $index){<li>{{step}}</li>}</ol>
+ }
  <p class="warning">This imported snapshot is not permission to activate or recover a package. Recovery requires independent verification and the original signed packages, key material and protected state. Follow the procedure for your actual supported installation type.</p>
  } @else {<p class="muted">No valid report loaded. Recovery phase unknown; do not assume it is clear.</p>}
  <p class="muted">The report is cleared when you leave this tab, disconnect or replace it with an invalid file.</p>
@@ -40,12 +44,33 @@ import type {BundleInspection} from './bundle-inspection';
  @if(bundleMessage()){<p role="status">{{bundleMessage()}}</p>}
  @if(bundle();as inspection){
  <h4>{{bundleGuidance[inspection.nextAction].title}}</h4>
- <p [class.warning]="inspection.nextAction==='MANUAL_REVIEW'">{{bundleGuidance[inspection.nextAction].description}}</p>
- <dl><div><dt>Activation performed</dt><dd>No</dd></div><div><dt>Journal changed</dt><dd>No</dd></div></dl>
+ <dl><div><dt>Reported EXE next action</dt><dd>{{inspection.nextAction}}</dd></div><div><dt>Activation performed</dt><dd>No</dd></div><div><dt>Journal changed</dt><dd>No</dd></div></dl>
+ @if(report();as current){<p>Intended state observation: <strong>{{current.phase}} · reported sequence {{current.installedSequence}}</strong></p>}
+ @if(mixedAdapters()){
+ <h4>EXE reports cannot be paired</h4>
+ <p role="status" class="warning">A direct native inspection is also loaded. Keep EXE and direct MSI/DEB evidence separate; no paired next-step guidance is available.</p>
+ } @else{
+ @switch(bundleComparison()){
+ @case('COMPATIBLE'){
+ <h4>EXE phase/action compatible only</h4>
+ <p role="status">{{bundleComparisonCopy.COMPATIBLE}}</p>
+ <p>{{bundleGuidance[inspection.nextAction].description}}</p>
  <p>Use the documented Windows EXE recovery procedure and independently verify current installation, original signed inventories, trusted key and protected state on the maintenance host. Confirmation repeats the checks. No confirmation or installer operation is available in Studio.</p>
+ }
+ @case('NEEDS_STATE'){<p role="status">{{bundleComparisonCopy.NEEDS_STATE}}</p>}
+ @case('CONFLICT'){
+ <h4>EXE reports cannot be paired</h4>
+ <p role="status" class="warning">{{bundleComparisonCopy.CONFLICT}}</p>
+ }
+ @case('MANUAL_REVIEW'){
+ <p role="status" class="warning">{{bundleComparisonCopy.MANUAL_REVIEW}}</p>
+ }
+ }
+ }
+ @if(mixedAdapters()||bundleComparison()!=='COMPATIBLE'){<p class="warning">No EXE next-step guidance is available from these reports. Preserve original evidence; obtain fresh independent observations in the intended exclusive maintenance session.</p>}
  } @else {<p class="muted">No valid EXE inspection loaded. Installed identity and eligibility are unknown.</p>}
  </section>
- <ov-native-inspection-review></ov-native-inspection-review>
+ <ov-native-inspection-review [state]="report()" [bundlePresent]="!!bundle()"></ov-native-inspection-review>
  </section>`
 })
 export class UpdateRecoveryReview implements OnDestroy {
@@ -54,6 +79,12 @@ export class UpdateRecoveryReview implements OnDestroy {
  readonly guidance=recoveryGuidance;
  readonly bundle=signal<BundleInspection|null>(null);readonly bundleMessage=signal('');
  readonly bundleGuidance=bundleGuidance;
+ private readonly native=viewChild(NativeInspectionReview);
+ readonly mixedAdapters=computed(()=>this.native()?.comparison()==='MIXED_ADAPTERS');
+ readonly nativeBlocked=computed(()=>this.mixedAdapters()||this.native()?.comparison()==='CONFLICT');
+ readonly bundleComparison=computed(()=>compareBundleRecovery(this.report(),this.bundle()));
+ readonly bundleComparisonCopy=bundleComparisonCopy;
+ readonly stateBlocked=computed(()=>this.nativeBlocked()||this.bundleComparison()==='CONFLICT'||this.bundleComparison()==='MANUAL_REVIEW');
  private bundleRequest=0;
  clearBundle(){this.bundleRequest++;this.bundle.set(null);this.bundleMessage.set('');}
  async loadBundle(input:HTMLInputElement){
