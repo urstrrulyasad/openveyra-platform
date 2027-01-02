@@ -885,3 +885,40 @@ test('runtime archive correlation refuses inconsistent declarations, private fie
  ])assert.throws(()=>decodeRuntimeCorrelation(bad),bad.slice(0,130));
  function aWithDifferentDigest(){return {...fixture.archives[0],sha256:'c'.repeat(64)}}
 });
+
+import {decodePackageDoctor} from '../src/package-doctor.ts';
+function doctorFixture(){
+ return {healthy:true,qualificationStatus:'DEV-FIXTURE-NOT-FOR-RELEASE',appJdkPresent:true,appJdkVersion:'21.0.5',
+  mgmtRuntimeVersion:'17.0.13',studioBundled:true,studioAssetsReady:true,appJdkBundled:true,appCompilerBundled:true,
+  managementRuntimeBundled:true,healthReason:'OK',discoveredJdks:2,externalDepsRequired:false};
+}
+test('doctor report accepts independent component failures and keeps layout separate from qualification',()=>{
+ const d=doctorFixture();
+ assert.equal(decodePackageDoctor(JSON.stringify(d)).qualificationStatus,'DEV-FIXTURE-NOT-FOR-RELEASE');
+ const variants=[
+  {...d,healthy:false,healthReason:'INCOMPLETE_DEV_PACKAGE',qualificationStatus:'INCOMPLETE_DEV_PACKAGE',appJdkPresent:false,appJdkBundled:false,appCompilerBundled:false,appJdkVersion:'MISSING'},
+  {...d,healthy:false,healthReason:'APP_JDK_PROBE_FAILED',qualificationStatus:'APP_JDK_PROBE_FAILED',appJdkVersion:'UNKNOWN'},
+  {...d,healthy:false,healthReason:'APP_JDK_SELECTION_INVALID',qualificationStatus:'APP_JDK_SELECTION_INVALID'},
+  {...d,healthy:false,healthReason:'APP_JDK_VERSION_MISMATCH',qualificationStatus:'APP_JDK_VERSION_MISMATCH'},
+  {...d,healthy:false,healthReason:'APP_JDK_NOT_BUNDLED',appJdkBundled:false},
+  {...d,healthy:false,healthReason:'APP_COMPILER_NOT_BUNDLED',appJdkBundled:false,appCompilerBundled:false},
+  {...d,healthy:false,healthReason:'MANAGEMENT_RUNTIME_NOT_BUNDLED',managementRuntimeBundled:false,externalDepsRequired:true},
+  {...d,healthy:false,healthReason:'STUDIO_NOT_BUNDLED',studioBundled:false,studioAssetsReady:false},
+  {...d,healthy:false,healthReason:'STUDIO_ASSETS_INCOMPLETE',studioAssetsReady:false}
+ ];
+ for(const variant of variants)assert.equal(decodePackageDoctor(JSON.stringify(variant)).healthReason,variant.healthReason);
+});
+test('doctor report rejects fabricated readiness, unknown fields and ambiguous encodings',()=>{
+ const d=doctorFixture(),body=JSON.stringify(d);
+ for(const bad of [
+  {...d,healthy:false},{...d,studioBundled:false},{...d,appCompilerBundled:false},{...d,externalDepsRequired:true},
+  {...d,qualificationStatus:'private-package-path'},{...d,appJdkVersion:'/private/java'},
+  {...d,appJdkVersion:'MISSING'},{...d,appJdkVersion:'UNKNOWN'},{...d,qualificationStatus:'INCOMPLETE_DEV_PACKAGE'},
+  {...d,healthReason:'APP_COMPILER_NOT_BUNDLED',healthy:false,appJdkBundled:false},
+  {...d,healthReason:'STUDIO_NOT_BUNDLED',healthy:false,studioBundled:false,studioAssetsReady:false,managementRuntimeBundled:false,externalDepsRequired:true},
+  {...d,discoveredJdks:10001},{...d,appJdkLocation:'/private/path'}
+ ])assert.throws(()=>decodePackageDoctor(JSON.stringify(bad)));
+ for(const bad of [body.replace('"discoveredJdks":2','"discoveredJdks":2.0'),body.replace('"discoveredJdks":2','"discoveredJdks":2e0'),
+  body.replace('"healthy":true','"healthy":false,"healthy":true'),body.replace('"healthy"','"\\u0068ealthy"'),body+'{}',body+' '.repeat(2048)
+ ])assert.throws(()=>decodePackageDoctor(bad));
+});
