@@ -11,6 +11,10 @@ import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +31,21 @@ public final class RemoteOtlpSmoke {
         catch (IllegalArgumentException expected) { return; }
         throw new AssertionError("Unapproved remote configuration accepted");
     }
+    // Verify the local fixture is accepting HTTPS before testing the exporter.
+    // Use a separate TLS context/client so the exporter cannot reuse this connection.
+    private static void requireReady(String origin) throws Exception {
+        var context = SSLContext.getInstance("TLS");
+        context.init(null, null, null);
+        var client = HttpClient.newBuilder().sslContext(context).proxy(ProxySelector.of(null))
+                .followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(5)).build();
+        var request = HttpRequest.newBuilder(URI.create(origin + "/ready"))
+                .timeout(Duration.ofSeconds(8)).GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+        check(response.statusCode() == 204
+                && "TLSv1.2".equals(response.sslSession().orElseThrow().getProtocol()),
+                "Loopback HTTPS fixture not ready");
+    }
+
     static void exercise(Path keys, Path trust) throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
         try (var in = Files.newInputStream(keys)) { store.load(in, "testonly".toCharArray()); }
@@ -56,6 +75,14 @@ public final class RemoteOtlpSmoke {
         });
         server.createContext("/other", ex -> {
             redirected.incrementAndGet(); ex.sendResponseHeaders(204, -1); ex.close();
+        });
+        server.createContext("/ready", ex -> {
+            try {
+                boolean valid = "GET".equals(ex.getRequestMethod())
+                        && "/ready".equals(ex.getRequestURI().toString())
+                        && ex.getRequestHeaders().getFirst("Authorization") == null;
+                ex.sendResponseHeaders(valid ? 204 : 400, -1);
+            } finally { ex.close(); }
         });
         server.start();
         String[] names = {"javax.net.ssl.trustStore","javax.net.ssl.trustStorePassword","javax.net.ssl.trustStoreType"};
@@ -90,10 +117,16 @@ public final class RemoteOtlpSmoke {
                 bad = new HashMap<>(options); bad.put("OPENVEYRA_OTLP_ENDPOINT", origin + path); refused(bad);
             }
             check(requests.get() == 0, "Policy checks made requests");
+            requireReady(origin);
+            check(requests.get() == 0 && proxies.get() == 0, "Readiness crossed metrics or proxy boundary");
             String sample = "{\"timestampEpochMs\":123,\"heapUsedBytes\":200,\"privateAccount\":999}";
             String id = UUID.randomUUID().toString();
             var exporter = LocalOtlpExporter.configured(options);
-            check(exporter.publish(id, sample) == 200, "Approved HTTPS failed");
+            long started = System.nanoTime();
+            int status = exporter.publish(id, sample);
+            check(status == 200 && requests.get() == 1, "Approved HTTPS failed: status=" + status
+                    + ", observedRequests=" + requests.get() + ", elapsedMs="
+                    + Duration.ofNanos(System.nanoTime() - started).toMillis());
             check("TLSv1.2".equals(protocol.get()) && auth.get() == null && body.get().contains("openveyra.jvm.heap.used")
                     && !body.get().contains("privateAccount"), "Invalid secure metrics");
             code.set(307);

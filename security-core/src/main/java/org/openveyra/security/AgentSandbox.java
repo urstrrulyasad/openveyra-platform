@@ -149,33 +149,82 @@ public final class AgentSandbox {
         pb.directory(workspace.toFile());
         pb.environment().clear();
         pb.redirectErrorStream(true);
-        Process proc = pb.start();
-        // Start draining immediately; otherwise a full stdout pipe deadlocks waitFor.
+        return monitor(pb.start(), timeout, maxOutputBytes, audit, agentId);
+    }
+
+    // Memory retention is independently capped by maxOutputBytes. The total
+    // drain budget also prevents a tiny retained output setting from allowing
+    // arbitrarily large pipe traffic and Java reader work for the whole deadline.
+    static final int MAX_DRAIN_BYTES = 8 * 1024 * 1024;
+    private static final long POLL_MILLIS = 50;
+
+    /** Monitor an already confined process only; does not launch any executable. */
+    static SandboxResult monitor(Process proc, Duration timeout, int maxOutputBytes, AuditLedger audit,
+                                 String agentId) throws IOException, InterruptedException {
         OutputCapture capture = new OutputCapture(proc.getInputStream(), maxOutputBytes);
         Thread reader = new Thread(capture, "openveyra-sandbox-output");
         reader.setDaemon(true);
+        long started = System.nanoTime(), budget = timeout.toNanos();
         try {
             proc.getOutputStream().close();
             reader.start();
-            if (!proc.waitFor(Math.max(1, timeout.toMillis()), TimeUnit.MILLISECONDS)) {
-                proc.destroyForcibly();
-                proc.waitFor(5, TimeUnit.SECONDS);
+            while (proc.isAlive() && !capture.exceeded && !capture.failed) {
+                long remaining = budget - (System.nanoTime() - started);
+                if (remaining <= 0) break;
+                proc.waitFor(Math.min(POLL_MILLIS, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining))),
+                        TimeUnit.MILLISECONDS);
+            }
+            if (capture.exceeded || capture.failed) {
+                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY",
+                        capture.exceeded ? "worker output drain budget exceeded" : "output capture failed");
+                throw new SecurityException("Sandbox output capture refused");
+            }
+            if (proc.isAlive()) {
+                terminateConfirmed(proc);
+                reader.join(2000);
+                if (reader.isAlive()) throw new IOException("Sandbox output reader did not stop");
                 audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "TERMINATED", "timeout");
                 return new SandboxResult(-1, "", true, false);
             }
             reader.join(2000);
-            if (reader.isAlive() || capture.failed) {
-                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "output capture incomplete");
+            if (reader.isAlive() || capture.failed || capture.exceeded) {
+                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY",
+                        capture.exceeded ? "worker output drain budget exceeded" : "output capture incomplete");
                 throw new SecurityException("Sandbox output capture failed");
             }
             int exit = proc.exitValue();
             // A nonzero exit never creates a successful authorization audit.
             audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", exit == 0 ? "COMPLETE" : "FAILED", "exit=" + exit);
             return new SandboxResult(exit, capture.text(), false, capture.truncated);
+        } catch (IOException unconfirmed) {
+            audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "worker lifecycle not confirmed");
+            throw unconfirmed;
+        } catch (InterruptedException interrupted) {
+            audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "interrupted");
+            throw interrupted;
         } finally {
-            if (proc.isAlive()) proc.destroyForcibly();
-            proc.getInputStream().close();
+            // The packaged Linux boundary uses die-with-parent. Never claim the
+            // wrapper stopped until the local process confirms exit. Avoid a
+            // potentially blocking close on a stream still owned by the reader.
+            try {
+                if (proc.isAlive()) terminateConfirmed(proc);
+                if (reader.isAlive()) {
+                    reader.join(2000);
+                    if (reader.isAlive()) throw new IOException("Sandbox output reader did not stop");
+                } else if (reader.getState() == Thread.State.NEW) {
+                    proc.getInputStream().close();
+                }
+            } catch (IOException | InterruptedException unconfirmed) {
+                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "worker cleanup not confirmed");
+                throw unconfirmed;
+            }
         }
+    }
+
+    private static void terminateConfirmed(Process proc) throws IOException, InterruptedException {
+        proc.destroyForcibly();
+        if (!proc.waitFor(5, TimeUnit.SECONDS) || proc.isAlive())
+            throw new IOException("Sandbox termination not confirmed");
     }
 
     private static final class OutputCapture implements Runnable {
@@ -184,14 +233,20 @@ public final class AgentSandbox {
         private final ByteArrayOutputStream output = new ByteArrayOutputStream();
         private volatile boolean truncated;
         private volatile boolean failed;
+        private volatile boolean exceeded;
 
         OutputCapture(InputStream stream, int limit) { this.stream = stream; this.limit = limit; }
 
         @Override public void run() {
             try (InputStream in = stream) {
                 byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
+                int n, drained = 0;
+                while ((n = in.read(buf, 0, Math.min(buf.length, MAX_DRAIN_BYTES - drained + 1))) != -1) {
+                    drained += n;
+                    if (drained > MAX_DRAIN_BYTES) {
+                        exceeded = true;
+                        return;
+                    }
                     int keep = Math.min(n, limit - output.size());
                     if (keep > 0) output.write(buf, 0, keep);
                     if (keep < n) truncated = true;
