@@ -103,4 +103,48 @@ class BundleEvidenceTest {
                 text -> text.replace("engineSha256=", "bundleSha256="),text -> text.replace("\n","\r\n")))
             check(false,"21",stage(2, "1.1.0",change));
     }
+
+    private void installed(BundleEvidence.InstalledCheck check) throws Exception {
+        BundleEvidence.verifyPair("21",replacement,original,root.resolve("release.der"),"fixture",
+                root.resolve("state"),java.time.Clock.systemUTC(),check);
+    }
+
+    @Test void onlyTheAuthenticatedPriorRecordSelectsTheInstalledState() throws Exception {
+        var before = store.snapshot();
+        var calls = new ArrayList<String>();
+        installed((id,product,version,digest) -> {
+            calls.add(id);
+            assertEquals("{BBBBBBBB-1111-2222-3333-000000000001}",product);
+            assertEquals("1.0.0",version);
+            assertEquals(hash(original.resolve("engine.exe")),digest);
+        });
+        assertEquals(List.of("{AAAAAAAA-1111-2222-3333-000000000001}"),calls);
+        assertEquals(before,store.snapshot());
+        assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> {throw new SecurityException();}));
+        assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> store.revokeKey("fixture")));
+        assertFalse(store.recoveryRequired());
+    }
+
+    @Test void noSystemProbeForTamperedRecordsOrFiles() throws Exception {
+        for (Path dir : List.of(original,replacement)) {
+            Path file = dir.resolve("engine.exe");
+            byte[] saved = Files.readAllBytes(file);
+            Files.writeString(file,"wrong");
+            assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> fail("unexpected system query")));
+            Files.write(file,saved);
+        }
+    }
+
+    @Test void cachePathComesOnlyFromFixedIdentityAndCanonicalVersion() {
+        for (String major : List.of("8","11","17","21","25"))
+            assertEquals("DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-0.1.1-jdk" + major + "-windows-x64.exe",
+                    WindowsMsi.cacheLeaf(major,"0.1.1"));
+        for (String version : List.of("1.1.0.0","1.1.0/other","01.1.0","1.2.65536"))
+            assertThrows(IllegalArgumentException.class,() -> WindowsMsi.cacheLeaf("8",version));
+        assertThrows(IllegalArgumentException.class,() -> WindowsMsi.cacheLeaf("8\\oops","1.0.0"));
+        var result = new ByteArrayOutputStream();
+        var out = new PrintStream(result);
+        assertEquals(2,OpenVeyraCli.run(new String[]{"update","verify-installed-bundle","21","../key","--json"},out,out));
+        assertEquals("{\"installedBundleMatched\":false,\"activated\":false}",result.toString().strip());
+    }
 }

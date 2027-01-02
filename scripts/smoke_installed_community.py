@@ -7,9 +7,11 @@ Python is not a dependency of the installed product.
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -119,6 +121,135 @@ def smoke_signed_update(cli, local_env):
         require(not refused.exists(), "Tampered update unexpectedly staged")
 
 
+def smoke_burn_cache(install, major):
+    """Read-only native Burn fixture: compare detached ORIGINAL engine to installed cache."""
+    if os.name != "nt":
+        return
+    import winreg
+
+    root = Path(__file__).resolve().parent.parent
+    require(Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True) == root
+            and install == (Path(os.environ["ProgramFiles"]) / "OpenVeyra" / f"jdk-{major}").resolve(strict=True),
+            "Unexpected Windows development fixture paths")
+
+    def property_value(key):
+        prefix = key + "="
+        properties = (install / "openveyra-runtime.properties").read_text(encoding="ascii").splitlines()
+        values = [line[len(prefix):] for line in properties if line.startswith(prefix)]
+        require(len(values) == 1, "Missing or ambiguous installed fixture property")
+        return values[0]
+
+    require(property_value("qualificationStatus") == "DEV-FIXTURE-NOT-FOR-RELEASE"
+            and property_value("selectedJdkMajor") == str(major), "Unexpected fixture metadata")
+    version = property_value("packageVersion")
+    require(re.fullmatch(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})", version)
+            is not None, "Invalid development fixture version")
+    upgrade = "{D4B2C9A1-5A18-4F6D-9B72-3C8C4E12%04d}" % major
+    name = f"OpenVeyra JDK {major} Community (DEV preview)"
+    uninstall = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+
+    def value(key, field):
+        try:
+            return winreg.QueryValueEx(key, field)[0]
+        except FileNotFoundError:
+            return None
+
+    def keys(parent):
+        index = 0
+        while index < 10000:
+            try:
+                yield winreg.EnumKey(parent, index)
+            except OSError as error:
+                if error.winerror == 259:  # ERROR_NO_MORE_ITEMS
+                    return
+                raise
+            index += 1
+        raise RuntimeError("Uninstall registry enumeration limit exceeded")
+
+    def related(key):
+        for field in ("BundleUpgradeCode", "BundleDetectCode", "BundleAddonCode", "BundlePatchCode"):
+            codes = value(key, field)
+            if isinstance(codes, str):
+                codes = [codes]
+            if isinstance(codes, list) and any(isinstance(code, str) and code.upper() == upgrade for code in codes):
+                return True
+        return False
+
+    def canonical_guid(raw):
+        require(re.fullmatch(r"\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\}", raw.upper()) is not None,
+                "Invalid fixture registration GUID")
+        return raw.upper()
+
+    bundles = []
+    products = []
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            access = winreg.KEY_READ | view
+            try:
+                parent = winreg.OpenKey(hive, uninstall, 0, access)
+            except FileNotFoundError:
+                continue
+            with parent:
+                for subkey in keys(parent):
+                    with winreg.OpenKey(parent, subkey, 0, access) as key:
+                        display = value(key, "DisplayName")
+                        if related(key) or (display == name and value(key, "BundleVersion") is not None):
+                            require(hive == winreg.HKEY_LOCAL_MACHINE and display == name and related(key)
+                                    and value(key, "Publisher") == "OpenVeyra Project"
+                                    and value(key, "Installed") == 1
+                                    and value(key, "BundleVersion") in (version, version + ".0"),
+                                    "Unexpected or incomplete Burn fixture registration")
+                            bundles.append(canonical_guid(subkey))
+                        elif display == name and value(key, "WindowsInstaller") == 1:
+                            require(hive == winreg.HKEY_LOCAL_MACHINE and view == winreg.KEY_WOW64_64KEY
+                                    and value(key, "DisplayVersion") == version,
+                                    "Unexpected inner MSI fixture registration")
+                            products.append(canonical_guid(subkey))
+    require(len(products) == 1, "Missing or ambiguous installed MSI fixture")
+    if not bundles:
+        return  # Direct MSI smoke. Do not invoke WiX or Java test helper.
+    require(len(bundles) == 1, "Ambiguous Burn fixture")
+
+    # Only the exact development artifact from this checkout's build directory.
+    # Do not use the cached executable, registered uninstall command or a glob.
+    source = root / "target" / "dist" / f"jdk{major}" / (
+        f"DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-{version}-jdk{major}-windows-x64.exe")
+    require(source.is_file() and source.resolve(strict=True) == source, "Original Burn fixture missing")
+    wix = Path(os.environ["USERPROFILE"]) / ".dotnet" / "tools" / "wix.exe"
+    external_java = (Path(os.environ["JAVA_HOME_21_X64"]) / "bin" / "java.exe").resolve(strict=True)
+    classes = [root / "cli" / "target" / "test-classes",
+               root / "cli" / "target" / "classes", root / "security-core" / "target" / "classes"]
+    require(wix.is_file() and not wix.resolve(strict=True).is_relative_to(install)
+            and external_java.is_file() and not external_java.is_relative_to(install)
+            and not root.is_relative_to(install)
+            and all(path.is_dir() and not path.resolve(strict=True).is_relative_to(install) for path in classes),
+            "External fixture tools or test classes unavailable")
+    env = os.environ.copy()
+    for variable in ("OV_SMOKE_READ_TOKEN", "OV_SMOKE_INGEST_TOKEN", "OPENVEYRA_READ_TOKEN",
+                     "OPENVEYRA_INGEST_TOKEN", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                     "CLASSPATH"):
+        env.pop(variable, None)
+    with tempfile.TemporaryDirectory(prefix="ov-burn-detach-") as temporary:
+        engine = Path(temporary) / "detached-engine.exe"
+        # The pinned runner WiX tool extracts bytes; never execute this artifact.
+        result = subprocess.run([str(wix), "burn", "detach", str(source), "-engine", str(engine)],
+                                cwd=root, env=env, capture_output=True, timeout=120, check=False)
+        require(result.returncode == 0 and engine.is_file(), "WiX Burn engine detachment failed")
+        digest = hashlib.sha256()
+        with engine.open("rb") as payload:
+            for block in iter(lambda: payload.read(65536), b""):
+                digest.update(block)
+        result = subprocess.run([str(external_java), "-cp", os.pathsep.join(map(str, classes)),
+                                 "org.openveyra.cli.BurnCacheFixture", str(major), bundles[0], products[0],
+                                 version, digest.hexdigest()], cwd=root, env=env, capture_output=True,
+                                timeout=120, check=False)
+        if result.returncode:
+            # Keep paths and system metadata off CI logs. Only Java source locations are useful here.
+            frames = re.findall(rb"(?:WindowsMsi|BundleEvidence|BurnCacheFixture)\.java:[0-9]+", result.stderr)
+            raise RuntimeError("Burn cache check failed at " + ", ".join(f.decode("ascii") for f in frames[:5]))
+        print("Native Burn cache fixture: original detached engine verified, incorrect digest refused.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--install", type=Path, required=True)
@@ -165,6 +296,7 @@ def main():
                 expected=2, env=local_env)
 
     smoke_signed_update(cli, local_env)
+    smoke_burn_cache(install, args.major)
 
     def get(path):
         return json.loads(request(opener, args.port, path, read))
