@@ -1,6 +1,8 @@
 import {Component,OnDestroy,signal} from '@angular/core';
 import {decodeArchiveReport,MAX_SCAN_REPORT_BYTES} from './archive-report';
 import type {ArchiveReport} from './archive-report';
+import {decodeRuntimeCorrelation,MAX_CORRELATION_BYTES} from './runtime-inventory';
+import type {RuntimeArchiveCorrelation} from './runtime-inventory';
 
 @Component({
  selector:'ov-archive-review',
@@ -40,6 +42,29 @@ import type {ArchiveReport} from './archive-report';
  <tr><th scope="col">Group</th><th scope="col">Name</th><th scope="col">Version</th></tr></thead>
  <tbody>@for(c of ar.components;track $index){<tr><td>{{c.group||'Unknown'}}</td><td>{{c.name}}</td><td>{{c.version||'Unknown'}}</td></tr>}</tbody></table></div>
  }
+ <div class="section-head"><h3>Runtime archive correlation</h3>
+ @if(correlation()){<button type="button" class="secondary" (click)="clearCorrelation()">Clear runtime correlation</button>}</div>
+ <p>Run <code class="instance-id">openveyra inventory correlate --snapshot SNAPSHOT_PATH --archive ARCHIVE_PATH --json</code> locally, using your retained runtime inventory and archive. Add up to 16 archive arguments in your terminal. Select only the redacted result JSON, not a JAR, raw snapshot or advisory database.</p>
+ <p class="muted">The local CLI compares archive digests with the supplied snapshot. Associations are unauthenticated; this is neither a current JVM inventory nor vulnerability reachability. This browser does not open archives, hash files or upload them.</p>
+ <label for="runtime-correlation">Runtime correlation JSON (up to 8 KiB)</label>
+ <input id="runtime-correlation" type="file" accept=".json,application/json" (change)="importCorrelation($any($event.target))">
+ @if(correlationMessage()){<p role="status">{{correlationMessage()}}</p>}
+ @if(correlation();as result){
+ <dl>
+ <div><dt>Reported observed classes</dt><dd>{{result.observedClasses}}</dd></div>
+ <div><dt>Reported unknown-origin classes</dt><dd>{{result.unknownOriginClasses}}</dd></div>
+ <div><dt>Snapshot coverage</dt><dd>{{result.truncated?'Reported truncated':'Not reported truncated'}}</dd></div>
+ </dl>
+ @if(result.truncated){<p class="warning">Reported truncation limits observation coverage.</p>}
+ <div class="scroll" tabindex="0" role="region" aria-label="Runtime archive association table"><table><caption>Archive digest associations in supplied input order. Repeated rows can refer to the same archive; counts are not additive across repeated digests.</caption>
+ <thead><tr><th scope="col">Archive</th><th scope="col">SHA-256</th><th scope="col">Reported association</th><th scope="col">Reported loaded classes</th></tr></thead>
+ <tbody>@for(row of result.archives;track row.archiveIndex){
+ <tr><th scope="row">#{{row.archiveIndex}}</th><td class="instance-id">{{row.sha256}}</td>
+ <td>{{row.snapshotArchiveMatch?'Digest observed':'Runtime loading not established'}}</td>
+ <td>{{row.reportedLoadedClassCount===null?'Unknown':row.reportedLoadedClassCount}}</td></tr>
+ }</tbody></table></div>
+ <p class="warning">A matching digest does not establish that any vulnerable code was used. A missing match is not proof that the archive was never loaded or is safe.</p>
+ } @else {<p class="muted">No valid runtime correlation loaded.</p>}
  </section>`
 })
 export class ArchiveReview implements OnDestroy {
@@ -66,5 +91,25 @@ export class ArchiveReview implements OnDestroy {
    if(request===this.archiveRequest)this.archiveMessage.set('Report refused. Select a valid OpenVeyra scan JSON file.');
   }
  }
- ngOnDestroy(){this.clearArchiveReport();}
+ readonly correlation=signal<RuntimeArchiveCorrelation|null>(null);
+ readonly correlationMessage=signal('');
+ private correlationRequest=0;
+ clearCorrelation(){this.correlationRequest++;this.correlation.set(null);this.correlationMessage.set('');}
+ async importCorrelation(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearCorrelation();const request=this.correlationRequest;
+  this.correlationMessage.set('Reading runtime correlation…');
+  try{
+   if(file.size>MAX_CORRELATION_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(request!==this.correlationRequest)return;
+   if(bytes.byteLength>MAX_CORRELATION_BYTES)throw Error('Too large');
+   const report=decodeRuntimeCorrelation(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
+   this.correlation.set(report);this.correlationMessage.set('Local runtime correlation imported.');
+  }catch{
+   if(request===this.correlationRequest)this.correlationMessage.set('Runtime correlation refused. Choose the redacted inventory correlate JSON result.');
+  }
+ }
+ ngOnDestroy(){this.clearArchiveReport();this.clearCorrelation();}
+
 }

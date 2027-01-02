@@ -3,7 +3,8 @@ import {spawn,execFileSync} from 'node:child_process';
 import {mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
-import {resolve} from 'node:path';
+import {resolve,delimiter} from 'node:path';
+import {createHash} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import axe from 'axe-core';
@@ -984,6 +985,60 @@ try{
  await page.getByText('base-class-headers-within-target. Class headers do not establish API, linkage or execution compatibility.',{exact:true}).waitFor();
  assert(requests.every(method=>method==='GET'),'report import must not upload data');
  page.off('request',observeRequest);
+ // Produce a real CLI correlation against two archive bytes and an operator-created synthetic snapshot.
+ const correlationHome=mkdtempSync(resolve(tmpdir(),'ov-studio-correlation-'));
+ let actualCorrelation,matchedDigest,otherDigest;
+ try{
+  const matched=resolve(correlationHome,'matched.jar'),other=resolve(correlationHome,'unmatched.jar');
+  // Minimal empty ZIPs, one with a comment. No executable or raw app input.
+  const a=Buffer.from('504b0506000000000000000000000000000000000000','hex');
+  const b=Buffer.from('504b050600000000000000000000000000000000010062','hex');
+  writeFileSync(matched,a);writeFileSync(other,b);
+  matchedDigest=createHash('sha256').update(a).digest('hex');
+  otherDigest=createHash('sha256').update(b).digest('hex');
+  const snapshot=resolve(correlationHome,'snapshot.json');
+  writeFileSync(snapshot,JSON.stringify({observedClasses:5,unknownOriginClasses:1,truncated:true,
+   archives:[{sha256:matchedDigest,loadedClassCount:4}]}));
+  const cp=[resolve('../cli/target/openveyra-cli-0.1.0-SNAPSHOT.jar'),resolve('../security-core/target/openveyra-security-core-0.1.0-SNAPSHOT.jar')].join(delimiter);
+  actualCorrelation=execFileSync('java',['-Duser.home='+correlationHome,'-cp',cp,'org.openveyra.cli.OpenVeyraCli',
+   'inventory','correlate','--snapshot',snapshot,'--archive',matched,'--archive',other,'--archive',matched,'--json'],
+   {timeout:30000,maxBuffer:16384});
+  assert.deepEqual(JSON.parse(actualCorrelation).archives.map(r=>r.reportedLoadedClassCount),[4,null,4]);
+ }finally{rmSync(correlationHome,{recursive:true,force:true});}
+ const runtimeRequests=[];const runtimeRequest=req=>runtimeRequests.push([req.method(),req.url(),req.postData()||'']);page.on('request',runtimeRequest);
+ const correlationInput=page.getByLabel('Runtime correlation JSON (up to 8 KiB)');
+ const correlationTable=page.getByRole('region',{name:'Runtime archive association table'});
+ const loadCorrelation=(body=actualCorrelation)=>correlationInput.setInputFiles({name:'runtime-summary.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await loadCorrelation();await correlationTable.waitFor();
+ await page.getByText('Reported truncation limits observation coverage.',{exact:true}).waitFor();
+ const rows=correlationTable.locator('tbody tr');
+ assert.equal(await rows.count(),3);assert.equal(await rows.nth(0).locator('td').first().textContent(),matchedDigest);
+ assert.equal(await rows.nth(1).locator('td').first().textContent(),otherDigest);
+ assert.equal(await rows.nth(1).locator('td').last().textContent(),'Unknown');
+ assert.equal(await rows.nth(2).locator('td').last().textContent(),'4');
+ await page.getByText(/missing match is not proof/).waitFor();
+ assert.equal(await correlationInput.inputValue(),'');
+ await page.getByRole('button',{name:'Clear runtime correlation'}).click();await correlationTable.waitFor({state:'detached'});
+ // Keep the existing static scan independent.
+ await page.getByRole('cell',{name:'demo',exact:true}).waitFor();
+ const delayCorrelation=body=>correlationInput.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed-runtime.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishCorrelationRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },body);
+ const finishCorrelation=()=>page.evaluate(async()=>{window.finishCorrelationRead();delete window.finishCorrelationRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await delayCorrelation('private-runtime-secret');
+ await page.getByText('Reading runtime correlation…',{exact:true}).waitFor();
+ await loadCorrelation();await correlationTable.waitFor();await finishCorrelation();assert.equal(await correlationTable.count(),1);
+ await loadCorrelation(actualCorrelation.toString().replace('"snapshotAuthenticated":false','"snapshotAuthenticated":true'));
+ await page.getByText(/Runtime correlation refused/).waitFor();assert.equal(await correlationTable.count(),0);
+ await loadCorrelation(Buffer.alloc(8193,32));await page.getByText(/Runtime correlation refused/).waitFor();
+ await loadCorrelation(Buffer.from([0xff,0xfe]));await page.getByText(/Runtime correlation refused/).waitFor();
+ await loadCorrelation();await correlationTable.waitFor();
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'runtime correlation mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
  const archiveAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(archiveAxe.violations.map(x=>({id:x.id,impact:x.impact})),[],'archive report WCAG automated checks');
  await archiveInput.setInputFiles({name:'bad-report.json',mimeType:'application/json',buffer:Buffer.from('{}')});
@@ -996,6 +1051,7 @@ try{
  await archivePanel.waitFor({state:'detached'});
  await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
  await archiveInput.waitFor();
+ assert.equal(await correlationTable.count(),0);
  assert.equal(await archivePanel.getByText('Local report imported.',{exact:true}).count(),0);
  // A delayed file read from a destroyed view must not populate the new one.
  const archiveBody=await readFile(resolve('tests/fixtures/archive-scan.json'),'utf8');
@@ -1015,6 +1071,15 @@ try{
  assert.equal(await archivePanel.getByText(/Report refused/).count(),0);
  await archiveInput.setInputFiles({name:'invalid-utf8.json',mimeType:'application/json',buffer:Buffer.from([0xff,0xfe])});
  await archivePanel.getByText(/Report refused/).waitFor();
+ await loadCorrelation();await correlationTable.waitFor();
+ await delayCorrelation(actualCorrelation.toString());await page.getByText('Reading runtime correlation…',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await archivePanel.waitFor({state:'detached'});
+ await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await page.getByRole('tab',{name:'Archive reports',exact:true}).click();await correlationInput.waitFor();
+ await finishCorrelation();assert.equal(await correlationTable.count(),0);
+ assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+ page.off('request',runtimeRequest);
+ assert(runtimeRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes(matchedDigest)&&!url.includes(otherDigest)&&!url.includes('runtime-summary')&&!url.includes('private-runtime-secret')&&!body),'Runtime correlation review remains local');
  await page.getByRole('tab',{name:/Agents/}).click();
  // Custom draft import, validation and export stay separate from the executable editor.
  const custom=page.locator('ov-custom-agent-studio');

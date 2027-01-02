@@ -853,3 +853,35 @@ test('evaluation terminal paste accepts one receipt line only',()=>{
  for(const suffix of ['','\n','\r\n'])assert.deepEqual(decodePastedEvaluationComparison(body+suffix),decodeEvaluationComparison(body));
  for(const bad of ['terminal log\n'+body,body+'\nterminal log',body+'\n\n',body.replace(',"kind"',',\n"kind"'),JSON.stringify({kind:'openveyra-ai-evaluation',provider:'ollama'}),body+' '.repeat(4096)])assert.throws(()=>decodePastedEvaluationComparison(bad));
 });
+
+import {decodeRuntimeCorrelation} from '../src/runtime-inventory.ts';
+function runtimeCorrelationFixture(){
+ const row=(archiveIndex:number,sha256:string,reportedLoadedClassCount:number|null)=>({archiveIndex,sha256,snapshotArchiveMatch:reportedLoadedClassCount!==null,reportedLoadedClassCount});
+ return {source:'operator-supplied-runtime-inventory',snapshotAuthenticated:false,vulnerabilityReachabilityEstablished:false,
+  observedClasses:5,unknownOriginClasses:1,truncated:true,
+  archives:[row(1,'a'.repeat(64),3),row(2,'b'.repeat(64),null),row(3,'a'.repeat(64),3)]};
+}
+test('runtime archive correlation preserves duplicates and distinguishes missing from zero',()=>{
+ const r=decodeRuntimeCorrelation(JSON.stringify(runtimeCorrelationFixture()));
+ assert.equal(r.archives.length,3);assert.equal(r.archives[1].reportedLoadedClassCount,null);
+ assert.equal(r.archives[2].reportedLoadedClassCount,3);assert.equal(r.truncated,true);
+});
+test('runtime archive correlation refuses inconsistent declarations, private fields and ambiguous JSON',()=>{
+ const fixture=runtimeCorrelationFixture(),body=JSON.stringify(fixture);
+ for(const bad of [
+  body.replace('"observedClasses":5','"observedClasses":5.0'),body.replace('"observedClasses":5','"observedClasses":5e0'),
+  body.replace('"truncated":true','"truncated":false,"truncated":true'),
+  body.replace('"archiveIndex":1','"archiveIndex":1,"archiveIndex":1'),
+  body.replace('"reportedLoadedClassCount":3','"reportedLoadedClassCount":0'),
+  body.replace('"reportedLoadedClassCount":3','"reportedLoadedClassCount":4'),
+  body.replace('"snapshotArchiveMatch":false','"snapshotArchiveMatch":true'),
+  body.replace('"reportedLoadedClassCount":null','"reportedLoadedClassCount":0'),
+  body.replace('"archiveIndex":2','"archiveIndex":3'),body.replace('a'.repeat(64),'A'.repeat(64)),
+  JSON.stringify({...fixture,source:'private-host'}),JSON.stringify({...fixture,snapshotAuthenticated:true}),
+  JSON.stringify({...fixture,vulnerabilityReachabilityEstablished:true}),JSON.stringify({...fixture,unknownOriginClasses:3}),
+  JSON.stringify({...fixture,archives:[aWithDifferentDigest(),...fixture.archives.slice(1)]}),
+  JSON.stringify({...fixture,archives:[]}),JSON.stringify({...fixture,archives:Array(17).fill(fixture.archives[0])}),
+  body.replace('"sha256"','"path"'),body+'{}',body+' '.repeat(8192),body.replace('"source"','"\\u0073ource"')
+ ])assert.throws(()=>decodeRuntimeCorrelation(bad),bad.slice(0,130));
+ function aWithDifferentDigest(){return {...fixture.archives[0],sha256:'c'.repeat(64)}}
+});
