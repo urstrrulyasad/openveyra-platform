@@ -1,5 +1,7 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
 import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice} from './local-ai';
+import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
+import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal} from './local-ai';
 
 @Component({
@@ -7,8 +9,32 @@ import type {OfflineSignal} from './local-ai';
  template:`
  <section class="detail local-ai-review">
  <div class="section-head"><h2>Local AI review</h2><button type="button" class="secondary" (click)="clear()">Clear local AI selection</button></div>
- <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel displays command instructions only; it cannot launch a terminal, read profiles or contact a model.</p>
- <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks both commands. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
+ <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads an optional local usage report; it cannot launch a terminal, read profiles or contact a model.</p>
+ <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks offline signal review and profile checks. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
+ <h3>Local usage snapshot</h3>
+ <p>Run <code>openveyra manage ai usage --json</code> in your terminal. Choose only its redacted UTF-8 JSON output, not a profile or ledger. The file stays in this tab and is cleared on disconnect.</p>
+ <label for="ai-usage-file">AI usage JSON (up to 1 KiB)</label>
+ <input id="ai-usage-file" type="file" accept=".json,application/json" (change)="loadUsage($any($event.target))">
+ @if(usageMessage()){<p role="status">{{usageMessage()}}</p>}
+ @if(usage();as u){
+ <h4>Daily attempts · {{u.utcDate}} UTC</h4>
+ <p class="muted">This unauthenticated snapshot may be outdated. Attempts are not billing data or permission to call a provider.</p>
+ <dl>
+ <div><dt>External attempts</dt><dd>{{u.externalAttempts}}</dd></div>
+ <div><dt>External daily limit</dt><dd>{{u.externalLimit}}</dd></div>
+ <div><dt>External attempts remaining</dt><dd>{{u.remaining}}</dd></div>
+ <div><dt>Local attempts</dt><dd>{{u.localAttempts}}</dd></div>
+ </dl>
+ <h4>Recent activity</h4>
+ <p>Up to 64 events across days, not daily totals. Reserved means the outcome is unknown.</p>
+ <dl>
+ <div><dt>Completed</dt><dd>{{u.recentCompleted}}</dd></div>
+ <div><dt>Fallback</dt><dd>{{u.recentFallback}}</dd></div>
+ <div><dt>Reserved</dt><dd>{{u.recentReserved}}</dd></div>
+ <div><dt>Denied</dt><dd>{{u.recentDenied}}</dd></div>
+ <div><dt>Limit changes</dt><dd>{{u.recentLimitChanges}}</dd></div>
+ </dl>
+ }
  <h3>Deterministic offline signal review</h3>
  <p>Select one to nine known signals. This is an operator-selected checklist, not live fleet evidence, a measured risk score or a model response. No signal values or application identifiers are included.</p>
  <fieldset><legend>Offline diagnostic signals</legend>
@@ -50,6 +76,23 @@ export class LocalAiReview implements OnDestroy{
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
  }
  choose(id:string){this.providerId.set(providerChoice(id)?.id??'');}
- clear(){this.selection.set([]);this.providerId.set('');}
+ readonly usage=signal<AiUsageSnapshot|null>(null);
+ readonly usageMessage=signal('');
+ private request=0;
+ async loadUsage(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  const id=++this.request;
+  this.usage.set(null);this.usageMessage.set('Reading usage report…');
+  try{
+   if(file.size>MAX_AI_USAGE_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.request)return;
+   this.usage.set(decodeAiUsage(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+   this.usageMessage.set('Local usage snapshot loaded.');
+  }catch{
+   if(id===this.request)this.usageMessage.set('Usage report refused. Choose the redacted JSON from the CLI usage command.');
+  }
+ }
+ clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.selection.set([]);this.providerId.set('');}
  ngOnDestroy(){this.clear();}
 }

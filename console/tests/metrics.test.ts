@@ -455,3 +455,23 @@ test('Hikari gauges reject missing, malformed, unexpected old-schema and out-of-
  assert.throws(()=>validate({...poolSample(7),schemaVersion:8}));
  assert.throws(()=>validate({...poolSample(8),schemaVersion:9}));
 });
+
+import {decodeAiUsage,MAX_AI_USAGE_BYTES} from '../src/ai-usage.ts';
+const aiUsage={schemaVersion:1,kind:'openveyra-ai-usage',utcDate:'2028-02-29',externalLimit:20,externalAttempts:2,
+ localAttempts:'9223372036854775807',recentCompleted:1,recentFallback:2,recentReserved:1,recentDenied:0,recentLimitChanges:0};
+test('AI usage keeps exact long counts and distinguishes the daily budget from recent events',()=>{
+ assert.deepEqual(decodeAiUsage(JSON.stringify(aiUsage,null,2)+'\r\n'),{...aiUsage,remaining:18});
+ const lowered={...aiUsage,externalAttempts:1000000,externalLimit:0,recentDenied:60,localAttempts:'0'};
+ assert.deepEqual(decodeAiUsage(JSON.stringify(lowered)),{...lowered,remaining:0});
+});
+test('AI usage refuses non-CLI reports, duplicate keys, unexpected fields and invalid counts',()=>{
+ const raw=JSON.stringify(aiUsage);
+ for(const changes of [{utcDate:'2027-02-29'},{utcDate:'2028-01-01Z'},{utcDate:'2028-13-01'},{kind:'other'},
+   {schemaVersion:2},{externalLimit:1000001},{externalAttempts:-1},{externalLimit:'20'},{provider:'extra'},
+   {recentFallback:undefined},{recentLimitChanges:61},{recentDenied:65},{recentCompleted:1.5},
+   {localAttempts:3},{localAttempts:'01'},{localAttempts:'9223372036854775808'},{localAttempts:'-1'}])
+  assert.throws(()=>decodeAiUsage(JSON.stringify({...aiUsage,...changes})));
+ for(const text of ['{}','[]','null',raw.replace('{','{"externalLimit":22,'),raw.replace('20,','2e1,'),
+  raw.replace('20,','20.0000000000000001,'),raw.replace('20,','-0,'),raw.replace('kind','\\u006bind'),
+  raw+' '.repeat(MAX_AI_USAGE_BYTES)])assert.throws(()=>decodeAiUsage(text));
+});

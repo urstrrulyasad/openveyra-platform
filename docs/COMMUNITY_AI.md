@@ -166,3 +166,23 @@ token value, account or response body. The per-call ceiling is **not** a
 provider's actual usage or invoice. The OS account is trusted: this is a
 cooperative guard for the local CLI, not an organization-wide cost cap,
 immutable audit trail, or control over applications calling a provider directly.
+
+### Review a usage snapshot in Studio
+
+Run **openveyra manage ai usage --json** in the profile owner's local
+account. Save stdout as a new private UTF-8 JSON file only on exit 0.
+In Studio, open AI Providers and select that file for local review.
+Do not select a profile, key file or the raw usage.state ledger.
+
+The report contains the UTC ledger day, external attempt limit, daily
+external and local attempts, and counts of the last **up to 64 events**.
+Recent outcomes can span several days and include both local and external
+requests. A reserved event has an unknown result. A denied attempt or limit
+change is an event, not a completed call. Lowering a limit below attempts
+already made leaves zero remaining. Local attempts are a decimal string to
+preserve large counts.
+
+The export does not prompt, invoke a provider, reserve quota, or include
+individual timestamps, names of providers, models or credentials. The
+snapshot is not authenticated, live, or proof of billing, policy or
+permission to call a provider. Treat usage totals as private information.
