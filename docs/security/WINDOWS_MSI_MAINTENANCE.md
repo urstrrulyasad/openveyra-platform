@@ -66,3 +66,30 @@ requires manual intervention: there is no forced uninstall or downgrade.
 Neither operation restores customer data. File and registration checks are
 not a service health test. Native lifecycle and power-loss qualification
 remain separate from the Java adapter tests.
+
+## Check for an EXE-managed installation first
+
+    openveyra update bundle-status 21 --json
+
+This read-only Windows x64 check needs no package, maintenance key or
+candidate process. It checks the operating system's 32- and 64-bit uninstall
+registrations for the current account and machine. It matches the per-major
+bundle GUID in the four [WiX 5 registration code fields](https://github.com/wixtoolset/wix/blob/v5.0.2/src/burn/engine/registration.h),
+including related or incomplete installations, without running uninstall
+commands or returning registration details.
+
+- RELATED_BUNDLE: stop. Do not manage the inner MSI separately or remove
+  registration keys. This guard also applies to recovery and confirmation.
+- NONE_DETECTED: no matching registration was seen. This is **not** proof
+  of a direct MSI install. Confirm the original installation method and
+  backup independently. Other users' registrations and missing or damaged
+  registry data cannot be ruled out.
+- Exit 2: unknown or unsupported. Do not proceed.
+
+An exit of 0 only means the query ran. Both outcomes have
+activationPerformed=false. The MSI adapter repeats this check during a
+transaction and retains the journal on uncertainty after replacement starts.
+Keep the maintenance window exclusive: these checks do not lock the registry.
+EXE recovery is not provided by this command. Burn's [cached engine and
+complete bundle](https://docs.firegiant.com/wix/tools/signing/) are different
+artifacts. Never treat the signed hash of one as authentication of the other.

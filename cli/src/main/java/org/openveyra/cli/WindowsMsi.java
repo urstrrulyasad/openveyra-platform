@@ -47,6 +47,81 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
                 ![Environment]::Is64BitProcess -or [Environment]::GetFolderPath('ProgramFiles') -ne 'C:\\Program Files') {exit 2}
             """;
 
+    // Burn may own the same inner MSI. Match related registrations even during
+    // interrupted upgrades, not just the currently displayed product/version.
+    private static final String BUNDLES = """
+            $ErrorActionPreference='Stop'
+            if (![Environment]::Is64BitProcess) {exit 2}
+            $code=[Guid]::ParseExact($env:OV_BUNDLE,'B')
+            $path='SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+            $found=$false
+            foreach ($hive in @('LocalMachine','CurrentUser')) {
+              foreach ($view in @('Registry32','Registry64')) {
+                $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
+                try {
+                  $uninstall=$base.OpenSubKey($path,$false)
+                  if ($null -eq $uninstall) {
+                    if ($hive -eq 'LocalMachine') {exit 3}
+                    continue
+                  }
+                  try {
+                    $keys=$uninstall.GetSubKeyNames()
+                    if ($keys.Length -gt 8192) {exit 4}
+                    foreach ($name in $keys) {
+                      $entry=$uninstall.OpenSubKey($name,$false)
+                      if ($null -eq $entry) {exit 5}
+                      try {
+                        foreach ($field in @('BundleUpgradeCode','BundleDetectCode','BundleAddonCode','BundlePatchCode')) {
+                          $raw=$entry.GetValue($field,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                          if ($null -eq $raw) {continue}
+                          if ($raw -isnot [string] -and $raw -isnot [string[]]) {exit 6}
+                          foreach ($value in @($raw)) {
+                            $candidate=[Guid]::Empty
+                            if ([Guid]::TryParse($value,[ref]$candidate) -and $candidate -eq $code) {$found=$true}
+                          }
+                        }
+                      } finally { $entry.Dispose() }
+                    }
+                  } finally { $uninstall.Dispose() }
+                } finally { $base.Dispose() }
+              }
+            }
+            if ($found) { [Console]::WriteLine('RELATED_BUNDLE') }
+            else { [Console]::WriteLine('NONE_DETECTED') }
+            """;
+
+    static String bundleCode(String major) {
+        if (!major.matches("8|11|17|21|25")) throw new IllegalArgumentException();
+        return "{D4B2C9A1-5A18-4F6D-9B72-3C8C4E12" + "0".repeat(4 - major.length()) + major + "}";
+    }
+
+    static int bundleStatus(String[] args, java.io.PrintStream out, java.io.PrintStream err) {
+        if (!LocalWindowsStudio.windows() || !(args.length == 3 || args.length == 4 && "--json".equals(args[3]))
+                || !args[2].matches("8|11|17|21|25")) {
+            err.println("Expected Windows bundle-status with one supported JDK major and optional --json.");
+            return 2;
+        }
+        try {
+            boolean managed = new WindowsMsi(args[2]).relatedBundle();
+            String state = managed ? "RELATED_BUNDLE" : "NONE_DETECTED";
+            if (args.length == 4) out.println("{\"jdkMajor\":" + args[2] + ",\"bundleRegistration\":\""
+                    + state + "\",\"activationPerformed\":false}");
+            else out.println("Windows EXE registration: " + state + ". Not proof of MSI ownership or package health.");
+            return 0;
+        } catch (Exception unavailable) {
+            err.println("Cannot determine Windows bundle registration. Do not proceed with direct MSI maintenance.");
+            return 2;
+        }
+    }
+
+    @Override public boolean relatedBundle() throws IOException {
+        return switch (query(BUNDLES, Map.of("OV_BUNDLE", bundleCode(major)))) {
+            case "NONE_DETECTED" -> false;
+            case "RELATED_BUNDLE" -> true;
+            default -> throw new IOException("Unknown Windows bundle state");
+        };
+    }
+
     Path protectedRoot() throws Exception {
         if (!"C:\\Windows".equalsIgnoreCase(System.getenv("SystemRoot"))
                 || !"amd64".equalsIgnoreCase(System.getProperty("os.arch"))
@@ -119,7 +194,7 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         // Never terminate a live MSI transaction or launch a second installer on timeout.
     }
 
-    // PowerShell is restricted to fixed read-only Windows Installer COM queries.
+    // PowerShell is restricted to fixed read-only registry and Windows Installer COM queries.
     // Metadata values enter via the process environment, never through script interpolation.
     private static String query(String source, Map<String, String> data) throws IOException {
         var pb = command("WindowsPowerShell/v1.0/powershell.exe",
