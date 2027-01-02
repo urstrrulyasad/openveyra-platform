@@ -37,6 +37,16 @@ A fully bundled DEB registers a separate Debian alternatives group:
 `openveyra-java` and its paired `openveyra-javac`. Automatic mode selects the
 highest installed OpenVeyra major. Manual selection survives package upgrades;
 removing the selected major lets Debian choose among remaining candidates.
+The package unregisters its pair only in the removal/purge post-removal
+hook, not before dpkg removes files. An aborted pre-removal step therefore
+does not deliberately discard the manually selected major. This is not a
+promise of rollback after files have already been removed. The generic
+launcher may temporarily be unavailable between file removal and hook
+completion; use only the remaining version-specific launchers during
+maintenance. Inspect and repair interrupted dpkg transactions before using
+the selected launcher. This follows the
+[Debian maintainer script lifecycle](https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html)
+and the [alternatives removal semantics](https://manpages.debian.org/bookworm/dpkg/update-alternatives.1.en.html).
 The system java and javac groups, JAVA_HOME, per-major launchers, and private
 management runtimes are not changed.
 

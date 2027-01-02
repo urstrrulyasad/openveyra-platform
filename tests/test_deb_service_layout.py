@@ -3,6 +3,8 @@ import hashlib
 import json
 import sys
 import pathlib
+import re
+import os
 import shlex
 import shutil
 import subprocess
@@ -54,6 +56,98 @@ class CoexistenceRegistryTest(unittest.TestCase):
                 result = subprocess.run(cmd, capture_output=True)
                 self.assertEqual(result.returncode, 1, new)
                 self.assertEqual(result.stdout, b"")
+
+
+class MaintainerRemovalPhaseTest(unittest.TestCase):
+    def test_only_postrm_remove_or_purge_changes_alternatives(self):
+        builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
+        # Render the actual generated maintainer script heredocs, not the
+        # package builder. No dpkg, install, service management or alternatives
+        # database is invoked.
+        blocks = re.findall(r'(?m)^cat (?:>|>>) "\$STAGE/DEBIAN/(?:prerm|postrm)" <<(?:EOF|\'EOF\')\n.*?^EOF$',
+                            builder, re.DOTALL)
+        self.assertEqual(len(blocks), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "DEBIAN").mkdir()
+            env = dict(os.environ, STAGE=tmp, INSTALL_DIR="/opt/openveyra/jdk-17", JDK_MAJOR="17")
+            subprocess.run(["bash", "-e", "-c", "\n".join(blocks)], env=env, check=True)
+            shim = root / "bin"
+            shim.mkdir()
+            log = root / "calls"
+            for command in ("systemctl", "update-alternatives"):
+                script = shim / command
+                script.write_text('#!/bin/bash\nprintf "%s\\n" "$0 $*" >> "$CALLS"\n')
+                script.chmod(0o755)
+            env.update(PATH=str(shim), CALLS=str(log))
+
+            def call(script, phase):
+                log.write_text("")
+                subprocess.run(["/bin/bash", str(root / "DEBIAN" / script), phase], env=env, check=True)
+                return [line for line in log.read_text().splitlines() if "update-alternatives" in line]
+
+            for phase in ("remove", "upgrade", "deconfigure", "failed-upgrade"):
+                self.assertEqual(call("prerm", phase), [], phase)
+            for phase in ("upgrade", "failed-upgrade", "abort-upgrade", "abort-install", "disappear"):
+                self.assertEqual(call("postrm", phase), [], phase)
+            for phase in ("remove", "purge"):
+                self.assertEqual(call("postrm", phase), [
+                    f"{shim}/update-alternatives --remove openveyra-java /opt/openveyra/jdk-17/app-jdk/bin/java"])
+
+
+    @unittest.skipUnless(shutil.which("update-alternatives"), "Debian alternatives utility required")
+    def test_removed_files_and_remaining_manual_selection_in_isolated_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for directory in ("etc/alternatives", "var/lib/dpkg/alternatives", "var/log", "usr/bin"):
+                (root / directory).mkdir(parents=True)
+
+            def alternatives(*args):
+                # The maintainer command operates on a fresh fixture root only.
+                return subprocess.check_output(
+                    ["update-alternatives", "--root", tmp, "--log", str(root / "var/log/alternatives.log"), *args],
+                    stderr=subprocess.STDOUT, text=True)
+
+            for major in (8, 17, 21):
+                base = f"/opt/openveyra/jdk-{major}/app-jdk/bin/"
+                (root / base.lstrip("/")).mkdir(parents=True)
+                for tool in ("java", "javac"):
+                    (root / (base + tool).lstrip("/")).write_text("synthetic")
+                alternatives("--install", "/usr/bin/openveyra-java", "openveyra-java",
+                             base + "java", str(major), "--slave", "/usr/bin/openveyra-javac",
+                             "openveyra-javac", base + "javac")
+
+            alternatives("--set", "openveyra-java", "/opt/openveyra/jdk-17/app-jdk/bin/java")
+            # Unrelated group, with its own links and state, must stay intact.
+            (root / "usr/bin/example-fixture").touch()
+            alternatives("--install", "/usr/bin/example", "example", "/usr/bin/example-fixture", "1")
+            other = alternatives("--query", "example")
+
+            def remove(major):
+                base = f"/opt/openveyra/jdk-{major}/app-jdk/bin/"
+                # dpkg has removed files before postrm: do not rely on either binary.
+                for tool in ("java", "javac"):
+                    (root / (base + tool).lstrip("/")).unlink()
+                for _ in range(2):  # remove then purge, idempotent
+                    alternatives("--remove", "openveyra-java", base + "java")
+                self.assertEqual(alternatives("--query", "example"), other)
+
+            def selected(major, mode):
+                for tool in ("java", "javac"):
+                    link = root / f"etc/alternatives/openveyra-{tool}"
+                    self.assertEqual(str(link.readlink()), f"/opt/openveyra/jdk-{major}/app-jdk/bin/{tool}")
+                self.assertIn(f"Status: {mode}", alternatives("--query", "openveyra-java"))
+
+            selected(17, "manual")
+            remove(8)
+            selected(17, "manual")
+            remove(17)
+            selected(21, "auto")
+            remove(21)
+            for tool in ("java", "javac"):
+                self.assertFalse((root / f"etc/alternatives/openveyra-{tool}").is_symlink())
+                self.assertFalse((root / f"usr/bin/openveyra-{tool}").is_symlink())
+                self.assertFalse((root / f"usr/bin/{tool}").exists())
 
 
 @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("cc"), "dpkg-deb and C compiler required")
@@ -120,6 +214,7 @@ class ServiceLayoutTest(unittest.TestCase):
                 prerm = (dest / "DEBIAN/prerm").read_text()
                 self.assertIn(f'systemctl stop "openveyra-{major}.service"', prerm)
                 self.assertIn('case "$1" in', prerm)
+                self.assertNotIn("update-alternatives", prerm)
                 # Exercise the generated commands without invoking service or user management.
                 args = postinst.split("update-alternatives ", 1)[1].replace("\\\n", " ").splitlines()[0]
                 bin_dir = alternatives / f"opt/openveyra/jdk-{major}/app-jdk/bin"
@@ -133,7 +228,7 @@ class ServiceLayoutTest(unittest.TestCase):
             select("--set", "openveyra-java", "/opt/openveyra/jdk-17/app-jdk/bin/java")
             select(*shlex.split(args))
             assert_pair(17)
-            remove = (root / "extract-17/DEBIAN/prerm").read_text().split("update-alternatives ")[1]
+            remove = (root / "extract-17/DEBIAN/postrm").read_text().split("update-alternatives ")[1]
             select(*shlex.split(remove.splitlines()[0]))
             assert_pair(21)
 

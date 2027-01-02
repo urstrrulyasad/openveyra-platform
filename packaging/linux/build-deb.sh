@@ -237,14 +237,19 @@ if [ -d /run/systemd/system ]; then
   esac
 fi
 EOF
-cat >> "$STAGE/DEBIAN/prerm" <<EOF
-if [[ "\$1" == remove ]]; then
-  update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
-fi
-EOF
-cat > "$STAGE/DEBIAN/postrm" <<'EOF'
+# Keep the alternatives entry intact during prerm: dpkg may subsequently
+# abort removal and restore the installed package. Removing the selected entry
+# early loses the user's manual preference even if the files remain installed.
+cat > "$STAGE/DEBIAN/postrm" <<EOF
 #!/usr/bin/env bash
 set -e
+case "\$1" in
+  remove|purge)
+    update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
+    ;;
+esac
+EOF
+cat >> "$STAGE/DEBIAN/postrm" <<'EOF'
 # Leave the JDK-specific database, credentials, and account for explicit recovery.
 # Avoid automatic destruction even on purge.
 if [ -d /run/systemd/system ]; then
