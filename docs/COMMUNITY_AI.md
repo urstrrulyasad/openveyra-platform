@@ -303,3 +303,33 @@ succeeded, not that the profile is usable. JSON includes schemaVersion (1),
 kind (openveyra-ai-status), provider, state and guidance. Branch on state,
 not guidance. Policy denial, invalid arguments, symbolic links encountered
 during inspection and permission errors return 2, not an absence report.
+
+## Developer check: offline ordering replay (OV-AI-002)
+
+With JDK 17+ and a populated Maven cache, run from the source root:
+
+```sh
+mvn -o -B -pl ai-gateway -am -Dtest=OfflineTriageEvaluationTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+Require a successful build **and** three `OV-AI-002 synthetic` lines
+(Ollama, llama.cpp and LM Studio). The reactor flag permits upstream modules
+without this test to run. The test uses the Banking Mode gateway, local-only
+Sentinel tokens and production request/response codecs. In-memory replies
+replace HTTP. It opens no model connection and reads no user profile.
+
+- `exactMappings=6/6`: all permutations of three temporary IDs must map
+  back to the expected caller IDs, including the unchanged order.
+- `repeatableFallbacks=7/7`: invented, repeated or omitted IDs, an extra
+  claim, instruction text, a tool request and a truncated generation each
+  must return the original order with the same fallback result twice.
+  Each replay must reach the decoder; preemptive policy denial cannot count.
+
+This checks the contract, **not ranking accuracy**. Any valid permutation
+can be poor advice. Three protocol fixtures are not three models. Real
+qualification still requires at least two distinct, approved local model
+builds with recorded digests and runtime settings. Use only synthetic
+signals, predeclare expected priorities, and record exact-order matches,
+unsupported replies, fallback outcomes, latency and peak memory separately.
+Retain aggregate results, not credentials or raw responses. Do not count
+timeouts or policy refusals as correct rankings.
