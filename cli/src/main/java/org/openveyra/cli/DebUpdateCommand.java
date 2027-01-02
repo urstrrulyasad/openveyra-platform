@@ -55,7 +55,7 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             out.println("Signed package verified and committed. Service not started.");
             return 0;
         } catch (Exception denied) {
-            err.println("Package transaction refused or interrupted. Check stopped service, protected inputs, installed version and pending marker before retrying.");
+            err.println("Package transaction refused or interrupted. dpkg or its maintainer scripts may still be running; confirm they have finished before recovery. Check stopped service, protected inputs, installed version and pending marker.");
             return 2;
         }
     }
@@ -174,6 +174,27 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         }
     }
 
+    /**
+     * Wait for a signed native package transaction, unlike the bounded queries
+     * above. Once dpkg starts, forcible cancellation may leave maintainer
+     * scripts or the package database in an unknown state. The signed store
+     * keeps its pending journal on every IOException; never report this as a
+     * completed failure eligible for automatic rollback.
+     */
+    static int awaitNativeInstall(Process process) throws IOException {
+        try {
+            process.getOutputStream().close();
+            if (!process.waitFor(600, TimeUnit.SECONDS) || process.isAlive())
+                throw new IOException("Native package transaction deadline; operation not confirmed");
+            return process.exitValue();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Native package wait interrupted; operation not confirmed", interrupted);
+        }
+        // Do not kill the package manager or launch a second transaction after
+        // timeout/interruption. The operator must resolve the uncertain state.
+    }
+
     static void requireRoot() throws IOException {
         if (!"0".equals(output("/usr/bin/id", "-u"))) throw new SecurityException();
     }
@@ -246,8 +267,8 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         // Applies to candidate, automatic restore and explicit interrupted recovery.
         // An uncertain state leaves the pending marker for an operator.
         LinuxServiceState.requireOffline(major);
-        int code = waitFor(command("/usr/bin/dpkg", "--install", item.payload().toString())
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start(), 600);
+        int code = awaitNativeInstall(command("/usr/bin/dpkg", "--install", item.payload().toString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start());
         if (code != 0) {
             LinuxServiceState.requireOffline(major);
             return false;

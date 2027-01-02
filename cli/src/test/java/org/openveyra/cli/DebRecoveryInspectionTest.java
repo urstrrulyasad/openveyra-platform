@@ -12,6 +12,9 @@ import org.openveyra.security.UpdateVerifier.Manifest;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.concurrent.TimeUnit;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.*;
@@ -68,6 +71,86 @@ class DebRecoveryInspectionTest {
         public boolean applyAndCheck() throws IOException { throw new IOException("Synthetic interruption"); }
         public boolean restoreAndCheck() { throw new AssertionError("Not part of inspection"); }
         public boolean committedVersionPresent() { throw new AssertionError("Not part of inspection"); }
+    }
+
+    private static final class NativeWaitFixture extends Process {
+        boolean alive = true, timeout, interrupted, pipeFailure;
+        boolean stdinClosed, waited;
+        int exit;
+
+        @Override public OutputStream getOutputStream() {
+            return new ByteArrayOutputStream() {
+                @Override public void close() throws IOException {
+                    stdinClosed = true;
+                    if (pipeFailure) throw new IOException("Synthetic pipe failure");
+                }
+            };
+        }
+        @Override public InputStream getInputStream() { return InputStream.nullInputStream(); }
+        @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
+        @Override public int waitFor() { throw new AssertionError("Unbounded wait"); }
+        @Override public boolean waitFor(long wait, TimeUnit unit) throws InterruptedException {
+            assertEquals(600,unit.toSeconds(wait));
+            waited = true;
+            if (timeout) return false;
+            if (interrupted) throw new InterruptedException("Synthetic interrupt");
+            alive = false;
+            return true;
+        }
+        @Override public int exitValue() {
+            if (alive) throw new AssertionError("Exit not established");
+            return exit;
+        }
+        @Override public boolean isAlive() { return alive; }
+        @Override public void destroy() { throw new AssertionError("Never interrupt dpkg"); }
+        @Override public Process destroyForcibly() { throw new AssertionError("Never kill dpkg"); }
+    }
+
+    @Test void verifiedNativeExitRetainsActualStatus() throws Exception {
+        for (int exit : new int[]{0,1,2}) {
+            var fixture = new NativeWaitFixture();
+            fixture.exit = exit;
+            assertEquals(exit,DebUpdateCommand.awaitNativeInstall(fixture));
+            assertTrue(fixture.stdinClosed);
+            assertTrue(fixture.waited);
+            assertFalse(fixture.alive);
+        }
+    }
+
+    @Test void uncertainNativeWaitRetainsSignedJournalAndNeverRestoresAutomatically() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.0.1");
+        byte[] original;
+        for (int mode = 0; mode < 3; mode++) {
+            Path dir = Files.createDirectory(home.resolve("state-" + mode));
+            var store = PersistentAntiRollbackStore.initialize(dir.resolve("state"),1);
+            original = Files.readAllBytes(dir.resolve("state"));
+            var fixture = new NativeWaitFixture();
+            fixture.timeout = mode == 0;
+            fixture.interrupted = mode == 1;
+            fixture.pipeFailure = mode == 2;
+            var operation = new PersistentAntiRollbackStore.OfflineInstaller() {
+                public void preflight() {}
+                public boolean applyAndCheck() throws IOException {
+                    return DebUpdateCommand.awaitNativeInstall(fixture) == 0;
+                }
+                public boolean restoreAndCheck() { throw new AssertionError("Never restore after uncertain wait"); }
+                public boolean committedVersionPresent() { throw new AssertionError("Never confirm uncertain wait"); }
+            };
+            try {
+                assertThrows(IOException.class, () -> store.installSignedPair(next,prior,signing.getPublic(),clock,operation,false));
+                assertEquals(fixture.interrupted,Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+            assertTrue(fixture.alive);
+            assertTrue(fixture.stdinClosed);
+            assertEquals(!fixture.pipeFailure,fixture.waited);
+            assertArrayEquals(original,Files.readAllBytes(dir.resolve("state")));
+            assertEquals(1,store.currentSequence());
+            assertTrue(store.recoveryRequired());
+            assertThrows(SecurityException.class, () -> store.installSignedPair(next,prior,signing.getPublic(),clock,operation,false));
+        }
     }
 
     @Test void pendingInspectionUsesSignedPairWithoutChangingJournalOrFloor() throws Exception {
