@@ -1,5 +1,5 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
-import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES} from './local-ai';
+import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal,CheckSource} from './local-ai';
@@ -71,6 +71,11 @@ import type {OfflineSignal,CheckSource} from './local-ai';
  @if(p.host){<p>Replace CONFIGURED_DNS_HOST in your own terminal with the public DNS hostname already enrolled in your encrypted profile, not a URL. Do not enter it here.</p>}
  @if(!p.local){<p class="warning">This external-provider profile check is refused when local CLI Banking Mode is on (the default). Do not change a restricted installation's policy to run it.</p>}
  <p>The CLI prompts for your profile passphrase with terminal echo disabled. It checks local encrypted state and endpoint binding only; no request is made to the configured provider. A successful check does not establish model availability, API key validity or live qualification.</p>
+ <h4>Create a verified encrypted backup</h4>
+ @if(backupCommand();as command){
+ <div class="command-preview" role="region" aria-label="Profile backup command"><code>{{command}}</code></div>
+ <p>Run only in your local terminal after profile changes have stopped. Replace NEW_BACKUP_ROOT_ABSOLUTE_PATH with a new absolute directory outside the active profile tree, under an existing private parent. Quote paths with spaces. It saves a verified encrypted pair without overwriting or activating a profile. Never enter paths or passphrases here. Select Backup below to review its success JSON.</p>
+ }
  <h4>Review a local verification report</h4>
  <label for="ai-check-source">Profile check source</label>
  <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
@@ -101,6 +106,7 @@ export class LocalAiReview implements OnDestroy{
  readonly offline=computed(()=>offlineCommand(this.selection()));
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
+ readonly backupCommand=computed(()=>profileBackupCommand(this.providerId()));
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);

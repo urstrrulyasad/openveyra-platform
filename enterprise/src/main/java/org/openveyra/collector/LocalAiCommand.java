@@ -62,6 +62,7 @@ final class LocalAiCommand {
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
+                out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
                 out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
                 return 0;
             }
@@ -127,8 +128,8 @@ final class LocalAiCommand {
                         Instant.ofEpochMilli(row.at()), row.provider(), row.outcome(), row.amount());
                 return 0;
             }
-            boolean checkJson = "check".equals(args[0]) && args.length >= 3 && "--json".equals(args[args.length-1]);
-            if (checkJson) args = Arrays.copyOf(args, args.length-1);
+            boolean reportJson = ("check".equals(args[0]) || "backup".equals(args[0])) && args.length >= 3 && "--json".equals(args[args.length-1]);
+            if (reportJson) args = Arrays.copyOf(args, args.length-1);
             String host = null;
             if (args.length >= 4 && "--host".equals(args[args.length-2])) {
                 host = args[args.length-1];
@@ -139,7 +140,8 @@ final class LocalAiCommand {
                     && "triage".equals(args[0]);
             boolean backupCheck = args.length == 4 && "check".equals(args[0]) && "--backup-root".equals(args[2]);
             boolean check = args.length == 2 && "check".equals(args[0]) || backupCheck;
-            if (!configure && !triage && !check) throw new IllegalArgumentException("Invalid command");
+            boolean backup = args.length == 4 && "backup".equals(args[0]) && "--to".equals(args[2]);
+            if (!configure && !triage && !check && !backup) throw new IllegalArgumentException("Invalid command");
             String provider = args[1];
             var spec = ProviderCatalog.get(provider);
             AiProfileStore.config(provider, "validate", host);
@@ -160,6 +162,8 @@ final class LocalAiCommand {
                     observations.add(new AiGateway.Observation(observations.size() + 1, signal, Map.of()));
                 }
             }
+            Path backupDestination = backup ? Path.of(args[3]) : null;
+            if (backup) AiProfileBackup.validate(profiles,provider,backupDestination);
             var store = backupCheck
                     ? backupStore(profiles, Path.of(args[3]), provider)
                     : new AiProfileStore(profiles);
@@ -178,17 +182,21 @@ final class LocalAiCommand {
                 out.println("Encrypted local AI profile saved. No provider call made.");
                 return 0;
             }
+            if (backup) {
+                AiProfileBackup.create(profiles,provider,host,backupDestination,passphrase,audit);
+                if (reportJson) out.println(checkReport(spec.id(),true));
+                else out.println("New encrypted profile backup verified and saved. Active profile unchanged; no provider contacted.");
+                return out.checkError() ? 2 : 0;
+            }
             var profile = store.unlock(provider, host, passphrase, audit);
             if (check) {
                 if (backupCheck) {
                     validateBackup(profiles, Path.of(args[3]), provider);
                 }
-                if (checkJson) {
+                if (reportJson) {
                     // Report only a successful local authentication; no private profile, path,
                     // host, model, timestamps or credentials. Denials produce no report.
-                    out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
-                            "schemaVersion", 1, "kind", "openveyra-ai-check", "provider", spec.id(),
-                            "source", backupCheck ? "BACKUP" : "ACTIVE", "state", "LOCAL_VERIFIED")));
+                    out.println(checkReport(spec.id(),backupCheck));
                     return out.checkError() ? 2 : 0;
                 }
                 if (backupCheck) out.println("Selected encrypted backup verified. Nothing restored or activated.");
@@ -256,6 +264,12 @@ final class LocalAiCommand {
                     && Files.isSameFile(actualProvider, liveProvider))
                 throw new SecurityException("Separate provider backup required");
         }
+    }
+
+    private static String checkReport(String provider, boolean backup) throws java.io.IOException {
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                "schemaVersion", 1, "kind", "openveyra-ai-check", "provider", provider,
+                "source", backup ? "BACKUP" : "ACTIVE", "state", "LOCAL_VERIFIED"));
     }
 
     static String usageJson(LocalAiUsage.Usage usage) throws java.io.IOException {

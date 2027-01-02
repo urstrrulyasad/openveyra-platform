@@ -287,9 +287,12 @@ try{
  await offline.getByText('openveyra manage ai offline high_gc',{exact:true}).waitFor();
  const profilePicker=localAi.getByLabel('Local CLI profile provider');
  await profilePicker.selectOption('ollama');
+ const backupCommand=localAi.getByRole('region',{name:'Profile backup command'});
+ await backupCommand.getByText('openveyra manage ai backup ollama --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --json',{exact:true}).waitFor();
  await check.getByText('openveyra manage ai check ollama',{exact:true}).waitFor();
  await profilePicker.selectOption('azure-openai');
  await check.getByText('openveyra manage ai check azure-openai --host CONFIGURED_DNS_HOST',{exact:true}).waitFor();
+ await backupCommand.getByText('openveyra manage ai backup azure-openai --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --host CONFIGURED_DNS_HOST --json',{exact:true}).waitFor();
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
  assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
@@ -390,6 +393,7 @@ try{
  await page.setViewportSize({width:1280,height:720});
  await localAi.getByRole('button',{name:'Clear local AI selection'}).click();
  await check.waitFor({state:'detached'});
+ await backupCommand.waitFor({state:'detached'});
  await offline.waitFor({state:'detached'});
  await aiSummary.waitFor({state:'detached'});
  await statusAdvice.waitFor({state:'detached'});
