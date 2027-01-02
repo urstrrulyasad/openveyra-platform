@@ -33,6 +33,7 @@ final class LocalH2RecoveryCommand {
                 out.println("openveyra manage recovery change-passphrase");
                 out.println("openveyra manage recovery h2-verify <snapshot-dir>");
                 out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>]");
+                out.println("openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
                 out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
                 return 0;
             }
@@ -42,7 +43,7 @@ final class LocalH2RecoveryCommand {
             int positional = switch (action) {
                 case "h2-backup", "h2-check" -> 3;
                 case "h2-verify" -> 2;
-                case "h2-restore" -> 4;
+                case "h2-restore", "h2-upgrade-copy" -> 4;
                 default -> throw new IllegalArgumentException("Invalid recovery action");
             };
             String dbUser = "sa";
@@ -62,7 +63,7 @@ final class LocalH2RecoveryCommand {
                     throw new SecurityException("Existing private work directory required");
             } else if (second != null && Files.exists(second, LinkOption.NOFOLLOW_LINKS))
                 throw new SecurityException("Destination already exists");
-            if ("h2-restore".equals(action) && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
+            if (positional == 4 && !args[3].matches("[a-zA-Z0-9_-]{1,80}"))
                 throw new SecurityException("Invalid database name");
             if (prompt == null) {
                 err.println("An interactive local terminal is required for recovery key and database passwords.");
@@ -100,6 +101,10 @@ final class LocalH2RecoveryCommand {
                     phase = "authenticated-check";
                     H2BackupService.checkOnlineBackup(first, second, macKey, dbUser, password);
                     out.println("Authenticated backup opened read-only in private staging and schema checked. No database published.");
+                } else if ("h2-upgrade-copy".equals(action)) {
+                    phase = "offline-schema-upgrade";
+                    H2BackupService.upgradeCopy(first, second, args[3], macKey, dbUser, password);
+                    out.println("Verified upgraded copy published to a new offline directory. No live service was changed.");
                 } else {
                     phase = "authenticated-restore";
                     H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password);

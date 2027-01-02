@@ -17,11 +17,12 @@ openveyra manage recovery h2-backup <database-base> <new-snapshot-dir>
 openveyra manage recovery h2-verify <snapshot-dir>
 openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir>
 openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> openveyra
+openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> openveyra
 ```
 
 On Linux use the version-specific command (for example `openveyra-21`).
 A non-default H2 database user can be selected with `--db-user <user>` in
-the backup, check and restore commands. The database password and recovery passphrase
+the backup, check, restore and upgrade-copy commands. The database password and recovery passphrase
 are entered at hidden terminal prompts, not in environment variables, command
 arguments or Studio. Blank database passwords are only appropriate where the
 local installation specifically uses them. No command accepts arbitrary JDBC
@@ -86,9 +87,19 @@ binary at an upgraded database.
 
 1. Quiesce writers, stop the collector and take an authenticated backup
    with the old binary. Verify it and preserve the recovery key separately.
-2. Install the new build. Start one collector, check health and inspect
-   retained samples and audit events before allowing new traffic.
-3. If rollback is needed, stop the new process. Retain its database for
+2. With the new CLI, use h2-upgrade-copy to prepare a separate database
+   before cutover. Supply an unused directory under an existing private local
+   parent outside the snapshot. The command authenticates the snapshot,
+   checks the staged H2 database and requires an existing V1 or V1+V2
+   Flyway history. It uses only the bundled migrations, checks the resulting
+   history and tenant/sequence index, then atomically publishes the closed
+   copy. If migration fails, no database should be published. Never use
+   untrusted H2 data. Ensure space for the ZIP and migration work files.
+3. Point a single new collector at the new base, check health and inspect
+   retained samples and audit events before allowing new traffic. No service
+   or configuration change is made by the command. Keep the original
+   database and snapshot. Do not point the old binary at the upgraded copy.
+4. If rollback is needed, stop the new process. Retain its database for
    investigation. Restore the pre-upgrade snapshot into a **new** directory,
    verify permissions and point the previous release at the restored base.
    Data written after the backup will not be in that snapshot. Reconcile

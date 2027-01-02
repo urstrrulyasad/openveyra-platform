@@ -148,6 +148,14 @@ def main(old, new):
         recover(old, work, "h2-backup", database, backup)
         recover(new, work, "h2-verify", backup)
         print("PASS: baseline telemetry, audit and authenticated backup", flush=True)
+        prepared = work / "prepared"
+        recover(new, work, "h2-upgrade-copy", backup, prepared, "openveyra")
+        recover(new, work, "h2-upgrade-copy", backup, prepared, "openveyra", reject=True)
+        with collector(new, work, prepared / "openveyra") as (port, _):
+            expect(port, original)
+        with collector(old, work, database) as (port, _):
+            expect(port, original)
+        print("PASS: offline upgraded copy, original RC2 data and overwrite refusal", flush=True)
         with collector(new, work, database) as (port, child):
             expect(port, original)
             record(port, fresh)

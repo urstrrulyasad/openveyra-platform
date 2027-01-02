@@ -1,5 +1,7 @@
 package org.openveyra.collector;
 
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationState;
 import org.openveyra.security.FileVaultStore;
 import org.openveyra.security.RecoveryManager;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -62,7 +64,14 @@ final class H2BackupService {
 
     static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey,
                                     String dbUser, String dbPassword) throws IOException, SQLException {
-        recover(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, true);
+        recover(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, Action.RESTORE);
+    }
+
+    private enum Action { CHECK, RESTORE, UPGRADE_COPY }
+
+    static void upgradeCopy(Path snapshotDir, Path newDbDir, String dbName, SecretKey macKey,
+                            String dbUser, String dbPassword) throws IOException, SQLException {
+        recover(snapshotDir, newDbDir, dbName, macKey, dbUser, dbPassword, Action.UPGRADE_COPY);
     }
 
     /** Exercise the exact authenticated extraction and offline schema check; publish nothing. */
@@ -73,11 +82,12 @@ final class H2BackupService {
                 || !root.toRealPath().equals(root.toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 || root.toRealPath().startsWith(snapshotDir.toRealPath()))
             throw new SecurityException("Expected existing private scratch directory outside snapshot");
-        recover(snapshotDir, root, "openveyra-check", macKey, dbUser, dbPassword, false);
+        recover(snapshotDir, root, "openveyra-check", macKey, dbUser, dbPassword, Action.CHECK);
     }
 
     private static void recover(Path snapshotDir, Path destination, String dbName, SecretKey macKey,
-                                String dbUser, String dbPassword, boolean publish) throws IOException, SQLException {
+                                String dbUser, String dbPassword, Action action) throws IOException, SQLException {
+        boolean publish = action != Action.CHECK;
         requireKey(macKey);
         if (dbUser == null || !dbUser.matches("[a-zA-Z0-9_.-]{1,64}") || dbPassword == null
                 || dbPassword.length() > 4096) throw new SecurityException("Invalid database credentials");
@@ -87,6 +97,10 @@ final class H2BackupService {
         if (publish && (target.getParent() == null || Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)))
             throw new SecurityException("Restore destination must be new and offline");
         Path parent = publish ? target.getParent() : target;
+        if (action == Action.UPGRADE_COPY && (!Files.isDirectory(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || !parent.toRealPath().equals(parent.toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                || parent.toRealPath().startsWith(snapshotDir.toRealPath())))
+            throw new SecurityException("Expected private upgrade parent outside snapshot");
         if (target.toString().contains(";") || parent.toString().startsWith("\\")
                 || parent.toString().chars().anyMatch(c -> c < 32))
             throw new SecurityException("Invalid database path");
@@ -113,6 +127,19 @@ final class H2BackupService {
             try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
                 verifyOpenVeyraSchema(conn);
             }
+            if (action == Action.UPGRADE_COPY) {
+                // Never run DDL against the original DB or the snapshot. H2 DDL can auto-commit;
+                // a failed or partial migration must stay inside disposable private staging.
+                migrateCopy("jdbc:h2:file:" + real.resolve(dbName) + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE", dbUser, dbPassword);
+                try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
+                    verifyOpenVeyraSchema(conn);
+                    verifySampleIndex(conn);
+                }
+                try (var files = Files.list(database)) {
+                    if (!files.toList().equals(List.of(dbFile))) throw new SQLException("Unexpected staging contents");
+                }
+                FileVaultStore.restrictOwnerOnly(dbFile);
+            }
             if (publish) RecoveryManager.publishNewDirectory(database, target);
         } finally {
             try {
@@ -121,6 +148,37 @@ final class H2BackupService {
                 deleteWorkspace(workspace);
             }
         }
+    }
+
+    private static void migrateCopy(String url, String user, String password) throws SQLException {
+        Flyway flyway = Flyway.configure().dataSource(url, user, password)
+                .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
+                .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)
+                .skipDefaultCallbacks(true).validateOnMigrate(true).load();
+        var history = flyway.info().applied();
+        if (history.length < 1 || history.length > 2) throw new SQLException("Unsupported history");
+        for (int i = 0; i < history.length; i++) {
+            var row = history[i];
+            if (row.getState() != MigrationState.SUCCESS || row.getVersion() == null
+                    || !Integer.toString(i + 1).equals(row.getVersion().getVersion())
+                    || row.getChecksum() == null) throw new SQLException("Unexpected migration");
+        }
+        flyway.migrate();
+        flyway.validate();
+        var current = flyway.info().current();
+        if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
+                || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
+    }
+
+    private static void verifySampleIndex(Connection connection) throws SQLException {
+        var indexed = new java.util.TreeMap<Integer,String>();
+        try (var rows = connection.getMetaData().getIndexInfo(null,"PUBLIC","TELEMETRY_SAMPLE",false,false)) {
+            while (rows.next()) {
+                if ("TELEMETRY_TENANT_SEQ".equals(rows.getString("INDEX_NAME")))
+                    indexed.put(rows.getInt("ORDINAL_POSITION"), rows.getString("COLUMN_NAME"));
+            }
+        }
+        if (!indexed.equals(Map.of(1,"TENANT_ID",2,"SEQ"))) throw new SQLException("Incorrect sample index");
     }
 
     /** Extract only the one MVStore database into a fixed, locally chosen name. */
