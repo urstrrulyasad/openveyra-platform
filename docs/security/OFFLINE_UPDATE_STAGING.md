@@ -113,6 +113,13 @@ The Linux administrator command upgrades an existing amd64 OpenVeyra DEB of
 the same JDK major, **not** a first installation. This runs dpkg, including
 package maintainer scripts, as root. It is not a remote operation. Keep an
 independent management runtime and CLI outside the target installation.
+For activate-deb and recover-deb the CLI refuses a JVM, management code,
+classpath, working directory or retained package/key/state paths inside
+the selected installation, including redirected aliases. Use a trusted
+external maintenance CLI or an independently installed, compatible sibling
+JDK management CLI. Keep the signed inputs and state outside the selected
+package tree; an interrupted operation may replace or remove that tree.
+The checks are read-only and do not prohibit separate read-only inspection.
 Back up and stop the service first, quiesce clients, and prevent other
 package managers, maintenance jobs and trust changes from running concurrently.
 Ensure independent recovery of user data; the transaction restores packages,

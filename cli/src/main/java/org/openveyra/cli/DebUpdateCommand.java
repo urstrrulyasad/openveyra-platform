@@ -35,6 +35,15 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             err.println("Expected explicit Linux offline package maintenance arguments.");
             return 2;
         }
+        // Refuse before querying the package manager or starting any native
+        // transaction. The selected package may replace its own runtime/JARs.
+        try {
+            DebMaintenanceRuntime.requireExternal(args[2], java.util.List.of(
+                    Path.of(args[3]), Path.of(args[4]), Path.of(args[5]), Path.of(args[7])));
+        } catch (Exception denied) {
+            err.println("DEB maintenance requires a trusted JVM, CLI, classpath, working directory and retained inputs outside the selected JDK installation.");
+            return 2;
+        }
         try {
             // Verify the effective UID using an OS-owned utility, not a Java system property.
             requireRoot();
