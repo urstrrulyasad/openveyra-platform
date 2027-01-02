@@ -100,10 +100,12 @@ final class LocalAiCommand {
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai restore <provider> --backup-root <absolute-directory> --confirm-offline [--host <dns>] [--json]");
                 out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
-                out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
+                out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json | --directory-state --json]");
                 return 0;
             }
-            boolean status = "status".equals(args[0])
+            boolean directoryState = args.length == 4 && "status".equals(args[0])
+                    && "--directory-state".equals(args[2]) && "--json".equals(args[3]);
+            boolean status = directoryState || "status".equals(args[0])
                     && (args.length == 2 || args.length == 3 && "--json".equals(args[2]));
             if (status || args.length == 2 && "change-passphrase".equals(args[0])) {
                 var id = ProviderCatalog.get(args[1]).id();
@@ -114,14 +116,24 @@ final class LocalAiCommand {
                     return 2;
                 }
                 if (status) {
-                    var state = new AiProfileStore(profiles).status(id);
+                    var store = new AiProfileStore(profiles);
+                    var directoryReport = directoryState ? store.directoryStatus(id) : null;
+                    var state = directoryReport == null ? store.status(id) : directoryReport.state();
                     String guidance = switch (state) {
-                        case ABSENT -> "No profile files found. Use manage ai configure for a new profile.";
+                        case ABSENT -> directoryReport == null ? "No profile files found. Use manage ai configure for a new profile."
+                                : directoryReport.directoryState() == AiProfileStore.DirectoryState.PRESENT
+                                ? "The provider directory exists. Preserve it and investigate locally. Restore is refused."
+                                : "The provider directory was reported missing. Recheck locally before considering recovery.";
                         case BUSY_OR_INTERRUPTED -> "Preserve the directory. Check for a running writer before local recovery.";
                         case INCOMPLETE -> "Preserve the directory. Review a matching key and vault backup.";
                         case PRESENT_UNVERIFIED -> "Metadata only. Use manage ai check for local verification.";
                     };
-                    if (args.length == 3) {
+                    if (directoryReport != null) {
+                        out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                "schemaVersion", 1, "kind", "openveyra-ai-directory-status", "provider", id,
+                                "state", state.name(), "directoryState", directoryReport.directoryState().name(),
+                                "guidance", guidance)));
+                    } else if (args.length == 3) {
                         out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
                                 "schemaVersion", 1, "kind", "openveyra-ai-status", "provider", id,
                                 "state", state.name(), "guidance", guidance)));

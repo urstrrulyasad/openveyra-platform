@@ -46,6 +46,54 @@ class AiProfileStatusTest {
         assertFalse(json.path("guidance").asText().isBlank());
     }
 
+    private void directoryState(String state, String directory) throws Exception {
+        var json = new ObjectMapper().readTree(run(0, Map.of(), "status", "ollama", "--directory-state", "--json"));
+        assertEquals(6, json.size());
+        assertEquals(1, json.path("schemaVersion").asInt());
+        assertEquals("openveyra-ai-directory-status", json.path("kind").asText());
+        assertEquals("ollama", json.path("provider").asText());
+        assertEquals(state, json.path("state").asText());
+        assertEquals(directory, json.path("directoryState").asText());
+    }
+
+    @Test void distinguishesWhollyMissingFromExistingWithoutMutating() throws Exception {
+        Path root = home.resolve("ai");
+        directoryState("ABSENT", "MISSING");
+        assertFalse(Files.exists(root));
+        Files.createDirectory(root);
+        directoryState("ABSENT", "MISSING");
+        Path publication = Files.writeString(root.resolve(".ollama.openveyra-publishing"), "private-value");
+        directoryState("BUSY_OR_INTERRUPTED", "MISSING");
+        assertEquals("private-value", Files.readString(publication));
+        Files.delete(publication);
+        Path provider = Files.createDirectory(root.resolve("ollama"));
+        directoryState("ABSENT", "PRESENT");
+        state("ABSENT"); // old five-field contract remains unchanged
+        try (var files = Files.list(provider)) { assertEquals(0, files.count()); }
+        Path other = fixture("private-host");
+        directoryState("ABSENT", "PRESENT");
+        assertEquals("private-value", Files.readString(other));
+        fixture("master.key");
+        directoryState("INCOMPLETE", "PRESENT");
+        fixture("profile.vault");
+        directoryState("PRESENT_UNVERIFIED", "PRESENT");
+        fixture("configuring");
+        directoryState("BUSY_OR_INTERRUPTED", "PRESENT");
+    }
+
+    @Test void detailedStatusRetainsPolicyAndFailsClosed() throws Exception {
+        run(2, Map.of(), "status", "ollama", "--directory-state");
+        run(2, Map.of(), "status", "ollama", "--json", "--directory-state");
+        run(2, Map.of(), "status", "openai", "--directory-state", "--json");
+        run(2, Map.of("OPENVEYRA_AI_KILL_SWITCH","true"), "status", "ollama", "--directory-state", "--json");
+        Path root = Files.writeString(home.resolve("ai"), "private-value");
+        run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
+        Files.delete(root);
+        Files.createDirectory(root);
+        Files.writeString(root.resolve("ollama"), "private-value");
+        run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
+    }
+
     @Test void reportsMetadataWithoutOpeningOrRepairing() throws Exception {
         state("ABSENT");
         assertFalse(Files.exists(home.resolve("ai")));
@@ -95,11 +143,18 @@ class AiProfileStatusTest {
             org.junit.jupiter.api.Assumptions.abort("Symlinks unavailable");
         }
         run(2, Map.of(), "status", "ollama");
+        run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
         Files.delete(root);
         Path dir = Files.createDirectories(root.resolve("ollama"));
+        Files.delete(dir);
+        Files.createSymbolicLink(dir, target.resolve("absent"));
+        run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
+        Files.delete(dir);
+        Files.createDirectory(dir);
         for (String name : new String[]{"master.key", "profile.vault", "configuring"}) {
             Path link = Files.createSymbolicLink(dir.resolve(name), target.resolve("absent"));
             run(2, Map.of(), "status", "ollama", "--json");
+            run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
             Files.delete(link);
         }
     }

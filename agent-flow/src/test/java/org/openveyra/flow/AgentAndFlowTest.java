@@ -54,6 +54,7 @@ class AgentAndFlowTest {
 
         // Tampered approval params -> rejected AND triggers rollback of step-1!
         var badApproval = Map.of("step-2", new FlowEngine.Approval("a1", "step-2", FlowEngine.digestParams("step-2", "jvm-1", "maxHeap=64g"), now.plusSeconds(60), "ops"));
+        long started = System.nanoTime();
         var failRes = engine.executeSequential("idem-fail", tok, steps, badApproval, now);
         assertFalse(failRes.succeeded());
         assertTrue(rolledBack.get());
@@ -63,15 +64,17 @@ class AgentAndFlowTest {
         // Real signed approvals are exercised in FlowSecurityIntegration.java.
         rolledBack.set(false);
         flakyAttempts.set(0);
+        // The engine charges elapsed monotonic time to retries and compensation.
+        // A fixed +1 second can move the next request behind the last authorization.
+        Instant next = now.plusNanos(System.nanoTime() - started).plusMillis(1);
         SentinelEngine.ScopedToken tok2 = new SentinelEngine.ScopedToken(
                 "flow-2", "orch", Set.of(SentinelEngine.Capability.READ_TELEMETRY, SentinelEngine.Capability.PROPOSE_TUNING),
-                now.plusSeconds(60), "fn2", 5);
+                next.plusSeconds(60), "fn2", 5);
         List<FlowEngine.FlowStep> advisorySteps = List.of(steps.get(0),
                 new FlowEngine.FlowStep("step-2", SentinelEngine.Capability.PROPOSE_TUNING, "jvm-1",
                         "maxHeap=2g", false, 0, () -> "proposed", null));
-        Instant next = now.plusSeconds(1);
         var okRes = engine.executeSequential("idem-ok", tok2, advisorySteps, Map.of(), next);
-        assertTrue(okRes.succeeded());
+        assertTrue(okRes.succeeded(), () -> okRes.outcomes().toString());
         assertFalse(okRes.deduplicated());
         assertEquals(2, okRes.outcomes().get(0).attempts());
 

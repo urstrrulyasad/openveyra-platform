@@ -56,18 +56,28 @@ const profileAdvice={
 type ProfileState=keyof typeof profileAdvice;
 
 export function decodeProfileStatus(text:string,selected:unknown){
- // Version 1 emits a flat object without escapes or colons in values.
+ // Both version 1 reports emit flat objects without escapes or colons in values.
  // Reject duplicate keys and noncanonical version tokens before JSON.parse normalizes them.
  const provider=providerChoice(selected);
  if(!provider||new TextEncoder().encode(text).length>MAX_AI_STATUS_BYTES||
-    text.includes('\\')||text.split(':').length!==6||!/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))
+    text.includes('\\')||!/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))
   throw Error('Invalid profile status');
  const data=JSON.parse(text);
- if(!data||Object.keys(data).length!==5||data.kind!=='openveyra-ai-status'||data.schemaVersion!==1||
+ const detailed=data?.kind==='openveyra-ai-directory-status';
+ if(!data||text.split(':').length!==(detailed?7:6)||
+    Object.keys(data).sort().join(',')!==(detailed?'directoryState,guidance,kind,provider,schemaVersion,state':'guidance,kind,provider,schemaVersion,state')||
+    (!detailed&&data.kind!=='openveyra-ai-status')||data.schemaVersion!==1||
     data.provider!==provider.id||typeof data.guidance!=='string'||typeof data.state!=='string'||
     !Object.hasOwn(profileAdvice,data.state))throw Error('Invalid profile status');
  const state=data.state as ProfileState;
- return {state,advice:profileAdvice[state]};
+ const directoryState:'MISSING'|'PRESENT'|'UNKNOWN'=detailed?data.directoryState:'UNKNOWN';
+ if(detailed&&directoryState!=='MISSING'&&directoryState!=='PRESENT')throw Error('Invalid profile status');
+ if(directoryState==='MISSING'&&state!=='ABSENT'&&state!=='BUSY_OR_INTERRUPTED')throw Error('Invalid profile status');
+ const advice=state!=='ABSENT'?profileAdvice[state]:directoryState==='PRESENT'?
+  'The provider directory exists but neither profile file was found. Preserve the directory and investigate locally. Restore is refused.':
+  directoryState==='UNKNOWN'?'No profile files found. Confirm the OS account; this older status is inconclusive about the directory. Run the displayed directory-status command.':
+  'The provider directory was reported missing. Confirm the OS account and recheck locally before considering recovery.';
+ return {state,directoryState,advice};
 }
 
 export const MAX_AI_CHECK_BYTES=1024;
@@ -164,12 +174,12 @@ type Check=ReturnType<typeof decodeProfileCheck>|null;
 export function recoveryHandoff(provider:unknown,status:Status,check:Check):readonly string[]|null{
  const choice=providerChoice(provider);
  // Guided workflow is restricted to loopback profiles.
- if(!choice?.local||status?.state!=='ABSENT'||check?.source!=='BACKUP'||check.state!=='LOCAL_VERIFIED')return null;
+ if(!choice?.local||status?.state!=='ABSENT'||status.directoryState!=='MISSING'||check?.source!=='BACKUP'||check.state!=='LOCAL_VERIFIED')return null;
  return [
-  'openveyra manage ai status '+choice.id+' --json',
+  'openveyra manage ai status '+choice.id+' --directory-state --json',
   profileReportCommand(choice.id,'BACKUP')!,
   profileRestoreCommand(choice.id)!,
-  'openveyra manage ai status '+choice.id+' --json',
+  'openveyra manage ai status '+choice.id+' --directory-state --json',
   profileReportCommand(choice.id,'ACTIVE')!
  ];
 }
@@ -183,7 +193,7 @@ export const recoveryReviewLabels={
 export function reviewRecovery(status:Status,check:Check):keyof typeof recoveryReviewLabels{
  const active=check?.source==='ACTIVE'&&check.state==='LOCAL_VERIFIED';
  if(status?.state==='BUSY_OR_INTERRUPTED'||status?.state==='INCOMPLETE')return 'PRESERVE';
- if(status?.state==='ABSENT')return active?'CONFLICT':'STILL_ABSENT';
+ if(status?.state==='ABSENT')return active?'CONFLICT':status.directoryState==='PRESENT'?'PRESERVE':'STILL_ABSENT';
  if(status?.state==='PRESENT_UNVERIFIED'&&active)return 'REPORTED';
  return 'MISSING';
 }

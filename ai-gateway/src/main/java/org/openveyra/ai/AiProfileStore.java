@@ -40,6 +40,42 @@ public final class AiProfileStore {
         return key ? State.PRESENT_UNVERIFIED : State.ABSENT;
     }
 
+    public enum DirectoryState { MISSING, PRESENT }
+    public record DirectoryStatus(State state, DirectoryState directoryState) {}
+
+    /** Redacted, best-effort metadata snapshot. Never an authorization or writer lock. */
+    public DirectoryStatus directoryStatus(String provider) throws IOException {
+        String id = ProviderCatalog.get(provider).id();
+        Path directory = root.resolve(id);
+        DirectoryState before = observeDirectory(directory);
+        State state = status(id);
+        DirectoryState after = observeDirectory(directory);
+        if (before != after || (after == DirectoryState.MISSING
+                && state != State.ABSENT && state != State.BUSY_OR_INTERRUPTED))
+            throw new SecurityException("Uncertain profile directory state");
+        return new DirectoryStatus(state, after);
+    }
+
+    private static DirectoryState observeDirectory(Path directory) throws IOException {
+        // Walk components so absence through a dangling link, non-directory or
+        // unreadable ancestor does not become a false wholly-missing report.
+        Path current = directory.getRoot();
+        for (Path component : directory) {
+            current = current.resolve(component);
+            java.nio.file.attribute.BasicFileAttributes metadata;
+            try {
+                metadata = Files.readAttributes(current, java.nio.file.attribute.BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+            } catch (java.nio.file.NoSuchFileException missing) {
+                return DirectoryState.MISSING;
+            }
+            if (!metadata.isDirectory() || metadata.isSymbolicLink()
+                    || !current.toRealPath().equals(current.toRealPath(LinkOption.NOFOLLOW_LINKS)))
+                throw new SecurityException("Physical profile directory required");
+        }
+        return DirectoryState.PRESENT;
+    }
+
     private boolean publicationPending(String provider) throws IOException {
         Path marker = root.resolve("." + provider + ".openveyra-publishing");
         if (Files.notExists(marker,LinkOption.NOFOLLOW_LINKS)) return false;
