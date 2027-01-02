@@ -189,7 +189,9 @@ public final class TelemetryAgent {
         // id is generated locally as a UUID. No application identifiers, hostnames or dumps.
         String operations = operationMetrics();
         String memory = memoryPoolMetrics();
-        int schemaVersion = memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4);
+        String hikari = HikariPoolPressure.sample();
+        int schemaVersion = (memory.isEmpty() ? (operations.isEmpty() ? 1 : 2) : (operations.isEmpty() ? 3 : 4))
+                + (hikari.isEmpty() ? 0 : 4);
         return "{\"schemaVersion\":" + schemaVersion + ",\"instanceId\":\"" + id +
                 "\",\"timestampEpochMs\":" + System.currentTimeMillis() +
                 ",\"uptimeMs\":" + runtime.getUptime() +
@@ -199,7 +201,7 @@ public final class TelemetryAgent {
                 ",\"liveThreads\":" + threads.getThreadCount() +
                 ",\"gcCollections\":" + gcCount +
                 ",\"gcCollectionTimeMs\":" + gcMillis +
-                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + "}";
+                ",\"processCpuTimeNs\":" + cpuNanos + memory + operations + hikari + "}";
     }
 
     // Explicit opt-in preserves the strict v1/v2 contract with older collectors.

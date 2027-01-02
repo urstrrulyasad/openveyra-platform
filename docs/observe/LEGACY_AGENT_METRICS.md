@@ -78,7 +78,7 @@ forwarding on redirect. No production trust material is used or committed.
 
 ## Automatic local HikariCP pressure gauges
 
-For Java 8/11 applications already using HikariCP and enabling its JMX
+For applications on Java 8/11 or 17+ already using HikariCP and enabling its JMX
 management beans (for example HikariCP `registerMbeans=true`), opt in with
 `-Dopenveyra.observe.pool.enabled=true` on the monitored JVM. No HikariCP
 library, remote JMX connector, additional endpoint, application hook or
@@ -96,7 +96,8 @@ omit the entire block. The original operation and memory flags and
 explicit MBean precedence are unchanged. When the gauges are present,
 schema versions 5/6/7/8 extend versions 1/2/3/4 respectively; disabled
 or unavailable gauges preserve the original schema. Use a collector
-that supports those versions.
+that supports those versions. The separate modern OTLP exporter keeps its
+existing allowlist and does not forward the pool gauges.
 
 Update the collector and Studio before enabling the option. Older collectors
 reject unknown schemas, including the entire sample. No input schema flags
