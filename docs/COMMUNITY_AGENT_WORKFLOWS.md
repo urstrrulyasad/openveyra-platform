@@ -2,7 +2,15 @@
 
 Open Studio, connect using the collector's read token, and open **Agents**.
 Select a monitored JVM. Add the desired agents in the order you want to run
-them; remove and re-add one to change its order. Choose **Run diagnostic workflow**.
+them; use the Earlier and Later buttons to reorder the plan. Choose
+**Run diagnostic workflow**.
+
+If a refresh no longer lists the selected JVM exactly once, Studio clears
+the selection and report without switching to a different JVM. Choose a
+current instance explicitly. If fleet telemetry or the agent catalog is
+unavailable, refresh before retrying. You can keep editing the draft or
+remove unavailable steps. A late response from an invalidated run cannot
+replace the report. Restoring the catalog does not automatically run a plan.
 
 You can create a reusable, named workflow from the allowed built-in agents.
 Enter a workflow name and choose **Export workflow** to save a small JSON

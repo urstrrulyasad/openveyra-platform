@@ -56,3 +56,19 @@ export function decodeSchedule(text:string):ScheduleTemplate{
  // Project through the export validator so both directions enforce the same limits.
  return JSON.parse(encodeSchedule(value.intervalMinutes,value.mode,value.steps,value.condition,value.followUp));
 }
+
+export interface AgentRow {id:string;name:string;execution:'telemetry'|'archive-required'}
+
+/** A broken catalog must not leave a previously runnable workflow enabled. */
+export function diagnosticCatalog(raw:unknown):AgentRow[]{
+ if(!Array.isArray(raw)||raw.length>128)throw Error('Invalid agent catalog');
+ const seen=new Set<string>();
+ return raw.map(row=>{
+  if(!row||typeof row!=='object'||typeof row.id!=='string'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(row.id)||
+     seen.has(row.id)||typeof row.name!=='string'||!row.name.trim()||row.name.length>128||
+     !(row.execution==='archive-required'||(row.execution==='telemetry'&&ids.has(row.id))))
+   throw Error('Unexpected diagnostic agent');
+  seen.add(row.id);
+  return {id:row.id,name:row.name,execution:row.execution};
+ });
+}
