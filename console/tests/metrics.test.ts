@@ -807,3 +807,31 @@ test('launcher integrity report distinguishes actual hash result from unresolved
  for(const bad of [body.replace('{','{"result":"MATCH",'),body.replace(':1',':1.0'),body+' '.repeat(MAX_JDK_INTEGRITY_BYTES),'{'])
   assert.throws(()=>decodeJdkIntegrity(bad));
 });
+
+import {decodeEvaluationComparison} from '../src/ai-evaluation.ts';
+function evaluationComparisonFixture(){
+ return {schemaVersion:1,kind:'openveyra-ai-evaluation-comparison',evidence:'DECLARED_ONLY',fallbackCause:'NOT_OBSERVED',
+  sameDeclaredProvider:true,sameDeclaredRuntime:false,sameDeclaredSettings:false,
+  left:{modelOrders:4,exactOrders:2,providerFallbacks:0,unavailable:1,untested:1,identicalModelPairs:2,doubleFallbackPairs:0,outcomes:[['EXACT','EXACT'],['OTHER_ORDER','OTHER_ORDER'],['UNAVAILABLE','UNTESTED']]},
+  right:{modelOrders:0,exactOrders:0,providerFallbacks:2,unavailable:0,untested:4,identicalModelPairs:0,doubleFallbackPairs:1,outcomes:[['FALLBACK','FALLBACK'],['UNTESTED','UNTESTED'],['UNTESTED','UNTESTED']]}};
+}
+test('evaluation review distinguishes scores and incomplete observations',()=>{
+ const data=decodeEvaluationComparison(JSON.stringify(evaluationComparisonFixture()));
+ assert.equal(data.left.exactOrders,2);assert.equal(data.left.identicalModelPairs,2);
+ assert.equal(data.right.providerFallbacks,2);assert.equal(data.right.untested,4);
+ assert.equal(data.sameDeclaredRuntime,false);
+ assert.deepEqual(data.left.outcomes[2],['UNAVAILABLE','UNTESTED']);
+});
+test('evaluation review rejects impossible summaries, unknown data and ambiguous encodings',()=>{
+ const source=evaluationComparisonFixture(),text=JSON.stringify(source);
+ for(const bad of [
+  text.replace('"schemaVersion":1','"schemaVersion":1.0'),text.replace('"modelOrders":4','"modelOrders":4e0'),
+  text.replace('"sameDeclaredProvider":true','"sameDeclaredProvider":false,"sameDeclaredProvider":true'),text.replace('"modelOrders":4','"modelOrders":4,"modelOrders":4'),
+  text.replace('"exactOrders":2','"exactOrders":3'),text.replace('"identicalModelPairs":2','"identicalModelPairs":0'),
+  text.replace('"identicalModelPairs":2','"identicalModelPairs":3'),text.replace('"doubleFallbackPairs":1','"doubleFallbackPairs":0'),
+  text.replace('"FALLBACK"','"UNSUPPORTED"'),text.replace('"DECLARED_ONLY"','"VERIFIED"'),
+  text.replace('"NOT_OBSERVED"','"UNSUPPORTED"'),text.replace('"sameDeclaredProvider":true','"sameDeclaredProvider":"true"'),
+  JSON.stringify({...source,raw:'private-secret'}),JSON.stringify({...source,left:{...source.left,outcomes:[['EXACT','EXACT']]}}),
+  text+' '.repeat(4096),text+'{}',text.replace('EXACT','\\u0045XACT')
+ ]) assert.throws(()=>decodeEvaluationComparison(bad),bad.slice(0,150));
+});

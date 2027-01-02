@@ -2,6 +2,8 @@ import {Component,computed,signal,OnDestroy} from '@angular/core';
 import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand,profileRestoreCommand} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
+import {decodeEvaluationComparison,MAX_AI_EVALUATION_BYTES,outcomeLabels} from './ai-evaluation';
+import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
 import type {AiTriageReport} from './local-ai';
@@ -11,7 +13,7 @@ import type {AiTriageReport} from './local-ai';
  template:`
  <section class="detail local-ai-review">
  <div class="section-head"><h2>Local AI review</h2><button type="button" class="secondary" (click)="clear()">Clear local AI selection</button></div>
- <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage, triage, profile status and check reports; it cannot launch a terminal, read profiles or contact a model.</p>
+ <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage, triage, evaluation comparison, profile status and check reports; it cannot launch a terminal, read profiles or contact a model.</p>
  <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks offline signal review and profile checks. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
  <h3>Local usage snapshot</h3>
  <p>Run <code>openveyra manage ai usage --json</code> in your terminal. Choose only its redacted UTF-8 JSON output, not a profile or ledger. The file stays in this tab and is cleared on disconnect.</p>
@@ -78,6 +80,40 @@ import type {AiTriageReport} from './local-ai';
  }
  <p class="warning">No runtime action, provider call or retry is authorized by this report.</p>
  } @else {<p class="muted">No valid triage report loaded.</p>}
+ <h3>Compare declared local AI evaluations</h3>
+ <p>Use the terminal to generate a template and compare two independently retained evaluation files. Review only the resulting comparison JSON here, not the template, individual receipts, model files or private settings.</p>
+ <div class="command-preview" role="region" aria-label="Evaluation comparison commands"><code>openveyra manage ai evaluation-template --json</code><br><code>openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --json</code></div>
+ <label for="ai-evaluation-file">Evaluation comparison JSON (up to 4 KiB)</label>
+ <input id="ai-evaluation-file" type="file" accept=".json,application/json" (change)="loadEvaluation($any($event.target))">
+ @if(evaluationMessage()){<p role="status">{{evaluationMessage()}}</p>}
+ @if(evaluation();as evaluation){
+ <div class="section-head"><h4>Declared evaluation comparison</h4><button type="button" class="secondary" (click)="clearEvaluation()">Clear evaluation comparison</button></div>
+ <p class="warning">Unauthenticated declaration only. This does not establish distinct real models, independent runs, ranking accuracy, policy compliance or model safety.</p>
+ <dl>
+ <div><dt>Declared provider</dt><dd>{{evaluation.sameDeclaredProvider?'Same':'Different'}}</dd></div>
+ <div><dt>Declared runtime</dt><dd>{{evaluation.sameDeclaredRuntime?'Same':'Different'}}</dd></div>
+ <div><dt>Declared settings</dt><dd>{{evaluation.sameDeclaredSettings?'Same':'Different'}}</dd></div>
+ </dl>
+ @if(!evaluation.sameDeclaredProvider||!evaluation.sameDeclaredRuntime||!evaluation.sameDeclaredSettings){
+ <p class="warning">Declared conditions differ. Do not attribute outcome differences to the models alone.</p>
+ }
+ @for(side of evaluationSides;track side){
+ <h5>{{side==='left'?'Left':'Right'}} · six declared run slots</h5>
+ <dl>
+ <div><dt>Valid model orders</dt><dd>{{evaluation[side].modelOrders}} / 6</dd></div>
+ <div><dt>Expected order matches</dt><dd>{{evaluation[side].exactOrders}} / 6</dd></div>
+ <div><dt>Provider fallbacks</dt><dd>{{evaluation[side].providerFallbacks}}</dd></div>
+ <div><dt>Unavailable receipts</dt><dd>{{evaluation[side].unavailable}}</dd></div>
+ <div><dt>Untested runs</dt><dd>{{evaluation[side].untested}}</dd></div>
+ <div><dt>Identical model pairs</dt><dd>{{evaluation[side].identicalModelPairs}} / 3</dd></div>
+ <div><dt>Double fallback pairs</dt><dd>{{evaluation[side].doubleFallbackPairs}} / 3</dd></div>
+ </dl>
+ <ol [attr.aria-label]="side+' scenario outcomes'">
+ @for(pair of evaluation[side].outcomes;track $index){<li>Scenario {{$index+1}}: Run 1 · {{evaluationLabels[pair[0]]}}; Run 2 · {{evaluationLabels[pair[1]]}}</li>}
+ </ol>
+ }
+ <p class="muted">Expected order matches compare fixed synthetic priorities, not ground truth. Identical model pairs can repeat an incorrect order. Fallbacks are not correct rankings and their causes are unknown: unsupported output, timeout and policy denial cannot be distinguished by this summary. Unavailable means no usable receipt; untested means no observation. Nothing runs automatically.</p>
+ } @else {<p class="muted">No valid evaluation comparison loaded.</p>}
  <h3>Check an encrypted local provider profile</h3>
  <label for="local-ai-provider">Local CLI profile provider</label>
  <select id="local-ai-provider" [value]="providerId()" (change)="choose($any($event.target).value)">
@@ -253,6 +289,26 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.request)this.usageMessage.set('Usage report refused. Choose the redacted JSON from the CLI usage command.');
   }
  }
- clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.clearTriage();this.selection.set([]);this.choose('');}
+ readonly evaluation=signal<EvaluationComparison|null>(null);
+ readonly evaluationMessage=signal('');
+ readonly evaluationSides=['left','right'] as const;
+ readonly evaluationLabels=outcomeLabels;
+ private evaluationRequest=0;
+ clearEvaluation(){this.evaluationRequest++;this.evaluation.set(null);this.evaluationMessage.set('');}
+ async loadEvaluation(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearEvaluation();const id=this.evaluationRequest;this.evaluationMessage.set('Reading evaluation comparison…');
+  try{
+   if(file.size>MAX_AI_EVALUATION_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.evaluationRequest)return;
+   if(bytes.byteLength>MAX_AI_EVALUATION_BYTES)throw Error('Too large');
+   this.evaluation.set(decodeEvaluationComparison(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)));
+   this.evaluationMessage.set('Local evaluation comparison loaded.');
+  }catch{
+   if(id===this.evaluationRequest)this.evaluationMessage.set('Evaluation comparison refused. Choose only the redacted compare-evaluations JSON.');
+  }
+ }
+ clear(){this.clearEvaluation();this.request++;this.usage.set(null);this.usageMessage.set('');this.clearTriage();this.selection.set([]);this.choose('');}
  ngOnDestroy(){this.clear();}
 }
