@@ -19,7 +19,14 @@ private /proc and synthetic /dev, no capabilities or inherited environment,
 and a bounded tmpfs. The seccomp layer denies socket creation, namespace
 creation, mount changes, ptrace, io_uring and other high-risk syscalls.
 Resource rlimits, a wall-clock deadline and bounded concurrent output capture
-apply. Filesystem inputs are checked for symlinks, hardlinks and special files.
+apply. The caller's retained output cap is separate from the fixed 8 MiB
+combined stdout/stderr drain budget. Output below the drain budget may be
+truncated at the retained cap; exceeding the drain budget refuses the entire
+operation and cancels the worker instead of spending the full deadline
+draining output. Timeout is reported as termination only after the local
+wrapper confirms exit. Unconfirmed termination or reader cleanup is a
+failure, not a successful advisory. The native die-with-parent boundary
+remains necessary for descendant containment. Filesystem inputs are checked for symlinks, hardlinks and special files.
 Agent outputs are untrusted data, not authority to execute further tools.
 
 The runner qualification checks host file denial, read-only inputs, network
