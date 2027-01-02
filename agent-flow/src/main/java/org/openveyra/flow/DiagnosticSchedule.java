@@ -89,14 +89,26 @@ public final class DiagnosticSchedule {
     public void replacePaused(String name, UUID expectedInstance, List<String> primary,
                               CommunityDiagnostics.Mode mode, Trigger trigger, List<String> followUp,
                               int interval) throws IOException {
+        editPaused(name, expectedInstance, old -> new Plan(name, old.instanceId(), primary, mode, trigger,
+                followUp, interval, true, now(), 0, Outcome.NEVER_RUN));
+    }
+
+    /** Explicit operator action after a JVM restart. Never infer the new target from telemetry. */
+    public void rebindPaused(String name, UUID expectedInstance, UUID replacement) throws IOException {
+        if (replacement == null || replacement.equals(expectedInstance))
+            throw new IllegalArgumentException("A different JVM instance is required");
+        editPaused(name, expectedInstance, old -> new Plan(name, replacement, old.primary(), old.mode(),
+                old.trigger(), old.followUp(), old.intervalMinutes(), true, now(), 0, Outcome.NEVER_RUN));
+    }
+
+    private void editPaused(String name, UUID expectedInstance, java.util.function.UnaryOperator<Plan> edit)
+            throws IOException {
         state.exclusive(session -> {
             var plans = read(session);
             Plan old = required(plans, name);
             if (!old.paused() || !old.instanceId().equals(expectedInstance))
                 throw new IllegalArgumentException("Expected paused schedule for this instance");
-            Plan next = new Plan(name, old.instanceId(), primary, mode, trigger, followUp, interval,
-                    true, now(), 0, Outcome.NEVER_RUN);
-            plans.put(name, next);
+            plans.put(name, edit.apply(old));
             write(session, plans);
             return null;
         });

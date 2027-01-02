@@ -40,6 +40,7 @@ final class LocalFlowCommand {
                 out.println("openveyra manage flow import-agent <name> <instance-uuid> <interval-min> <plan.json>  (initially paused)");
                 out.println("openveyra manage flow export <name> <new-schedule.json>");
                 out.println("openveyra manage flow pause|resume|remove <name>");
+                out.println("openveyra manage flow rebind <paused-name> <expected-old-uuid> <new-uuid>  (stays paused)");
                 out.println("openveyra manage flow tick|watch <loopback-port> (prompts for local collector read token)");
                 return 0;
             }
@@ -58,8 +59,7 @@ final class LocalFlowCommand {
                             plan.name(), plan.mode(), plan.steps().size(), plan.maxSteps());
                     out.println("Diagnostics: " + String.join(",", plan.steps()));
                     if (validate) return 0;
-                    UUID id = UUID.fromString(args[2]);
-                    if (!id.toString().equals(args[2])) throw new IllegalArgumentException();
+                    UUID id = instance(args[2]);
                     if (!run) {
                         schedule.importPaused(args[1], id, plan.steps(), plan.mode(),
                                 DiagnosticSchedule.Trigger.NEVER, List.of(), Integer.parseInt(args[3]));
@@ -88,8 +88,7 @@ final class LocalFlowCommand {
                 }
                 case "import", "replace" -> {
                     if (args.length != 4) throw new IllegalArgumentException();
-                    UUID id = UUID.fromString(args[2]);
-                    if (!id.toString().equals(args[2])) throw new IllegalArgumentException();
+                    UUID id = instance(args[2]);
                     ScheduleTemplate template = ScheduleTemplate.read(Path.of(args[3]));
                     if (args[0].equals("replace")) {
                         schedule.replacePaused(args[1], id, template.steps(), template.mode(),
@@ -102,13 +101,19 @@ final class LocalFlowCommand {
                 }
                 case "create" -> {
                     if (args.length != 6 && args.length != 8) throw new IllegalArgumentException();
-                    UUID id = UUID.fromString(args[2]);
-                    if (!id.toString().equals(args[2])) throw new IllegalArgumentException();
+                    UUID id = instance(args[2]);
                     var trigger = args.length == 6 ? DiagnosticSchedule.Trigger.NEVER : DiagnosticSchedule.Trigger.valueOf(args[6]);
                     if (args.length == 8 && trigger == DiagnosticSchedule.Trigger.NEVER) throw new IllegalArgumentException();
                     schedule.create(args[1], id, CommunityDiagnostics.parsePlan(args[5]), CommunityDiagnostics.parseMode(args[4]),
                             trigger, args.length == 6 ? List.of() : CommunityDiagnostics.parsePlan(args[7]), Integer.parseInt(args[3]));
                     out.println("Local read-only schedule created; no credentials saved and nothing executed.");
+                }
+                case "rebind" -> {
+                    if (args.length != 4) throw new IllegalArgumentException();
+                    UUID previous = instance(args[2]), next = instance(args[3]);
+                    schedule.rebindPaused(args[1], previous, next);
+                    out.printf("Changed %s from %s to %s. Still paused; verify the new JVM before explicit resume.%n",
+                            args[1], previous, next);
                 }
                 case "pause", "resume", "remove" -> {
                     if (args.length != 2) throw new IllegalArgumentException();
@@ -155,6 +160,12 @@ final class LocalFlowCommand {
         } finally {
             if (secret != null) Arrays.fill(secret, '\0');
         }
+    }
+
+    private static UUID instance(String value) {
+        UUID id = UUID.fromString(value);
+        if (!id.toString().equals(value)) throw new IllegalArgumentException();
+        return id;
     }
 
     private static void describe(PrintStream out, DiagnosticSchedule.Plan p) {

@@ -79,6 +79,7 @@ public final class DiagnosticScheduleSmoke {
             }));
             check(entered.await(5, TimeUnit.SECONDS), "Run not admitted");
             refused(PrivateStateFile.Busy.class, reopened::list);
+            refused(PrivateStateFile.Busy.class, () -> reopened.rebindPaused("nightly", id, UUID.randomUUID()));
             check(Files.readString(file).contains("RUNNING"), "Pre-execution claim not persisted");
             release.countDown();
             check(future.get(5, TimeUnit.SECONDS).orElseThrow().outcome() == DiagnosticSchedule.Outcome.COMPLETE, "Concurrent run failed");

@@ -149,3 +149,25 @@ original.json as edited.json. Replacement checks the binding and paused
 state under lock, resets the new configuration to NEVER_RUN and keeps it
 paused. A rejected edit leaves the stored plan intact. To restore the
 original configuration, replace again using original.json before resuming.
+
+### Keep a schedule after a JVM restart
+
+The telemetry agent generates a new instance UUID at startup. A schedule
+keeps its original binding, even if another JVM starts with the same name.
+Confirm the new JVM and its recent sample in Fleet. To move an existing
+schedule, first pause it and check the current target:
+
+    openveyra manage flow pause my-watch
+    openveyra manage flow list
+    openveyra manage flow rebind my-watch OLD_UUID NEW_UUID
+    openveyra manage flow list
+
+Use distinct, full lowercase UUIDs. Rebind checks the paused state and old
+UUID together under the watcher lock. It retains the interval, mode, steps
+and branch but clears the old target's run time and outcome. It makes no
+collector request, so it cannot verify that the new ID is online or belongs
+to the intended application. Review the new binding before running
+**openveyra manage flow resume my-watch**. Resume makes the plan immediately
+due. A running watcher can then pick it up; otherwise use tick or watch.
+To correct a mistake, keep the plan paused and repeat rebind using the
+currently stored ID as OLD_UUID. No template can change an existing binding.
