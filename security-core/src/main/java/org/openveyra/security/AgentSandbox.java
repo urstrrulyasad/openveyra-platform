@@ -158,6 +158,10 @@ public final class AgentSandbox {
     static final int MAX_DRAIN_BYTES = 8 * 1024 * 1024;
     private static final long POLL_MILLIS = 50;
 
+    @FunctionalInterface private interface Cleanup extends AutoCloseable {
+        @Override void close() throws IOException;
+    }
+
     /** Monitor an already confined process only; does not launch any executable. */
     static SandboxResult monitor(Process proc, Duration timeout, int maxOutputBytes, AuditLedger audit,
                                  String agentId) throws IOException, InterruptedException {
@@ -166,32 +170,35 @@ public final class AgentSandbox {
         reader.setDaemon(true);
         long started = System.nanoTime(), budget = timeout.toNanos();
         try {
-            proc.getOutputStream().close();
-            reader.start();
-            while (proc.isAlive() && !capture.exceeded && !capture.failed) {
-                long remaining = budget - (System.nanoTime() - started);
-                if (remaining <= 0) break;
-                proc.waitFor(Math.min(POLL_MILLIS, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining))),
-                        TimeUnit.MILLISECONDS);
+            boolean timedOut;
+            // Exactly one bounded cleanup for every exit (including a cancelled
+            // wait or failed pipe). Suppress cleanup failures onto the original
+            // exception rather than masking why monitoring failed.
+            try (Cleanup cleanup = () -> cleanup(proc, reader, audit, agentId)) {
+                proc.getOutputStream().close();
+                reader.start();
+                while (proc.isAlive() && !capture.exceeded && !capture.failed) {
+                    long remaining = budget - (System.nanoTime() - started);
+                    if (remaining <= 0) break;
+                    proc.waitFor(Math.min(POLL_MILLIS, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining))),
+                            TimeUnit.MILLISECONDS);
+                }
+                requireCapturedOutput(capture, audit, agentId);
+                timedOut = proc.isAlive();
             }
-            if (capture.exceeded || capture.failed) {
-                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY",
-                        capture.exceeded ? "worker output drain budget exceeded" : "output capture failed");
-                throw new SecurityException("Sandbox output capture refused");
-            }
-            if (proc.isAlive()) {
-                terminateConfirmed(proc);
-                reader.join(2000);
-                if (reader.isAlive()) throw new IOException("Sandbox output reader did not stop");
+            // A cancellation during bounded cleanup must not produce a result,
+            // even if the process has since terminated successfully.
+            if (Thread.currentThread().isInterrupted())
+                throw new InterruptedException("Sandbox monitoring interrupted");
+            if (timedOut) {
+                // A forced stop can close the pipe while it is being drained.
+                // No partial output is returned for timeout, but a drain budget
+                // violation is still a refusal even during termination.
+                if (capture.exceeded) requireCapturedOutput(capture, audit, agentId);
                 audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "TERMINATED", "timeout");
                 return new SandboxResult(-1, "", true, false);
             }
-            reader.join(2000);
-            if (reader.isAlive() || capture.failed || capture.exceeded) {
-                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY",
-                        capture.exceeded ? "worker output drain budget exceeded" : "output capture incomplete");
-                throw new SecurityException("Sandbox output capture failed");
-            }
+            requireCapturedOutput(capture, audit, agentId);
             int exit = proc.exitValue();
             // A nonzero exit never creates a successful authorization audit.
             audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", exit == 0 ? "COMPLETE" : "FAILED", "exit=" + exit);
@@ -200,31 +207,76 @@ public final class AgentSandbox {
             audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "worker lifecycle not confirmed");
             throw unconfirmed;
         } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
             audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "interrupted");
             throw interrupted;
-        } finally {
-            // The packaged Linux boundary uses die-with-parent. Never claim the
-            // wrapper stopped until the local process confirms exit. Avoid a
-            // potentially blocking close on a stream still owned by the reader.
-            try {
-                if (proc.isAlive()) terminateConfirmed(proc);
-                if (reader.isAlive()) {
-                    reader.join(2000);
-                    if (reader.isAlive()) throw new IOException("Sandbox output reader did not stop");
-                } else if (reader.getState() == Thread.State.NEW) {
-                    proc.getInputStream().close();
-                }
-            } catch (IOException | InterruptedException unconfirmed) {
-                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "worker cleanup not confirmed");
-                throw unconfirmed;
-            }
         }
     }
 
-    private static void terminateConfirmed(Process proc) throws IOException, InterruptedException {
-        proc.destroyForcibly();
-        if (!proc.waitFor(5, TimeUnit.SECONDS) || proc.isAlive())
-            throw new IOException("Sandbox termination not confirmed");
+    private static void requireCapturedOutput(OutputCapture capture, AuditLedger audit, String agentId) {
+        if (capture.exceeded || capture.failed) {
+            audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY",
+                    capture.exceeded ? "worker output drain budget exceeded" : "output capture failed");
+            throw new SecurityException("Sandbox output capture refused");
+        }
+    }
+
+    private static void cleanup(Process proc, Thread reader, AuditLedger audit, String agentId) throws IOException {
+        // The packaged Linux boundary uses die-with-parent. Never claim the
+        // wrapper stopped until confirmed locally. Repeated interrupts cannot
+        // skip the monotonic termination and drain deadlines. Restore the flag
+        // on all exits so the caller still observes cancellation.
+        boolean interrupted = Thread.interrupted();
+        IOException failure = null;
+        try {
+            if (proc.isAlive()) {
+                long started = System.nanoTime(), budget = TimeUnit.SECONDS.toNanos(5);
+                try {
+                    proc.destroyForcibly();
+                    while (proc.isAlive()) {
+                        long remaining = budget - (System.nanoTime() - started);
+                        if (remaining <= 0) throw new IOException("Sandbox termination not confirmed");
+                        try {
+                            if (!proc.waitFor(remaining, TimeUnit.NANOSECONDS) || proc.isAlive())
+                                throw new IOException("Sandbox termination not confirmed");
+                        } catch (InterruptedException cancelledAgain) {
+                            interrupted = true;
+                        }
+                    }
+                } catch (IOException unconfirmed) {
+                    failure = unconfirmed;
+                } catch (RuntimeException unconfirmed) {
+                    // Do not propagate process-specific paths or details.
+                    failure = new IOException("Sandbox termination not confirmed");
+                }
+            }
+            try {
+                if (reader.isAlive()) {
+                    long started = System.nanoTime(), budget = TimeUnit.SECONDS.toNanos(2);
+                    while (reader.isAlive()) {
+                        long remaining = budget - (System.nanoTime() - started);
+                        if (remaining <= 0) throw new IOException("Sandbox output reader did not stop");
+                        try {
+                            TimeUnit.NANOSECONDS.timedJoin(reader, remaining);
+                        } catch (InterruptedException cancelledAgain) {
+                            interrupted = true;
+                        }
+                    }
+                } else if (reader.getState() == Thread.State.NEW) {
+                    // Do not close a stream still owned by the reader thread.
+                    proc.getInputStream().close();
+                }
+            } catch (IOException unconfirmed) {
+                if (failure == null) failure = unconfirmed;
+                else failure.addSuppressed(unconfirmed);
+            }
+            if (failure != null) {
+                audit.append(System.currentTimeMillis(), agentId, "SANDBOX_EXEC", "DENY", "worker cleanup not confirmed");
+                throw failure;
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     private static final class OutputCapture implements Runnable {
@@ -251,7 +303,7 @@ public final class AgentSandbox {
                     if (keep > 0) output.write(buf, 0, keep);
                     if (keep < n) truncated = true;
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 failed = true;
             }
         }
