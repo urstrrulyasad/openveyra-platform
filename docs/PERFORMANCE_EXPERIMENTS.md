@@ -23,7 +23,25 @@ of the exact previous/candidate configuration and measurements. The worksheet
 does not collect benchmarks or send values to a collector. Leaving the tab
 clears the draft. Keep downloaded files private; do not enter secrets.
 
-    openveyra optimize --compare experiment.json --json
+A saved experiment can also be reopened under **Reopen a saved experiment**
+for editing. Select its local JSON, then explicitly choose **Replace worksheet
+with imported experiment**. File selection alone does not discard current
+measurements; cancel or reject the import to keep the existing draft. Files
+with unexpected fields, duplicate keys, invalid measurements or invalid UTF-8
+are refused.
+
+    openveyra optimize --compare experiment.json --json > tuning-review.json
+
+The optional **Offline CLI tuning review** section accepts the bounded
+`openveyra.tuning-review.v1` result (2 KiB maximum). It displays the reported
+outcome, reasons, paired-run counts, activation guidance and rollback advice.
+The report stays separate from the worksheet: it has no experiment identity,
+is not authenticated and does not prove that the displayed draft produced it.
+Neither import uploads any data, runs commands or authorizes deployment.
+Leaving Performance or disconnecting clears both imports; downloaded files
+remain on your device. Use your installed version-specific launcher
+(e.g. `openveyra-21` on Debian).
+
 
 Without Studio, copy the [synthetic example](../console/tests/fixtures/tuning.json)
 and replace all measurements. The format is openveyra.tuning.v1. The local

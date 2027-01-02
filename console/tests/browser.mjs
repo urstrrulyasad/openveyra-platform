@@ -166,6 +166,46 @@ try{
  assert(await exportTuning.isDisabled());
  await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1000');
  await tune.getByText(/All worksheet fields satisfy/).waitFor();
+ // Reopen a prior worksheet only after explicit confirmation, never discard a draft on file selection.
+ const tuneFile=tune.getByLabel('Experiment JSON (up to 64 KiB)',{exact:true});
+ const replaceTune=tune.getByRole('button',{name:'Replace worksheet with imported experiment'});
+ const loadTune=(body=JSON.stringify(tuneFixture))=>tuneFile.setInputFiles({name:'experiment.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await tune.getByLabel('Workload label').fill('unsaved-work');
+ await loadTune();await replaceTune.waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'unsaved-work');
+ await tune.getByRole('button',{name:'Cancel experiment import'}).click();await replaceTune.waitFor({state:'detached'});
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'unsaved-work');
+ for(const bad of [JSON.stringify({...tuneFixture,token:'secret'}),Buffer.alloc(65537,32),Buffer.from([0xff,0xfe,0x41])]){
+  await loadTune(bad);await tune.getByText('Experiment refused. Your worksheet is unchanged.',{exact:true}).waitFor();
+  assert.equal(await tune.getByLabel('Workload label').inputValue(),'unsaved-work');assert.equal(await replaceTune.count(),0);
+ }
+ // A late read must not override a newer import.
+ await tuneFile.evaluate(async(input,body)=>{
+  const file=new File([body],'old.json');const bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },JSON.stringify({...tuneFixture,workload:'old-result'}));
+ await tune.getByText('Reading local experiment...',{exact:true}).waitFor();
+ await loadTune();await tune.getByText(/Ready to reopen orders/).waitFor();
+ await tuneFile.evaluate(async input=>{input.finishRead();delete input.finishRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await tune.getByText(/Ready to reopen orders/).waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'unsaved-work');
+ await replaceTune.click();
+ // Angular renders the new input value on the same update as this confirmation.
+ await tune.getByText('Imported experiment reopened for editing.',{exact:true}).waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'orders');
+ await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1001');
+ await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).fill('1000');
+ const reviewFile=tune.getByLabel('Tuning review JSON (up to 2 KiB)',{exact:true});
+ const reviewFixture=JSON.parse(await readFile(resolve('tests/fixtures/tuning-review.json'),'utf8'));
+ const loadTuneReview=(body=JSON.stringify(reviewFixture))=>reviewFile.setInputFiles({name:'tuning-review.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ await loadTuneReview();await tune.getByRole('heading',{name:'Independent review required'}).waitFor();
+ assert.equal(await tune.getByLabel('Workload label').inputValue(),'orders');
+ assert.equal(await tune.getByText('Throughput wins',{exact:true}).locator('..').locator('dd').textContent(),'3');
+ await loadTuneReview(JSON.stringify({...reviewFixture,approved:true}));
+ await tune.getByText(/Review refused/).waitFor();assert.equal(await tune.getByRole('heading',{name:'Independent review required'}).count(),0);
+ await loadTuneReview();await tune.getByRole('heading',{name:'Independent review required'}).waitFor();
  const tuningDownload=page.waitForEvent('download');
  await exportTuning.click();
  assert.deepEqual(JSON.parse(await readFile(await (await tuningDownload).path(),'utf8')),tuneFixture);
@@ -180,6 +220,8 @@ try{
  await tune.getByLabel('Workload label').waitFor();
  assert.equal(await tune.getByLabel('Workload label').inputValue(),'');
  assert(await tune.getByLabel('Pair 1 baseline Requests/sec',{exact:true}).inputValue()==='');
+ assert.equal(await replaceTune.count(),0);
+ assert.equal(await tune.getByRole('heading',{name:'Independent review required'}).count(),0);
  page.off('request',tuneCheck);
  assert(tuneRequests.every(([method,url,body])=>method==='GET'&&!url.includes('orders')&&!body),'worksheet data must stay local');
  await page.getByRole('tab',{name:'Policy review'}).click();
@@ -638,6 +680,8 @@ try{
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Hikari gauges mobile overflow');
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await tune.getByLabel('Workload label').fill('transient-draft');
+ await loadTune();await replaceTune.waitFor();
+ await loadTuneReview();await tune.getByRole('heading',{name:'Independent review required'}).waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await tune.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -645,6 +689,8 @@ try{
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await tune.getByLabel('Workload label').waitFor();
  assert.equal(await tune.getByLabel('Workload label').inputValue(),'');
+ assert.equal(await replaceTune.count(),0);
+ assert.equal(await tune.getByRole('heading',{name:'Independent review required'}).count(),0);
  await page.getByRole('tab',{name:/^AI Providers/}).click();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
  await profilePicker.selectOption('ollama');

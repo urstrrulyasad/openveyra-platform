@@ -55,3 +55,39 @@ export function encodeExperiment(draft:ExperimentDraft):string{
  // A fixed projection. No draft metadata, identifiers, arbitrary code or commands are exported.
  return JSON.stringify(experiment,null,2)+'\n';
 }
+
+export const MAX_EXPERIMENT_BYTES=64*1024;
+const experimentKeys=['format','change','workload','jdk','memoryBudgetMiB','maxP99Micros','maxErrorPpm','baseline','candidate'];
+function exactKeys(value:unknown,keys:readonly string[]):value is Record<string,unknown>{
+ return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+}
+
+/** Project a bounded exported experiment back to a fresh editable draft. */
+export function decodeExperiment(text:string):ExperimentDraft {
+ // No values in this schema can contain colons or escapes. Count fields before
+ // JSON.parse merges duplicates; require the CLI's unsigned decimal tokens.
+ if(new TextEncoder().encode(text).length>MAX_EXPERIMENT_BYTES||text.includes('\\'))throw Error('Invalid experiment');
+ const data=JSON.parse(text);
+ if(!exactKeys(data,experimentKeys)||data['format']!=='openveyra.tuning.v1'||typeof data['workload']!=='string'||
+    typeof data['change']!=='string'||typeof data['jdk']!=='number'||
+    !Array.isArray(data['baseline'])||!Array.isArray(data['candidate']))throw Error('Invalid experiment');
+ const {baseline,candidate}=data;
+ if(baseline.length!==candidate.length||baseline.length<MIN_PAIRS||baseline.length>MAX_PAIRS||
+    text.split(':').length!==experimentKeys.length+2*fields.length*baseline.length+1||
+    text.match(/:\s*(?:0|[1-9][0-9]{0,9})\s*(?=[,}])/g)?.length!==4+2*fields.length*baseline.length)throw Error('Invalid experiment');
+ const numberText=(value:unknown)=>{
+  if(typeof value!=='number'||!Number.isSafeInteger(value))throw Error('Invalid measurement');
+  return String(value);
+ };
+ const read=(row:unknown):MeasurementDraft=>{
+  if(!exactKeys(row,fields))throw Error('Invalid measurement');
+  const measurement={} as MeasurementDraft;
+  for(const field of fields)measurement[field]=numberText(row[field]);
+  return measurement;
+ };
+ const draft:ExperimentDraft={workload:data['workload'],change:data['change'],jdk:data['jdk'],
+  memoryBudgetMiB:numberText(data['memoryBudgetMiB']),maxP99Micros:numberText(data['maxP99Micros']),maxErrorPpm:numberText(data['maxErrorPpm']),
+  pairs:baseline.map((row,i)=>({baseline:read(row),candidate:read(candidate[i])}))};
+ encodeExperiment(draft); // Shared JDK, label, pair and measurement bounds.
+ return draft;
+}

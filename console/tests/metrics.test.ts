@@ -531,3 +531,51 @@ test('refuse ambiguous or malformed catalogs and unknown telemetry handlers',()=
  for(const bad of [null,[null],[agent,agent],[{...agent,id:'other'}],[{...agent,name:''}],
     [{...archive,execution:'telemetry'}],[{...agent,execution:'unknown'}]])assert.throws(()=>diagnosticCatalog(bad));
 });
+
+import {decodeExperiment,MAX_EXPERIMENT_BYTES} from '../src/tuning.ts';
+import {decodeTuningReview,MAX_TUNING_REVIEW_BYTES,rollbackText} from '../src/tuning-review.ts';
+test('reopen exported tuning experiments exactly; every pair becomes an editable independent draft',()=>{
+ const original=JSON.parse(readFileSync(new URL('./fixtures/tuning.json',import.meta.url),'utf8'));
+ const imported=decodeExperiment(JSON.stringify(original));
+ assert.deepEqual(JSON.parse(encodeExperiment(imported)),original);
+ imported.pairs[0].baseline.throughput='1050';
+ assert.equal(JSON.parse(encodeExperiment(imported)).baseline[0].throughput,1050);
+ assert.equal(original.baseline[0].throughput,1000);
+ assert.equal(imported.pairs[1].baseline.throughput,'1010');
+ const maximum={...original,baseline:Array(20).fill(original.baseline[0]),candidate:Array(20).fill(original.candidate[0])};
+ assert.equal(decodeExperiment(JSON.stringify(maximum)).pairs.length,20);
+});
+test('reopen refuses duplicate, unknown, malformed, extended and noncanonical experiment data',()=>{
+ const original=JSON.parse(readFileSync(new URL('./fixtures/tuning.json',import.meta.url),'utf8'));
+ const valid=JSON.stringify(original);
+ for(const value of [{...original,jdk:8,change:'UNIFIED_LOGGING'},{...original,workload:'foo/bar'},{...original,jdk:'21'},
+  {...original,baseline:original.baseline.slice(1)},{...original,baseline:[...original.baseline.slice(0,2),{...original.baseline[0],secret:'x'}]},
+  {...original,baseline:[...original.baseline.slice(0,2),{...original.baseline[0],errorPpm:-1}]},
+  {...original,candidate:[...original.candidate.slice(0,2),{...original.candidate[0],rssMiB:16777217}]},
+  {...original,baseline:Array(21).fill(original.baseline[0]),candidate:Array(21).fill(original.candidate[0])},{...original,token:'secret'}])
+  assert.throws(()=>decodeExperiment(JSON.stringify(value)));
+ for(const text of [' '+valid+' '.repeat(MAX_EXPERIMENT_BYTES),valid.replace('"jdk":21','"jdk":21,"jdk":21'),
+  valid.replace('"throughput":1000','"throughput":999,"throughput":1000'),valid.replace('"jdk":21','"jdk":2.1e1'),
+  valid.replace('"errorPpm":0','"errorPpm":-0'),valid.replace('"throughput":1000','"throughput":1000.00000000000001'),
+  valid.replace('"workload":"orders"','"workload":"ord\\u0065rs"')])assert.throws(()=>decodeExperiment(text));
+});
+test('CLI tuning review distinguishes advisory outcomes; rejects inconsistent and authority-bearing reports',()=>{
+ const input=readFileSync(new URL('./fixtures/tuning-review.json',import.meta.url),'utf8'),original=JSON.parse(input);
+ assert.equal(decodeTuningReview(input).decision,'REVIEW_REQUIRED');
+ for(const [decision,reasons] of [
+  ['ROLLBACK_RECOMMENDED',['THROUGHPUT_REGRESSION','MEMORY_BUDGET']],
+  ['INCONCLUSIVE_BASELINE',['BASELINE_OUTSIDE_BUDGET']],
+  ['NO_CLEAR_GAIN',['INSUFFICIENT_REPEATABLE_GAIN']]
+ ])assert.equal(decodeTuningReview(JSON.stringify({...original,decision,reasons,throughputWins:1})).decision,decision);
+ assert.equal(decodeTuningReview(JSON.stringify({...original,change:'UNIFIED_LOGGING',activation:'DYNAMIC_IF_SUPPORTED'})).activation,'DYNAMIC_IF_SUPPORTED');
+ for(const invalid of [{...original,approved:true},{...original,autoMutation:true},{...original,pairs:2},{...original,latencyWins:4},
+  {...original,reasons:['REPEATED_GAIN','REPEATED_GAIN']},{...original,decision:['REVIEW_REQUIRED']},
+  {...original,throughputWins:1},{...original,decision:'NO_CLEAR_GAIN',reasons:['INSUFFICIENT_REPEATABLE_GAIN']},
+  {...original,decision:'ROLLBACK_RECOMMENDED',reasons:['THROUGHPUT_REGRESSION']},
+  {...original,change:'UNIFIED_LOGGING',jdk:8,activation:'DYNAMIC_IF_SUPPORTED'},
+  {...original,activation:'DYNAMIC_IF_SUPPORTED'},{...original,rollback:'Apply settings'},{...original,secret:'token'}])
+  assert.throws(()=>decodeTuningReview(JSON.stringify(invalid)));
+ assert.equal(original.rollback,rollbackText);
+ for(const invalid of [input+' '.repeat(MAX_TUNING_REVIEW_BYTES),input.replace('"pairs":3','"pairs":3,"pairs":3'),input.replace('"pairs":3','"pairs":3e0')])
+  assert.throws(()=>decodeTuningReview(invalid));
+});
