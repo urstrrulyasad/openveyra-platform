@@ -95,7 +95,9 @@ at C:\ProgramData\Package Cache\{BundleId}. A redirected or writable cache
 is not supported. WiX [registers the cached engine](https://github.com/wixtoolset/wix/blob/v5.0.2/src/burn/engine/registration.cpp),
 so its bytes must match the retained **engine** digest, not the full EXE
 digest. Retain the exact final [detached engine](https://docs.firegiant.com/wix/tools/signing/).
-The signed state and both manifests are checked again after the probe.
+All six retained artifacts and the protected state are checked again after
+the probe; both originally parsed signed manifests are revalidated against
+the inventory payloads. The manifest text is not reopened.
 
 Exit 0 and installedBundleMatched=true are a read-only snapshot, not proof
 of every installed file, Authenticode trust or safe activation. On refusal
@@ -115,7 +117,11 @@ Keep the verified original pair, its independently provisioned public key,
 and the protected maintenance tree unchanged throughout. Use the same
 external trusted CLI, elevated account and JDK major as above. Stop writers
 and exclude competing maintenance. The store lock serializes cooperating
-state commands, not Windows Installer or other administrators.
+state commands, not Windows Installer or other administrators. After each
+installed-state probe, all six retained artifact digests are checked again
+before reporting an eligible action or changing the journal or floor. A
+changed chain is refused, retaining any existing journal. This boundary
+check is not a filesystem lock; keep the evidence immutable throughout.
 
 1. Before the planned change, record the exact installed original:
 

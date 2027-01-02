@@ -342,6 +342,56 @@ class BundleEvidenceTest {
         assertTrue(store.recoveryRequired());
     }
 
+    @Test void refuseRetainedChainChangesAfterInstalledProbeAtEveryBoundary() throws Exception {
+        original = Files.move(original,root.resolve("previous"));
+        replacement = Files.move(replacement,root.resolve("candidate"));
+        Path marker = root.resolve(".state.pending");
+        // A separately maintained sibling floor must not be touched.
+        var sibling = PersistentAntiRollbackStore.initialize(root.resolve("state17"),7);
+        var siblingBefore = sibling.snapshot();
+        for (Path directory : List.of(original,replacement)) {
+            for (String name : List.of("bundle.exe","engine.exe","embedded.msi")) {
+                Path file = directory.resolve(name);
+                byte[] retained = Files.readAllBytes(file);
+                assertThrows(SecurityException.class, () -> installed((pair,candidate) ->
+                        Files.writeString(file,"changed during installed query")));
+                Files.write(file,retained);
+                assertThrows(SecurityException.class, () -> reconcile(PREPARE,(pair,candidate) ->
+                        Files.writeString(file,"changed during prepare")));
+                assertFalse(Files.exists(marker));
+                Files.write(file,retained);
+
+                reconcile(PREPARE,installedVersion(1));
+                byte[] pending = Files.readAllBytes(marker);
+                assertThrows(SecurityException.class, () -> inspect(pair -> {
+                    Files.writeString(file,"changed during inspection");
+                    return CONFIRM_CANDIDATE;
+                }));
+                Files.write(file,retained);
+                for (BundleStep action : List.of(CONFIRM_CANDIDATE,CONFIRM_PREVIOUS)) {
+                    assertThrows(SecurityException.class, () -> reconcile(action,(pair,candidate) ->
+                            Files.writeString(file,"changed during confirmation")));
+                    Files.write(file,retained);
+                    assertArrayEquals(pending,Files.readAllBytes(marker));
+                    assertEquals(1,store.currentSequence());
+                }
+                reconcile(CONFIRM_PREVIOUS,installedVersion(1));
+                assertFalse(Files.exists(marker));
+                assertEquals(siblingBefore,sibling.snapshot());
+                assertFalse(sibling.recoveryRequired());
+            }
+        }
+        reconcile(PREPARE,installedVersion(1));
+        byte[] pending = Files.readAllBytes(marker);
+        reconcile(CONFIRM_CANDIDATE,installedVersion(2));
+        FileVaultStore.restrictOwnerOnly(Files.write(marker,pending));
+        assertThrows(SecurityException.class, () -> reconcile(CONFIRM_CANDIDATE,(pair,candidate) ->
+                Files.writeString(replacement.resolve("bundle.exe"),"changed during committed cleanup")));
+        assertEquals(2,store.currentSequence());
+        assertArrayEquals(pending,Files.readAllBytes(marker));
+        assertEquals(siblingBefore,sibling.snapshot());
+    }
+
     @Test void noImplicitMaintenanceOrCallerPaths() {
         var bytes = new ByteArrayOutputStream();
         var out = new PrintStream(bytes);
