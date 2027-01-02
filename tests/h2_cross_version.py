@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import secrets
 import select
 import shutil
@@ -93,7 +94,7 @@ def recover(jar, work, action, *args, reject=False):
     try:
         pending = b""
         deadline = time.monotonic() + 45
-        while child.poll() is None:
+        while True:  # Drain final output even if the child exits before the next read.
             check(time.monotonic() < deadline, "maintenance prompt timed out")
             if not select.select([master], [], [], .25)[0]:
                 continue
@@ -111,6 +112,9 @@ def recover(jar, work, action, *args, reject=False):
                 os.write(master, b"\n")
                 pending = b""
         check(child.wait(timeout=5) == (2 if reject else 0), "unexpected recovery result: " + action)
+        if action == "h2-backup" and not reject:
+            match = re.search(rb"(?m)^Snapshot ID: ([a-f0-9]{64})\r?$", pending)
+            return match[1].decode("ascii") if match else None
     finally:
         os.close(master)
         if child.poll() is None:
@@ -165,6 +169,14 @@ def main(old, new):
         with collector(new, work, database) as (port, _):
             expect(port, original, fresh)
         print("PASS: migrated data and committed writes after forced JVM termination", flush=True)
+        current = work / "current-snapshot"
+        selected = recover(new, work, "h2-backup", database, current)
+        check(selected is not None, "missing snapshot ID from current application")
+        recover(new, work, "h2-verify", current, "--snapshot-id", selected)
+        wrong = work / "wrong-version"
+        recover(new, work, "h2-restore", backup, wrong, "openveyra", "--snapshot-id", selected, reject=True)
+        check(not wrong.exists(), "another valid snapshot was published instead")
+        print("PASS: current ID selected its own snapshot and refused the valid RC2 backup", flush=True)
         restored = work / "rollback"
         recover(new, work, "h2-restore", backup, restored, "openveyra")
         with collector(old, work, restored / "openveyra") as (port, _):

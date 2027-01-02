@@ -90,6 +90,90 @@ class LocalH2RecoveryCommandTest {
         try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep),contents.toList()); }
     }
 
+    @Test void pinsExactSelectedSnapshotAcrossEveryRecoveryAction() throws Exception {
+        Path base = temp.resolve("database");
+        var ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:file:" + base + ";AUTO_SERVER=FALSE");
+        ds.setUser("maintenance");
+        ds.setPassword("test-only-db-password");
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").load().migrate();
+        var store = new JdbcFleetStore(new JdbcTemplate(ds), false, 60000L, 10, 10, 100);
+        Path key = temp.resolve("keys/master.key");
+        Path first = temp.resolve("first"), second = temp.resolve("second");
+        Path scratch = Files.createDirectory(temp.resolve("scratch"));
+        Path keep = Files.writeString(scratch.resolve("keep"), "retained");
+        String pass = "test-only-recovery-passphrase", dbPass = "test-only-db-password";
+        var output = new ByteArrayOutputStream();
+        var out = new PrintStream(output);
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-backup",base.toString(),first.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,pass,dbPass), out, out), output.toString());
+        String firstId = printedSnapshotId(output);
+        // Change the database contents before creating another valid backup using exactly the same key.
+        long now = System.currentTimeMillis();
+        String id = UUID.randomUUID().toString();
+        String sample = "{\"schemaVersion\":1,\"instanceId\":\"" + id + "\",\"timestampEpochMs\":" + now
+                + ",\"uptimeMs\":1000,\"heapUsedBytes\":100,\"heapCommittedBytes\":200,\"heapMaxBytes\":400,"
+                + "\"liveThreads\":5,\"gcCollections\":1,\"gcCollectionTimeMs\":10,\"processCpuTimeNs\":1000}";
+        assertTrue(store.save("alpha", Collector.parse(sample, now)));
+        output.reset();
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-backup",base.toString(),second.toString(),
+                "--db-user","maintenance"}, key, inputs(pass,dbPass), out, out), output.toString());
+        String secondId = printedSnapshotId(output);
+        assertNotEquals(firstId, secondId);
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-verify",first.toString(),"--snapshot-id",firstId},
+                key, inputs(pass), out, out));
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-verify",second.toString(),"--snapshot-id",secondId},
+                key, inputs(pass), out, out));
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-verify",second.toString()}, key, inputs(pass), out, out));
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-verify",second.toString(),"--snapshot-id",firstId},
+                key, inputs(pass), out, out));
+        assertEquals(2, LocalH2RecoveryCommand.run(new String[]{"h2-check",second.toString(),scratch.toString(),
+                "--snapshot-id",firstId,"--db-user","maintenance"}, key, inputs(pass,dbPass), out, out));
+        try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep), contents.toList()); }
+        for (String action : java.util.List.of("h2-restore", "h2-upgrade-copy")) {
+            Path refused = temp.resolve(action + "-refused");
+            assertEquals(2, LocalH2RecoveryCommand.run(new String[]{action,second.toString(),refused.toString(),"openveyra",
+                    "--db-user","maintenance","--snapshot-id",firstId}, key, inputs(pass,dbPass), out, out));
+            assertFalse(Files.exists(refused), "Wrong selected snapshot must not publish a database");
+            Path accepted = temp.resolve(action + "-accepted");
+            assertEquals(0, LocalH2RecoveryCommand.run(new String[]{action,second.toString(),accepted.toString(),"openveyra",
+                    "--snapshot-id",secondId,"--db-user","maintenance"},key,inputs(pass,dbPass),out,out),output.toString());
+            var recoveredDs = new JdbcDataSource();
+            recoveredDs.setURL("jdbc:h2:file:" + accepted.resolve("openveyra") + ";IFEXISTS=TRUE");
+            recoveredDs.setUser("maintenance"); recoveredDs.setPassword(dbPass);
+            assertTrue(new JdbcFleetStore(new JdbcTemplate(recoveredDs),false,60000L,10,10,100).snapshot("alpha").contains(id));
+        }
+        assertEquals(0, LocalH2RecoveryCommand.run(new String[]{"h2-check",first.toString(),scratch.toString(),
+                "--db-user","maintenance","--snapshot-id",firstId},key,inputs(pass,dbPass),out,out),output.toString());
+        try (var contents = Files.list(scratch)) { assertEquals(java.util.List.of(keep), contents.toList()); }
+        assertEquals("retained", Files.readString(keep));
+    }
+
+    private static String printedSnapshotId(ByteArrayOutputStream out) {
+        var matcher = java.util.regex.Pattern.compile("(?m)^Snapshot ID: ([0-9a-f]{64})$").matcher(out.toString());
+        assertTrue(matcher.find(), "Missing independently returned snapshot ID");
+        return matcher.group(1);
+    }
+
+    @Test void rejectsInvalidOrDuplicateSnapshotSelectionBeforePrompting() {
+        var out = new PrintStream(new ByteArrayOutputStream());
+        Path key = temp.resolve("keys/master.key");
+        String snap = temp.resolve("snapshot").toString(), dst = temp.resolve("destination").toString();
+        String id = "a".repeat(64);
+        LocalH2RecoveryCommand.SecretPrompt noPrompt = label -> { fail("Invalid arguments must not prompt"); return null; };
+        for (String[] args : java.util.List.of(
+                new String[]{"h2-verify",snap,"--snapshot-id"},
+                new String[]{"h2-verify",snap,"--snapshot-id","A".repeat(64)},
+                new String[]{"h2-verify",snap,"--snapshot-id","1234"},
+                new String[]{"h2-verify",snap,"--snapshot-id",id,"--snapshot-id",id},
+                new String[]{"h2-verify",snap,"--db-user","sa"},
+                new String[]{"h2-backup",snap,dst,"--snapshot-id",id},
+                new String[]{"h2-restore",snap,dst,"openveyra","--db-user","sa","--snapshot-id",id,"--db-user","sa"})) {
+            assertEquals(2, LocalH2RecoveryCommand.run(args, key, noPrompt, out, out));
+        }
+        assertFalse(Files.exists(key));
+    }
+
     @Test void canonicalizesExistingDatabaseWithoutWeakeningPathChecks() throws Exception {
         Path base = temp.resolve("regular");
         Path file = Files.writeString(temp.resolve("regular.mv.db"), "path-only fixture");

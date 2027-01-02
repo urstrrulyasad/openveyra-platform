@@ -34,10 +34,10 @@ final class LocalH2RecoveryCommand {
                 LocalConfigRecovery.usage(out);
                 out.println("openveyra manage recovery h2-backup <database-base> <new-snapshot-dir> [--db-user <user>]");
                 out.println("openveyra manage recovery change-passphrase");
-                out.println("openveyra manage recovery h2-verify <snapshot-dir>");
-                out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>]");
-                out.println("openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
-                out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>]");
+                out.println("openveyra manage recovery h2-verify <snapshot-dir> [--snapshot-id <id>]");
+                out.println("openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> [--db-user <user>] [--snapshot-id <id>]");
+                out.println("openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
+                out.println("openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> <db-name> [--db-user <user>] [--snapshot-id <id>]");
                 return 0;
             }
             if (args.length == 1 && "change-passphrase".equals(args[0]))
@@ -49,13 +49,22 @@ final class LocalH2RecoveryCommand {
                 case "h2-restore", "h2-upgrade-copy" -> 4;
                 default -> throw new IllegalArgumentException("Invalid recovery action");
             };
-            String dbUser = "sa";
-            if (args.length != positional) {
-                if (action.equals("h2-verify") || args.length != positional + 2 || !"--db-user".equals(args[positional]))
-                    throw new IllegalArgumentException("Invalid recovery arguments");
-                dbUser = args[positional + 1];
+            String dbUser = "sa", snapshotId = null;
+            if (args.length < positional || (args.length - positional) % 2 != 0)
+                throw new IllegalArgumentException("Invalid recovery arguments");
+            boolean userSelected = false;
+            for (int i = positional; i < args.length; i += 2) {
+                String value = args[i + 1];
+                if ("--db-user".equals(args[i]) && !action.equals("h2-verify") && !userSelected) {
+                    if (!value.matches("[A-Za-z0-9_.-]{1,64}") || value.startsWith("--"))
+                        throw new IllegalArgumentException("Invalid database user");
+                    dbUser = value;
+                    userSelected = true;
+                } else if ("--snapshot-id".equals(args[i]) && !action.equals("h2-backup") && snapshotId == null) {
+                    if (!value.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid snapshot ID");
+                    snapshotId = value;
+                } else throw new IllegalArgumentException("Invalid or duplicate recovery option");
             }
-            if (!dbUser.matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException("Invalid database user");
             Path first = path(args[1]);
             Path second = positional >= 3 ? path(args[2]) : null;
             phase = "database-path";
@@ -84,7 +93,9 @@ final class LocalH2RecoveryCommand {
                 var macKey = new SecretKeySpec(rawKey, "HmacSHA256");
                 if ("h2-verify".equals(action)) {
                     phase = "snapshot-verification";
-                    boolean verified = RecoveryManager.verifyAuthenticatedSnapshot(first, macKey);
+                    boolean verified = snapshotId == null
+                            ? RecoveryManager.verifyAuthenticatedSnapshot(first, macKey)
+                            : RecoveryManager.verifyPinnedSnapshot(first, macKey, snapshotId);
                     out.println(verified ? "Authenticated snapshot integrity verified." : "Snapshot integrity verification refused.");
                     return verified ? 0 : 2;
                 }
@@ -98,19 +109,21 @@ final class LocalH2RecoveryCommand {
                     var source = new DriverManagerDataSource("jdbc:h2:file:" + first + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE",
                             dbUser, password);
                     phase = "authenticated-backup";
-                    H2BackupService.createOnlineBackup(new JdbcTemplate(source), second, macKey);
+                    String createdId = H2BackupService.createOnlineBackup(new JdbcTemplate(source), second, macKey);
                     out.println("Authenticated embedded H2 snapshot created. Contents are not encrypted; store securely.");
+                    out.println("Snapshot ID: " + createdId);
+                    out.println("Record the ID separately from the snapshot; use --snapshot-id to select its exact contents.");
                 } else if ("h2-check".equals(action)) {
                     phase = "authenticated-check";
-                    H2BackupService.checkOnlineBackup(first, second, macKey, dbUser, password);
+                    H2BackupService.checkOnlineBackup(first, second, macKey, dbUser, password, snapshotId);
                     out.println("Authenticated backup opened read-only in private staging and schema checked. No database published.");
                 } else if ("h2-upgrade-copy".equals(action)) {
                     phase = "offline-schema-upgrade";
-                    H2BackupService.upgradeCopy(first, second, args[3], macKey, dbUser, password);
+                    H2BackupService.upgradeCopy(first, second, args[3], macKey, dbUser, password, snapshotId);
                     out.println("Verified upgraded copy published to a new offline directory. No live service was changed.");
                 } else {
                     phase = "authenticated-restore";
-                    H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password);
+                    H2BackupService.restoreOnlineBackup(first, second, args[3], macKey, dbUser, password, snapshotId);
                     out.println("Verified database restored to a new offline directory. No live service was changed.");
                 }
                 return 0;
