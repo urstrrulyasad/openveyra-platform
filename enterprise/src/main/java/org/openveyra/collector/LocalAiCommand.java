@@ -56,7 +56,7 @@ final class LocalAiCommand {
         char[] passphrase = null, confirmation = null, apiKey = null;
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
-                out.println("openveyra manage ai usage | limit <external-attempts-per-UTC-day>");
+                out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--host <dns>]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
@@ -90,6 +90,12 @@ final class LocalAiCommand {
                 return 0;
             }
             var usage = new LocalAiUsage(profiles, java.time.Clock.systemUTC());
+            if (args.length == 2 && "usage".equals(args[0]) && "--json".equals(args[1])) {
+                // Read one consistent snapshot. Do not open a profile, contact a provider
+                // or include individual events, endpoints, timestamps or credentials.
+                out.println(usageJson(usage.status()));
+                return out.checkError() ? 2 : 0;
+            }
             if (args.length == 1 && "usage".equals(args[0]) || args.length == 2 && "limit".equals(args[0])) {
                 if (args.length == 2 && !args[1].matches("0|[1-9][0-9]{0,6}")) throw new IllegalArgumentException();
                 var counts = args.length == 1 ? usage.status() : usage.setLimit(Integer.parseInt(args[1]));
@@ -181,5 +187,24 @@ final class LocalAiCommand {
             for (char[] secret : new char[][]{passphrase, confirmation, apiKey})
                 if (secret != null) Arrays.fill(secret, '\0');
         }
+    }
+
+    static String usageJson(LocalAiUsage.Usage usage) throws java.io.IOException {
+        var counts = new EnumMap<LocalAiUsage.Outcome,Integer>(LocalAiUsage.Outcome.class);
+        for (var event : usage.recent()) counts.merge(event.outcome(), 1, Integer::sum);
+        // Explicit allowlist rather than serializing the private usage record.
+        var report = new LinkedHashMap<String,Object>();
+        report.put("schemaVersion", 1);
+        report.put("kind", "openveyra-ai-usage");
+        report.put("utcDate", usage.day().toString());
+        report.put("externalLimit", usage.limit());
+        report.put("externalAttempts", usage.externalCalls());
+        report.put("localAttempts", Long.toString(usage.localCalls())); // Preserve integers beyond JS precision.
+        report.put("recentCompleted", counts.getOrDefault(LocalAiUsage.Outcome.COMPLETED, 0));
+        report.put("recentFallback", counts.getOrDefault(LocalAiUsage.Outcome.FALLBACK, 0));
+        report.put("recentReserved", counts.getOrDefault(LocalAiUsage.Outcome.RESERVED, 0));
+        report.put("recentDenied", counts.getOrDefault(LocalAiUsage.Outcome.DENIED, 0));
+        report.put("recentLimitChanges", counts.getOrDefault(LocalAiUsage.Outcome.LIMIT_CHANGED, 0));
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(report);
     }
 }

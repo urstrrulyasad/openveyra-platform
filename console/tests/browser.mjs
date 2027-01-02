@@ -143,7 +143,7 @@ try{
  await page.getByRole('button',{name:'Clear audit filters'}).click();
  const auditAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(auditAxe.violations.map(x=>x.id),[]);
- // AI instructions are static local-only handoffs, not profile state or a model invocation.
+ // Local AI instructions and redacted snapshots never require profile access or model calls.
  await page.getByRole('tab',{name:/^AI Providers/}).click();
  const localAi=page.locator('ov-local-ai-review');
  await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
@@ -165,7 +165,41 @@ try{
  await check.getByText('openveyra manage ai check azure-openai --host CONFIGURED_DNS_HOST',{exact:true}).waitFor();
  await localAi.getByText(/This external-provider profile check is refused/).waitFor();
  await page.getByText(/collector catalog describes adapter availability/).waitFor();
- assert.equal(await localAi.locator('input:not([type=checkbox]),textarea').count(),0);
+ assert.equal(await localAi.locator('input:not([type=checkbox]):not([type=file]),textarea').count(),0);
+ assert.equal(await localAi.locator('input[type=file]').count(),1);
+ const aiFile=localAi.getByLabel('AI usage JSON (up to 1 KiB)');
+ const aiSummary=localAi.getByRole('heading',{name:'Daily attempts · 2027-01-02 UTC'});
+ const aiUsageBody=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-usage',utcDate:'2027-01-02',
+  externalLimit:1,externalAttempts:2,localAttempts:'9223372036854775807',
+  recentCompleted:2,recentFallback:1,recentReserved:1,recentDenied:3,recentLimitChanges:1});
+ const loadAiUsage=(data=aiUsageBody)=>aiFile.setInputFiles({name:'offline-counts.json',mimeType:'application/json',buffer:Buffer.from(data)});
+ await localAi.getByText('openveyra manage ai usage --json',{exact:true}).waitFor();
+ await loadAiUsage();
+ await aiSummary.waitFor();
+ assert.equal(await localAi.getByText('External attempts remaining',{exact:true}).locator('..').locator('dd').textContent(),'0');
+ await localAi.getByText('9223372036854775807',{exact:true}).waitFor();
+ assert.equal(await aiFile.inputValue(),'');
+ await loadAiUsage(aiUsageBody.replace('{','{"recentCompleted":4,'));
+ await localAi.getByText(/Usage report refused/).waitFor();
+ assert.equal(await aiSummary.count(),0);
+ await loadAiUsage();
+ await aiSummary.waitFor();
+ await loadAiUsage(Buffer.alloc(1025,32));
+ await localAi.getByText(/Usage report refused/).waitFor();
+ assert.equal(await aiSummary.count(),0);
+ // Hold a file read open, then select another file. Late completion must not replace it.
+ await aiFile.evaluate(async(input,body)=>{
+  const file=new File([body.replace('2027-01-02','2027-01-01')],'slow.json');
+  const bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{input.finishRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },aiUsageBody);
+ await localAi.getByText(/Reading usage report/).waitFor();
+ await loadAiUsage();
+ await aiSummary.waitFor();
+ await aiFile.evaluate(async input=>{input.finishRead();delete input.finishRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await aiSummary.count(),1);
  const localAiAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
  assert.deepEqual(localAiAxe.violations.map(x=>x.id),[]);
  await page.setViewportSize({width:390,height:844});
@@ -174,6 +208,9 @@ try{
  await localAi.getByRole('button',{name:'Clear local AI selection'}).click();
  await check.waitFor({state:'detached'});
  await offline.waitFor({state:'detached'});
+ await aiSummary.waitFor({state:'detached'});
+ await loadAiUsage();
+ await aiSummary.waitFor();
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
  await offline.getByText('openveyra manage ai offline deadlock',{exact:true}).waitFor();
  await page.getByRole('tab',{name:'Fleet',exact:true}).click();
@@ -182,9 +219,10 @@ try{
  await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
  assert.equal(await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).isChecked(),false);
  assert.equal(await profilePicker.inputValue(),'');
+ assert.equal(await aiSummary.count(),0);
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  page.off('request',aiRequest);
- assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!body),'AI handoffs must remain local');
+ assert(aiRequests.every(([method,url,body])=>method==='GET'&&url.startsWith(root+'/')&&!url.includes('heap_pressure')&&!url.includes('azure-openai')&&!url.includes('9223372036854775807')&&!url.includes('offline-counts')&&!body),'AI handoffs must remain local');
  // Status endpoints are real collector APIs, not browser fixtures.
  await page.getByRole('tab',{name:'Shield & Sentinel'}).click();
  await page.getByText('HTTP requests inspected',{exact:true}).waitFor();
@@ -490,6 +528,8 @@ try{
  await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).check();
  await profilePicker.selectOption('ollama');
  await check.getByText('openveyra manage ai check ollama',{exact:true}).waitFor();
+ await loadAiUsage();
+ await aiSummary.waitFor();
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  await localAi.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);
@@ -498,6 +538,7 @@ try{
  await localAi.getByRole('heading',{name:'Local AI review'}).waitFor();
  assert.equal(await localAi.getByRole('checkbox',{name:'Deadlock',exact:true}).isChecked(),false);
  assert.equal(await profilePicker.inputValue(),'');
+ assert.equal(await aiSummary.count(),0);
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  await recFile.waitFor();
  await importRecovery('CHECK_COMMITTED');
