@@ -137,7 +137,7 @@ class H2UpgradeCopyTest {
         Path trace = stage.resolve("synthetic.trace.db");
         var ds = database(base);
         Flyway.configure().dataSource(ds).locations("classpath:db/migration-h2").target("2").load().migrate();
-        ds.setURL("jdbc:h2:file:" + stage.resolve("synthetic") + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE");
+        ds.setURL("jdbc:h2:file:" + stage.resolve("synthetic") + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r");
         var source = new org.springframework.jdbc.datasource.AbstractDataSource() {
             private boolean keeper = true;
             @Override public java.sql.Connection getConnection() throws SQLException {
@@ -174,6 +174,87 @@ class H2UpgradeCopyTest {
                 refusal.getMessage());
         assertFalse(Files.exists(trace));
         H2StagedLifecycle.requireClosedFile(db);
+        H2BackupService.requireExactStagingContents(stage, db);
+    }
+
+    @Test void readonlyFinalValidationAndHistoryPreserveExactStoreBytes() throws Exception {
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-readonly")).toRealPath();
+        Path base = stage.resolve("synthetic");
+        Path db = stage.resolve("synthetic.mv.db");
+        var source = database(base);
+        Flyway.configure().dataSource(source).locations("classpath:db/migration-h2").target("2").load().migrate();
+        var ro = database(base);
+        ro.setURL("jdbc:h2:file:" + base + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r");
+        try (var c = ro.getConnection()) {
+            var jdbc = c.unwrap(org.h2.jdbc.JdbcConnection.class);
+            var session = (org.h2.engine.SessionLocal)jdbc.getSession();
+            assertTrue(session.getDatabase().getStore().getMvStore().getFileStore().isReadOnly());
+        }
+        byte[] before = Files.readAllBytes(db);
+        H2BackupService.migrationStep(ro, stage, db, H2BackupService.StagingPhase.MIGRATION_VALIDATION,
+                flyway -> { flyway.validate(); return null; });
+        assertArrayEquals(before, Files.readAllBytes(db));
+        var current = H2BackupService.migrationStep(ro, stage, db, H2BackupService.StagingPhase.CURRENT_HISTORY_CHECK,
+                flyway -> flyway.info().current());
+        assertEquals("2",current.getVersion().getVersion());
+        assertEquals(org.flywaydb.core.api.MigrationState.SUCCESS,current.getState());
+        assertArrayEquals(before, Files.readAllBytes(db));
+        H2StagedLifecycle.requireClosedFile(db);
+        H2BackupService.requireExactStagingContents(stage, db);
+
+        new JdbcTemplate(source).execute("UPDATE \"flyway_schema_history\" SET \"checksum\"=1 WHERE \"version\"='1'");
+        byte[] corrupted = Files.readAllBytes(db);
+        assertThrows(org.flywaydb.core.api.FlywayException.class,
+                () -> H2BackupService.migrationStep(ro, stage, db, H2BackupService.StagingPhase.MIGRATION_VALIDATION,
+                        flyway -> { flyway.validate(); return null; }));
+        assertArrayEquals(corrupted, Files.readAllBytes(db));
+        H2StagedLifecycle.requireClosedFile(db);
+    }
+
+    @Test void finalPhasesRefuseWritableStoreBeforeFlyway() throws Exception {
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-writable-substitution")).toRealPath();
+        Path base = stage.resolve("synthetic");
+        Path db = stage.resolve("synthetic.mv.db");
+        var writable = database(base);
+        Flyway.configure().dataSource(writable).locations("classpath:db/migration-h2").target("2").load().migrate();
+        for (var phase : List.of(H2BackupService.StagingPhase.MIGRATION_VALIDATION,
+                H2BackupService.StagingPhase.CURRENT_HISTORY_CHECK)) {
+            var refusal = assertThrows(SQLException.class,
+                    () -> H2BackupService.migrationStep(writable, stage, db, phase,
+                            flyway -> fail("Writable substitute must never reach Flyway")));
+            assertEquals("Expected read-only staged H2 store",refusal.getMessage());
+            H2StagedLifecycle.requireClosedFile(db);
+            H2BackupService.requireExactStagingContents(stage, db);
+        }
+    }
+
+    @Test void finalPhasesDoNotReturnAlternateWritableConnectionToFlyway() throws Exception {
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-readonly-keeper")).toRealPath();
+        Path otherStage = Files.createDirectory(root.resolve(".openveyra-recovery-writable-other")).toRealPath();
+        Path base = stage.resolve("synthetic"), other = otherStage.resolve("synthetic");
+        Path db = stage.resolve("synthetic.mv.db"), otherDb = otherStage.resolve("synthetic.mv.db");
+        for (Path path : List.of(base, other))
+            Flyway.configure().dataSource(database(path)).locations("classpath:db/migration-h2").target("2").load().migrate();
+        var ro = database(base);
+        ro.setURL("jdbc:h2:file:" + base + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r");
+        var alternate = database(other);
+        var requested = new java.util.concurrent.atomic.AtomicInteger();
+        var source = new org.springframework.jdbc.datasource.AbstractDataSource() {
+            @Override public java.sql.Connection getConnection() throws SQLException {
+                return requested.incrementAndGet() == 1 ? ro.getConnection() : alternate.getConnection();
+            }
+            @Override public java.sql.Connection getConnection(String user,String password) throws SQLException {
+                return getConnection();
+            }
+        };
+        byte[] before = Files.readAllBytes(db);
+        assertThrows(org.flywaydb.core.api.FlywayException.class,
+                () -> H2BackupService.migrationStep(source, stage, db, H2BackupService.StagingPhase.MIGRATION_VALIDATION,
+                        flyway -> { flyway.validate(); return null; }));
+        assertEquals(2, requested.get());
+        assertArrayEquals(before, Files.readAllBytes(db));
+        H2StagedLifecycle.requireClosedFile(db);
+        H2StagedLifecycle.requireClosedFile(otherDb);
         H2BackupService.requireExactStagingContents(stage, db);
     }
 

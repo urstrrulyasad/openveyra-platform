@@ -75,6 +75,25 @@ class H2MigrationConnectionsTest {
         assertThrows(SQLException.class, scope::getConnection);
     }
 
+    @Test void refusedValidationHandleIsClosedAndCannotBeRetried() throws Exception {
+        var good = new Handle(false);
+        var refused = new Handle(false);
+        var queue = new ArrayDeque<>(List.of(good.connection, refused.connection));
+        var source = new AbstractDataSource() {
+            @Override public Connection getConnection() { return queue.remove(); }
+            @Override public Connection getConnection(String user,String password) { return queue.remove(); }
+        };
+        var scope = new H2MigrationConnections(source, conn -> {
+            if (conn == refused.connection) throw new SQLException("Fixture read-only validation refused");
+        });
+        assertSame(good.connection, scope.getConnection());
+        assertThrows(SQLException.class, () -> scope.getConnection("fixture","fixture"));
+        assertThrows(SQLException.class, scope::getConnection);
+        assertEquals("H2 migration connection validation failed", assertThrows(SQLException.class, scope::close).getMessage());
+        assertEquals(1, good.attempts);
+        assertEquals(1, refused.attempts);
+    }
+
     @Test void migrationFailureRemainsPrimaryEvenIfScopeCleanupFails() {
         var bad = new Handle(true);
         var source = new AbstractDataSource() {

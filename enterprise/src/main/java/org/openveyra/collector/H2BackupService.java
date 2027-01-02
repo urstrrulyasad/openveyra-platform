@@ -350,9 +350,19 @@ final class H2BackupService {
                     || !Integer.toString(i + 1).equals(row.getVersion().getVersion())
                     || row.getChecksum() == null) throw new SQLException("Unexpected migration");
         }
-        migrationStep(source, database, dbFile, StagingPhase.MIGRATION, Flyway::migrate);
-        migrationStep(source, database, dbFile, StagingPhase.MIGRATION_VALIDATION, flyway -> { flyway.validate(); return null; });
-        var current = migrationStep(source, database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK, flyway -> flyway.info().current());
+        var migrated = migrationStepWithDelay(source, database, dbFile, StagingPhase.MIGRATION, false, Flyway::migrate);
+        // These steps must not migrate or modify the copied store. Use H2's
+        // physical read-only access to avoid normal close-time write/compact
+        // work. The observed delay on the same writable copy is still subject
+        // to the existing authorized SHUTDOWN and closure proof.
+        var readOnly = new org.h2.jdbcx.JdbcDataSource();
+        readOnly.setURL(url + ";ACCESS_MODE_DATA=r");
+        readOnly.setUser(user);
+        readOnly.setPassword(password);
+        migrationStepWithDelay(readOnly, database, dbFile, StagingPhase.MIGRATION_VALIDATION,
+                migrated.requiresShutdown(), flyway -> { flyway.validate(); return null; });
+        var current = migrationStepWithDelay(readOnly, database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK,
+                migrated.requiresShutdown(), flyway -> flyway.info().current()).value();
         if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
                 || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
     }
@@ -360,12 +370,22 @@ final class H2BackupService {
     // Package-local for deterministic fixtures using the exact migration boundary.
     static <T> T migrationStep(javax.sql.DataSource source, Path database, Path dbFile, StagingPhase phase,
                                        java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
+        return migrationStepWithDelay(source,database,dbFile,phase,false,step).value();
+    }
+
+    private record MigrationResult<T>(T value, boolean requiresShutdown) {}
+
+    private static <T> MigrationResult<T> migrationStepWithDelay(javax.sql.DataSource source, Path database,
+            Path dbFile, StagingPhase phase, boolean knownDelayed,
+            java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
         // Flyway closes its own handles. Retain a dedicated staging connection
         // solely until that scope ends, then normal SHUTDOWN through the same
         // authorized, isolated database. No staged handle survives the step.
         H2StagedLifecycle.Identity[] original = {null};
         boolean[] acquired = {false};
         T result;
+        boolean delayed;
+        boolean readOnly = phase == StagingPhase.MIGRATION_VALIDATION || phase == StagingPhase.CURRENT_HISTORY_CHECK;
         try (StagedReadClosure proof = () -> {
                  if (original[0] != null) original[0].requireClosed(dbFile);
                  else if (acquired[0]) throw new H2StagedLifecycle.UnconfirmedClosure();
@@ -373,21 +393,27 @@ final class H2BackupService {
              };
              Connection keeper = source.getConnection()) {
             acquired[0] = true;
-            try (var lifecycle = new H2StagedLifecycle(keeper, dbFile)) {
+            try (var lifecycle = new H2StagedLifecycle(keeper, dbFile, knownDelayed)) {
                 original[0] = lifecycle.identity();
+                delayed = lifecycle.requiresShutdown();
                 requireNoMigrationTrace(dbFile, phase, MigrationObservation.KEEPER_OPENED);
-                result = migrationStep(source, dbFile, phase, step);
+                var identity = lifecycle.identity();
+                if (readOnly) identity.requireReadOnly();
+                result = migrationStep(source, dbFile, phase, step,
+                        readOnly ? connection -> identity.requireSameReadOnlyConnection(connection, dbFile)
+                                : connection -> {});
                 requireNoMigrationTrace(dbFile, phase, MigrationObservation.SCOPE_CLOSED);
             }
         }
         requireNoMigrationTrace(dbFile, phase, MigrationObservation.KEEPER_CLOSED);
         requireClosedStagingContents(database, dbFile, phase);
-        return result;
+        return new MigrationResult<>(result, delayed);
     }
 
     private static <T> T migrationStep(javax.sql.DataSource source, Path dbFile, StagingPhase phase,
-                                       java.util.function.Function<Flyway,T> step) throws IOException, SQLException {
-        try (var scope = new H2MigrationConnections(source)) {
+                                       java.util.function.Function<Flyway,T> step, H2MigrationConnections.ConnectionCheck check)
+            throws IOException, SQLException {
+        try (var scope = new H2MigrationConnections(source, check)) {
             Flyway flyway = Flyway.configure().dataSource(scope)
                     .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
                     .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)

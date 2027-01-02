@@ -94,6 +94,29 @@ class H2StagedLifecycleTest {
         }
     }
 
+    @Test void carriedDelayReadOnlyClosureStillRequiresExistingAdministrator() throws Exception {
+        Path stage = Files.createDirectory(root.resolve(".openveyra-recovery-readonly-admin")).toRealPath();
+        Path base = stage.resolve("source");
+        Path db = stage.resolve("source.mv.db");
+        fixture(base, -1, true);
+        byte[] before = Files.readAllBytes(db);
+        String ro = "jdbc:h2:file:" + base + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r";
+        try (var keeper = DriverManager.getConnection(ro,"fixture_reader","fixture-reader-password")) {
+            var lifecycle = new H2StagedLifecycle(keeper,db,true);
+            var refusal = assertThrows(java.sql.SQLException.class, lifecycle::close);
+            assertEquals("Delayed staged H2 recovery requires existing shutdown authorization", refusal.getMessage());
+        }
+        assertThrows(H2StagedLifecycle.RetainedLocalLock.class, () -> H2StagedLifecycle.requireClosedFile(db));
+        // Only the fixture's existing administrator can shut down the same
+        // synthetic read-only store after the refusal. No user or setting changes.
+        try (var keeper = DriverManager.getConnection(ro,USER,DBPASS);
+             var lifecycle = new H2StagedLifecycle(keeper,db,true)) {
+            lifecycle.identity().requireReadOnly();
+        }
+        H2StagedLifecycle.requireClosedFile(db);
+        assertArrayEquals(before, Files.readAllBytes(db));
+    }
+
     @Test void nonAdminIndefiniteStoreRefusesAndRetainsPrivateWorkspaceUntilProcessExit() throws Exception {
         Path childRoot=Files.createDirectory(root.resolve("nonadmin"));
         Path java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");

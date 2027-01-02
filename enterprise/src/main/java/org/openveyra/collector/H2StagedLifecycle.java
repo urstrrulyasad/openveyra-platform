@@ -21,6 +21,22 @@ final class H2StagedLifecycle implements AutoCloseable {
     static final class Identity {
         private final org.h2.engine.Database database;
         private Identity(org.h2.engine.Database database) { this.database = database; }
+
+        void requireReadOnly() throws SQLException {
+            // The URL is a request, not proof that H2 actually opened the
+            // expected embedded store read-only (e.g. a reused engine).
+            var fileStore = database.getStore().getMvStore().getFileStore();
+            if (!database.isReadOnly() || fileStore == null || !fileStore.isReadOnly())
+                throw new SQLException("Expected read-only staged H2 store");
+        }
+
+        void requireSameReadOnlyConnection(Connection conn, Path dbFile) throws IOException, SQLException {
+            Identity candidate = identity(conn, dbFile);
+            if (candidate.database != database)
+                throw new SQLException("Staged H2 validation identity not confirmed");
+            candidate.requireReadOnly();
+        }
+
         void requireClosed(Path dbFile) throws IOException {
             requireClosedFile(dbFile);
             if (!database.isClosing()) throw new UnconfirmedClosure();
@@ -44,15 +60,22 @@ final class H2StagedLifecycle implements AutoCloseable {
     }
 
     H2StagedLifecycle(Connection connection, Path dbFile) throws SQLException, IOException {
-        this(connection,dbFile,null);
+        this(connection,dbFile,null,false);
     }
 
-    private H2StagedLifecycle(Connection connection, Path dbFile, Identity retainedLocal) throws SQLException, IOException {
+    // Read-only phases may not expose the persisted delay in SETTINGS. The
+    // caller may carry the positive observation from the preceding writable
+    // migration on this same isolated copy, without changing the setting.
+    H2StagedLifecycle(Connection connection, Path dbFile, boolean knownDelayed) throws SQLException, IOException {
+        this(connection,dbFile,null,knownDelayed);
+    }
+
+    private H2StagedLifecycle(Connection connection, Path dbFile, Identity retainedLocal, boolean knownDelayed) throws SQLException, IOException {
         this.connection = connection;
         this.identity = identity(connection,dbFile);
         if (retainedLocal != null && identity.database != retainedLocal.database)
             throw new SQLException("Retained staged H2 identity not confirmed");
-        delayed = retainedLocal != null || nonzeroDelay(connection);
+        delayed = retainedLocal != null || knownDelayed || nonzeroDelay(connection);
     }
 
     static Identity identity(Connection connection, Path dbFile) throws SQLException, IOException {
@@ -79,12 +102,13 @@ final class H2StagedLifecycle implements AutoCloseable {
     }
 
     Identity identity() { return identity; }
+    boolean requiresShutdown() { return delayed; }
 
     // Read-only H2 startup can apply a persisted delay without exposing it in
     // SETTINGS. Require both a retained same-JVM lock and actual original DB identity.
     static H2StagedLifecycle retainedReadOnly(Connection connection, Path dbFile, Identity original) throws SQLException, IOException {
         if (original == null) throw new SQLException("Missing original staged H2 identity");
-        return new H2StagedLifecycle(connection,dbFile,original);
+        return new H2StagedLifecycle(connection,dbFile,original,true);
     }
 
     private static boolean nonzeroDelay(Connection connection) throws SQLException {
