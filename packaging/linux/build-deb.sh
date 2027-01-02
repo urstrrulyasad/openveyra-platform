@@ -215,11 +215,15 @@ EOF
 # Keep the compiler paired with its VM; never change host java/javac.
 cat >> "$STAGE/DEBIAN/postinst" <<EOF
 if [[ "\$1" == configure ]]; then
-  if [[ -x "${INSTALL_DIR}/app-jdk/bin/java" && -x "${INSTALL_DIR}/app-jdk/bin/javac" ]]; then
+  if [[ "${LABEL}" != INCOMPLETE_DEV_PACKAGE && -f "${INSTALL_DIR}/app-jdk/bin/java" && -x "${INSTALL_DIR}/app-jdk/bin/java" &&
+        -f "${INSTALL_DIR}/app-jdk/bin/javac" && -x "${INSTALL_DIR}/app-jdk/bin/javac" ]]; then
     update-alternatives --install /usr/bin/openveyra-java openveyra-java "${INSTALL_DIR}/app-jdk/bin/java" ${JDK_MAJOR} \\
       --slave /usr/bin/openveyra-javac openveyra-javac "${INSTALL_DIR}/app-jdk/bin/javac"
-  else
+  elif [[ "${LABEL}" == INCOMPLETE_DEV_PACKAGE ]]; then
     update-alternatives --remove openveyra-java "${INSTALL_DIR}/app-jdk/bin/java"
+  else
+    echo 'Bundled application JDK is incomplete; repair the package before configuring it. Existing alternatives are unchanged.' >&2
+    exit 1
   fi
 fi
 EOF

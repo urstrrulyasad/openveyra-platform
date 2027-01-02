@@ -95,6 +95,65 @@ class MaintainerRemovalPhaseTest(unittest.TestCase):
                     f"{shim}/update-alternatives --remove openveyra-java /opt/openveyra/jdk-17/app-jdk/bin/java"])
 
 
+    def test_bundled_configuration_preserves_selection_on_missing_tools(self):
+        builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
+        # Render only the final postinst alternatives branch. Earlier account,
+        # credential and service steps are intentionally not executed.
+        blocks = re.findall(r'(?m)^cat >> "\$STAGE/DEBIAN/postinst" <<EOF\n.*?^EOF$',
+                            builder, re.DOTALL)
+        self.assertEqual(len(blocks), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "DEBIAN").mkdir()
+            shim = root / "shim"
+            shim.mkdir()
+            log = root / "calls"
+            alternatives = shim / "update-alternatives"
+            alternatives.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n')
+            alternatives.chmod(0o755)
+            runtime = root / "jdk-17"
+            bin_dir = runtime / "app-jdk/bin"
+            bin_dir.mkdir(parents=True)
+            env = dict(os.environ, STAGE=tmp, INSTALL_DIR=str(runtime), JDK_MAJOR="17",
+                       PATH=str(shim), CALLS=str(log), LABEL="DEV-FIXTURE-NOT-FOR-RELEASE")
+
+            def render():
+                path = root / "DEBIAN/postinst"
+                path.write_text("")
+                subprocess.run(["/bin/bash", "-e", "-c", blocks[0]],
+                               env=dict(env, PATH=os.environ["PATH"]), check=True)
+                return path
+
+            def call(path, phase):
+                log.write_text("")
+                result = subprocess.run(["/bin/bash", "-e", str(path), phase], env=env, capture_output=True)
+                return result.returncode, log.read_text().splitlines()
+
+            postinst = render()
+            self.assertEqual(call(postinst, "abort-remove"), (0, []))
+            self.assertEqual(call(postinst, "configure"), (1, []))
+            for missing in ("java", "javac"):
+                for tool in ("java", "javac"):
+                    (bin_dir / tool).touch(mode=0o755)
+                (bin_dir / missing).chmod(0o644)
+                self.assertEqual(call(postinst, "configure"), (1, []))
+                (bin_dir / missing).unlink()
+                self.assertEqual(call(postinst, "configure"), (1, []))
+                (bin_dir / missing).mkdir()
+                self.assertEqual(call(postinst, "configure"), (1, []))
+                (bin_dir / missing).rmdir()
+                (bin_dir / missing).touch(mode=0o755)
+            self.assertEqual(call(postinst, "configure"), (0, [
+                f"--install /usr/bin/openveyra-java openveyra-java {bin_dir}/java 17 "
+                f"--slave /usr/bin/openveyra-javac openveyra-javac {bin_dir}/javac"]))
+            # An intentionally incomplete preview must remove its own stale
+            # registration even if leftover executable files exist.
+            env["LABEL"] = "INCOMPLETE_DEV_PACKAGE"
+            postinst = render()
+            self.assertEqual(call(postinst, "configure"), (0, [
+                f"--remove openveyra-java {bin_dir}/java"]))
+
+
     @unittest.skipUnless(shutil.which("update-alternatives"), "Debian alternatives utility required")
     def test_removed_files_and_remaining_manual_selection_in_isolated_root(self):
         with tempfile.TemporaryDirectory() as tmp:
