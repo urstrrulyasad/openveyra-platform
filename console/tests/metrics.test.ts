@@ -922,3 +922,39 @@ test('doctor report rejects fabricated readiness, unknown fields and ambiguous e
   body.replace('"healthy":true','"healthy":false,"healthy":true'),body.replace('"healthy"','"\\u0068ealthy"'),body+'{}',body+' '.repeat(2048)
  ])assert.throws(()=>decodePackageDoctor(bad));
 });
+
+import {prepareMaintenance,compareMaintenance} from '../src/jdk-maintenance.ts';
+import type {JdkSelection} from '../src/jdk-selection.ts';
+function preferenceReport(patch:Partial<JdkSelection>={}):JdkSelection{
+ return {...{source:'BUILT_IN',version:'21',previousDefault:null,resolution:'UNIQUE',matches:1} as JdkSelection,...patch};
+}
+test('checked JDK maintenance compares independently reported target, scope and rollback history',()=>{
+ const before=preferenceReport();
+ const select=prepareMaintenance(before,'SELECT','17.0.10')!;
+ assert.equal(select.command,'openveyra jdk select-installed 17.0.10');
+ const selected=preferenceReport({source:'USER_DEFAULT',version:'17.0.10',previousDefault:'21'});
+ assert.deepEqual(compareMaintenance(select,selected),[]);
+ assert.equal(compareMaintenance(select,preferenceReport({source:'PROJECT_PIN',version:'17.0.10',previousDefault:'21'})).length,1);
+ assert.equal(compareMaintenance(select,{...selected,previousDefault:null}).length,1);
+ assert.equal(compareMaintenance(select,{...selected,resolution:'AMBIGUOUS',matches:2}).length,1);
+ const rollback=prepareMaintenance(selected,'ROLLBACK','')!;
+ assert.equal(rollback.command,'openveyra jdk rollback-installed');
+ const rolled=preferenceReport({source:'USER_DEFAULT',version:'21'});
+ assert.deepEqual(compareMaintenance(rollback,rolled),[]);
+ assert.equal(compareMaintenance(rollback,selected).length,2);
+ const pin=prepareMaintenance(rolled,'PIN','17.0.10')!;
+ assert.equal(pin.command,'openveyra jdk pin-installed 17.0.10 --project .');
+ assert.deepEqual(compareMaintenance(pin,preferenceReport({source:'PROJECT_PIN',version:'17.0.10'})),[]);
+});
+test('preference handoff refuses hidden scope, unavailable history, shell input and unsupported/major-only targets',()=>{
+ const pin=preferenceReport({source:'PROJECT_PIN',version:'17.0.10',previousDefault:'21'});
+ for(const action of ['PIN','SELECT','ROLLBACK'])assert.equal(prepareMaintenance(pin,action,'21.0.5'),null);
+ for(const invalid of ['17','1.8','21-evil','21.0.5;echo x','21.0.5 & bad','21.0.5\n','26.0.1','21.0.5\x00','21..5',{},['21.0.5']])
+  assert.equal(prepareMaintenance(preferenceReport(),'SELECT',invalid),null);
+ assert.equal(prepareMaintenance(null,'SELECT','21.0.5'),null);
+ assert.equal(prepareMaintenance(preferenceReport(),'ROLLBACK',''),null);
+ assert.equal(prepareMaintenance(preferenceReport({source:'USER_DEFAULT',previousDefault:'21'}),'ROLLBACK',''),null);
+ assert.equal(prepareMaintenance(preferenceReport({source:'USER_DEFAULT',version:'17',previousDefault:'26'}),'ROLLBACK',''),null);
+ assert.equal(prepareMaintenance(preferenceReport({source:'USER_DEFAULT',version:'21.0.5'}),'SELECT','21.0.5'),null);
+ assert.equal(prepareMaintenance(preferenceReport(),'PIN','1.8.0_392')?.target,'1.8.0_392');
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync,spawnSync} from 'node:child_process';
-import {mkdtempSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import {resolve,delimiter} from 'node:path';
@@ -778,9 +778,83 @@ try{
  assert.equal(await page.getByText('Project pin',{exact:true}).count(),0);
  assert.equal(await page.getByText(/Launcher digest match reported/).count(),0);
  assert.equal(await page.getByText(/Integrity report refused/).count(),0);
- page.off('request',requestCheck);
+ // Real checked preference operation in a private synthetic OS home.
+ // The fixtures have only metadata and inert launcher bytes; nothing in
+ // either fake runtime is executed. The browser never receives their paths.
+ const managementRoot=mkdtempSync(resolve(tmpdir(),'ov-pref-review-'));
+ let preferenceBaseline,preferenceSelected,preferenceRolled,preferencePinned;
+ try{
+  const canonical=realpathSync(managementRoot);
+  const roots=resolve(canonical,'jdks'),project=resolve(canonical,'project');
+  mkdirSync(project);
+  for(const version of ['17.0.10','21.0.5']){
+   const home=resolve(roots,version);mkdirSync(resolve(home,'bin'),{recursive:true});
+   writeFileSync(resolve(home,'release'),'JAVA_VERSION="'+version+'"\n');
+   writeFileSync(resolve(home,'bin',process.platform==='win32'?'java.exe':'java'),'inert metadata fixture; never execute');
+  }
+  const cp=[resolve('../cli/target/openveyra-cli-0.1.0-SNAPSHOT.jar'),resolve('../security-core/target/openveyra-security-core-0.1.0-SNAPSHOT.jar')].join(delimiter);
+  const cli=args=>execFileSync('java',['-Duser.home='+canonical,'-cp',cp,'org.openveyra.cli.OpenVeyraCli','jdk',...args,'--root',roots],
+   {cwd:project,timeout:30000,maxBuffer:65536});
+  const explain=()=>cli(['explain','--project','.','--json']);
+  preferenceBaseline=explain();
+  assert.equal(JSON.parse(preferenceBaseline).source,'BUILT_IN');
+  cli(['select-installed','17.0.10']);preferenceSelected=explain();
+  cli(['rollback-installed']);preferenceRolled=explain();
+  cli(['pin-installed','17.0.10','--project','.']);preferencePinned=explain();
+  assert.deepEqual([JSON.parse(preferenceSelected).version,JSON.parse(preferenceRolled).version,JSON.parse(preferencePinned).source],['17.0.10','21','PROJECT_PIN']);
+ }finally{rmSync(managementRoot,{recursive:true,force:true});}
+ const preferenceAction=page.getByLabel('Preference operation');
+ const preferenceTarget=page.getByLabel('Verified exact application JDK version');
+ const preparePreference=page.getByRole('button',{name:'Prepare preference handoff'});
+ const preferenceHandoff=page.getByRole('region',{name:'JDK preference handoff'});
+ const preferenceAfter=page.getByLabel('After-change JDK explain JSON (up to 64 KiB)');
+ const importPreference=body=>jdkInput.setInputFiles({name:'before-preference.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ const importPreferenceAfter=body=>preferenceAfter.setInputFiles({name:'after-preference.json',mimeType:'application/json',buffer:Buffer.from(body)});
+ const expectedPreference=page.getByRole('heading',{name:'Reported metadata agrees with plan'});
+ const differentPreference=page.getByRole('heading',{name:'Reported preference differs from plan'});
+ await importPreference(preferenceBaseline);await preferenceAction.selectOption('SELECT');
+ await preferenceTarget.fill('17');assert(await preparePreference.isDisabled());
+ await preferenceTarget.fill('17.0.10;echo x');assert(await preparePreference.isDisabled());assert.equal(await preferenceTarget.inputValue(),'');
+ await preferenceTarget.fill('17.0.10');await preparePreference.click();
+ await preferenceHandoff.getByText('openveyra jdk select-installed 17.0.10',{exact:true}).waitFor();
+ await importPreferenceAfter(preferenceSelected);await expectedPreference.waitFor();
+ await importPreferenceAfter(preferenceRolled);await differentPreference.waitFor();
+ await page.getByText('Requested version differs.',{exact:true}).waitFor();
+ await importPreferenceAfter(JSON.stringify({...JSON.parse(preferenceSelected),extra:'private-preference-secret'}));
+ await page.getByText(/After-change report refused/).waitFor();assert.equal(await expectedPreference.count(),0);
+ // A later edit invalidates the prepared command and any pending read.
+ await preferenceAfter.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed-preference.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishPreferenceRead=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },preferenceSelected.toString());
+ await page.getByText('Reading after-change report…',{exact:true}).waitFor();
+ await preferenceTarget.fill('21.0.5');await preferenceHandoff.waitFor({state:'detached'});
+ await page.evaluate(async()=>{window.finishPreferenceRead();delete window.finishPreferenceRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await expectedPreference.count(),0);
+ await importPreference(preferenceSelected);await preferenceAction.selectOption('ROLLBACK');await preparePreference.click();
+ await preferenceHandoff.getByText('openveyra jdk rollback-installed',{exact:true}).waitFor();
+ await importPreferenceAfter(preferenceRolled);await expectedPreference.waitFor();
+ await importPreference(preferenceRolled);await preferenceAction.selectOption('PIN');await preferenceTarget.fill('17.0.10');await preparePreference.click();
+ await preferenceHandoff.getByText('openveyra jdk pin-installed 17.0.10 --project .',{exact:true}).waitFor();
+ await importPreferenceAfter(preferencePinned);await expectedPreference.waitFor();
+ assert.equal((await page.content()).includes(managementRoot),false);
+ const preferenceAxe=await page.evaluate(async()=>window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}}));
+ assert.deepEqual(preferenceAxe.violations.map(x=>x.id),[]);
+ await page.setViewportSize({width:390,height:844});
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Preference workflow mobile overflow');
+ await page.setViewportSize({width:1280,height:720});
+ await importPreference(preferencePinned);assert.equal(await preferenceHandoff.count(),0);
+ await page.getByText(/report does not distinguish a local pin/).waitFor();assert.equal(await preferenceAction.count(),0);
+ await importPreference(preferenceBaseline);await preferenceAction.selectOption('SELECT');await preferenceTarget.fill('17.0.10');await preparePreference.click();
+ await importPreferenceAfter(preferenceSelected);await expectedPreference.waitFor();
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();await jdkInput.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:/^JDKs/}).click();await jdkInput.waitFor();
+ assert.equal(await preferenceHandoff.count(),0);assert.equal(await expectedPreference.count(),0);
+  page.off('request',requestCheck);
  assert.equal(await doctorHealthy.count(),0);assert.equal(await doctorFile.inputValue(),'');
- assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes('doctor-summary')&&!url.includes('private-doctor-path')&&!url.includes(privateDir)&&!url.includes('private-synthetic-digest')&&!body),'JDK report must stay local');
+ assert(localRequests.every(([method,url,body])=>method==='GET'&&!url.includes('doctor-summary')&&!url.includes('private-doctor-path')&&!url.includes('private-preference-secret')&&!url.includes(managementRoot)&&!url.includes('after-preference')&&!url.includes(privateDir)&&!url.includes('private-synthetic-digest')&&!body),'JDK report must stay local');
  // Read-only update recovery metadata never reveals paths or performs package work.
  await page.getByRole('tab',{name:'Update recovery',exact:true}).click();
  const rec=page.locator('ov-update-recovery-review');
@@ -1403,6 +1477,14 @@ try{
  await page.getByRole('tab',{name:'Backup recovery',exact:true}).click();await recovery.getByRole('heading',{name:'Comparison unavailable'}).waitFor();
  assert.equal(await operation.inputValue(),'');assert.equal(await backupPaste.inputValue(),'');assert.equal(await resultPaste.inputValue(),'');
  await page.getByRole('tab',{name:/^JDKs/}).click();await doctorFile.waitFor();
+ await importPreference(preferenceBaseline);await preferenceAction.selectOption('SELECT');await preferenceTarget.fill('17.0.10');await preparePreference.click();
+ await preferenceAfter.evaluate(async(input,body)=>{
+  const file=new File([body],'delayed-after-preference.json'),bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishPreferenceLogout=()=>resolve(bytes)});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },preferenceSelected.toString());
+ await page.getByText('Reading after-change report…',{exact:true}).waitFor();
  await loadDoctor(JSON.stringify(declaredDoctor));await doctorHealthy.waitFor();
  await doctorFile.evaluate(async(input,body)=>{
   const file=new File([body],'delayed-doctor.json'),bytes=await file.arrayBuffer();
@@ -1414,8 +1496,9 @@ try{
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();await doctorFile.waitFor({state:'detached'});
  await page.getByLabel('Read token').fill(read);await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('tab',{name:/^JDKs/}).click();await doctorFile.waitFor();
- await page.evaluate(async()=>{window.finishDoctorLogout();delete window.finishDoctorLogout;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await page.evaluate(async()=>{window.finishDoctorLogout();delete window.finishDoctorLogout;window.finishPreferenceLogout();delete window.finishPreferenceLogout;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  assert.equal(await doctorHealthy.count(),0);assert.equal(await doctorFile.inputValue(),'');
+ assert.equal(await preferenceHandoff.count(),0);assert.equal(await expectedPreference.count(),0);
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
