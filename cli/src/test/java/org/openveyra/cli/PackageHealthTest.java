@@ -26,6 +26,8 @@ class PackageHealthTest {
         var info = new RuntimeIdentity.Info("test","21",true,"21.0.1","fixture",home.toString(),
                 "21","fixture","dev","DEV-FIXTURE-NOT-FOR-RELEASE");
         assertEquals("APP_COMPILER_NOT_BUNDLED", OpenVeyraCli.packageHealth(info, base));
+        // A compiler finding cannot by itself authorize Studio operations.
+        assertFalse(OpenVeyraCli.studioRuntimeReady(info, base));
         Files.createFile(compiler);
         if (!windows) assertTrue(compiler.toFile().setExecutable(true));
         assertFalse(OpenVeyraCli.appJdkBundled(info, base));

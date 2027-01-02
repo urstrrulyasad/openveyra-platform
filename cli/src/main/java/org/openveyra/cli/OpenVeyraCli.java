@@ -179,7 +179,7 @@ public final class OpenVeyraCli {
             try {
                 Path base = RuntimeIdentity.resolveInstallBase();
                 var info = RuntimeIdentity.detect(VERSION);
-                if (!"OK".equals(packageHealth(info, base))) throw new IllegalStateException();
+                if (!studioRuntimeReady(info, base)) throw new IllegalStateException();
                 new LocalWindowsStudio(base, info.selectedJdkMajor(), port).rotateToken(args[2]);
                 out.println("Replaced the private " + args[2] + " token. Update that role's clients before restarting Studio.");
                 return 0;
@@ -202,7 +202,7 @@ public final class OpenVeyraCli {
             try {
                 Path base = RuntimeIdentity.resolveInstallBase();
                 var info = RuntimeIdentity.detect(VERSION);
-                boolean installed = "OK".equals(packageHealth(info, base));
+                boolean installed = studioRuntimeReady(info, base);
                 if (installed) {
                     var launcher = new LocalWindowsStudio(base, info.selectedJdkMajor(), port);
                     if (stop) {
@@ -636,6 +636,15 @@ public final class OpenVeyraCli {
         } catch (java.io.IOException | RuntimeException ignored) {
         }
         return false;
+    }
+
+    // Studio is a runtime operation. Keep the pre-existing runtime checks
+    // independent of compiler health so a missing javac cannot block a stop
+    // or private token rotation. Never infer runtime readiness from a single
+    // diagnostic reason; another component may be missing at the same time.
+    static boolean studioRuntimeReady(RuntimeIdentity.Info info, Path base) {
+        return info.appJdkUsable() && appToolBundled(info, base, "java")
+                && managementRuntimeBundled(base) && studioBundled(base);
     }
 
     static String packageHealth(RuntimeIdentity.Info info, Path base) {

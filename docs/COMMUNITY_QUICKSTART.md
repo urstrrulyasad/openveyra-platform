@@ -56,6 +56,8 @@ with code 2. The appCompilerBundled field checks file layout and permissions
 only. It never starts javac or falls back to a compiler from PATH. Check the
 specific compiler version separately as shown above. Repair the installation
 from a trusted package rather than copying a binary from another JDK.
+Windows Studio management still requires the bundled Java runtime and UI,
+not the compiler. You can stop a managed instance before the repair.
 
 ## Optional monitoring and local Studio
 
