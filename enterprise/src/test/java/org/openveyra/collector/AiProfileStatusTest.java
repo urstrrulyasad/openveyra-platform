@@ -81,6 +81,22 @@ class AiProfileStatusTest {
         directoryState("BUSY_OR_INTERRUPTED", "PRESENT");
     }
 
+    @Test void keyCreationOrRewrapMarkerIsNeverReportedIdle() throws Exception {
+        Path directory = Files.createDirectories(home.resolve("ai/ollama"));
+        Path marker = fixture("master.key.creating");
+        directoryState("BUSY_OR_INTERRUPTED","PRESENT");
+        state("BUSY_OR_INTERRUPTED");
+        Path key = fixture("master.key"), vault = fixture("profile.vault");
+        directoryState("BUSY_OR_INTERRUPTED","PRESENT");
+        state("BUSY_OR_INTERRUPTED");
+        for (Path file : new Path[]{key,vault,marker}) assertEquals("private-value",Files.readString(file));
+        assertTrue(Files.exists(marker));
+        Files.delete(marker); // Only this isolated synthetic fixture's marker.
+        directoryState("PRESENT_UNVERIFIED","PRESENT");
+        assertEquals("private-value",Files.readString(key));
+        assertEquals("private-value",Files.readString(vault));
+    }
+
     @Test void detailedStatusRetainsPolicyAndFailsClosed() throws Exception {
         run(2, Map.of(), "status", "ollama", "--directory-state");
         run(2, Map.of(), "status", "ollama", "--json", "--directory-state");
@@ -127,6 +143,9 @@ class AiProfileStatusTest {
         Files.createDirectory(directory.resolve("profile.vault"));
         run(2, Map.of(), "status", "ollama", "--json");
         Files.delete(directory.resolve("profile.vault"));
+        Files.createDirectory(directory.resolve("master.key.creating"));
+        run(2,Map.of(),"status","ollama","--directory-state","--json");
+        Files.delete(directory.resolve("master.key.creating"));
         if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(fixture("master.key"),
                     java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
@@ -151,7 +170,7 @@ class AiProfileStatusTest {
         run(2, Map.of(), "status", "ollama", "--directory-state", "--json");
         Files.delete(dir);
         Files.createDirectory(dir);
-        for (String name : new String[]{"master.key", "profile.vault", "configuring"}) {
+        for (String name : new String[]{"master.key", "profile.vault", "configuring", "master.key.creating"}) {
             Path link = Files.createSymbolicLink(dir.resolve(name), target.resolve("absent"));
             run(2, Map.of(), "status", "ollama", "--json");
             run(2, Map.of(), "status", "ollama", "--directory-state", "--json");

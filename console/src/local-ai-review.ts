@@ -168,6 +168,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  @if(snapshot();as report){
  <p><strong>{{p.label}} · {{report.state}}</strong></p>
  <p>{{report.advice}}</p>
+ @if(report.state==='BUSY_OR_INTERRUPTED'){<p class="warning">Active profile checks and maintenance refuse an observed configuration, key creation or publication interruption. Preserve the original protected files and markers; a separate backup can still be reviewed independently. A status observation is not a writer lock.</p>}
  <p>Directory observation: <strong>{{report.directoryState==='UNKNOWN'?'Inconclusive (older report)':report.directoryState}}</strong></p>
  <p class="muted">Unauthenticated metadata only. This snapshot may be outdated and cannot confirm credentials or availability.</p>
  }
@@ -183,6 +184,7 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  <div class="command-preview" role="region" aria-label="Profile backup command"><code>{{command}}</code></div>
  <p>Run only in your local terminal after profile changes have stopped. Replace NEW_BACKUP_ROOT_ABSOLUTE_PATH with a new absolute directory outside the active profile tree, under an existing private parent. Quote paths with spaces. It saves a verified encrypted pair without overwriting or activating a profile. Never enter paths or passphrases here. Select Backup below to review its success JSON.</p>
  }
+ @if(!backupCommand()){<p class="muted">Backup command withheld for a missing, incomplete or interrupted observation; preserve evidence and recheck a complete idle profile locally.</p>}
  <h4>Restore a wholly missing profile</h4>
  @if(restoreCommand();as command){
  <div class="command-preview" role="region" aria-label="Profile restore command"><code>{{command}}</code></div>
@@ -252,7 +254,11 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  <div class="command-preview" role="region" aria-label="Passphrase change backup review">
  <p>Keep the existing profile and its passphrase recoverable. In the original OS account, exclude other profile writers before running any command. Use a new separate private backup root, replacing placeholders locally:</p>
  <ol><li>Recheck setup status: <code>{{plan[0]}}</code></li>
+ @if(snapshot()?.state==='PRESENT_UNVERIFIED'&&snapshot()?.directoryState==='PRESENT'){
  <li>Create a verified encrypted backup: <code>{{plan[1]}}</code></li>
+ } @else {
+ <li>Backup command withheld until a fresh detailed present-directory status is reviewed.</li>
+ }
  <li>Independently check the retained backup: <code>{{plan[2]}}</code></li></ol>
  <p>Use the same intended backup root for its verification, with the current passphrase. Import a fresh status and BACKUP check report above. Its provider and scope are reported values only: the browser cannot establish that this is the same provider profile, machine, path, backup or current observation.</p>
  @if(rotationBackupReady()){
@@ -299,7 +305,7 @@ export class LocalAiReview implements OnDestroy{
  readonly offline=computed(()=>offlineCommand(this.selection()));
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
- readonly backupCommand=computed(()=>profileBackupCommand(this.providerId()));
+ readonly backupCommand=computed(()=>this.snapshot()&&this.snapshot()?.state!=='PRESENT_UNVERIFIED'?null:profileBackupCommand(this.providerId()));
  readonly restoreCommand=computed(()=>this.rotationPhase()==='NONE'&&this.snapshot()?.state==='ABSENT'&&this.snapshot()?.directoryState==='MISSING'?profileRestoreCommand(this.providerId()):null);
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;

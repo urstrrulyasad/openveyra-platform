@@ -31,11 +31,10 @@ public final class AiProfileStore {
     public State status(String provider) throws java.io.IOException {
         String id = ProviderCatalog.get(provider).id();
         Path directory = root.resolve(id);
-        Path marker = directory.resolve("configuring");
-        if (FileVaultStore.privateFilePresent(marker) || publicationPending(id)) return State.BUSY_OR_INTERRUPTED;
+        if (writerPending(id,directory)) return State.BUSY_OR_INTERRUPTED;
         boolean key = FileVaultStore.privateFilePresent(directory.resolve("master.key"));
         boolean vault = FileVaultStore.privateFilePresent(directory.resolve("profile.vault"));
-        if (FileVaultStore.privateFilePresent(marker) || publicationPending(id)) return State.BUSY_OR_INTERRUPTED;
+        if (writerPending(id,directory)) return State.BUSY_OR_INTERRUPTED;
         if (key != vault) return State.INCOMPLETE;
         return key ? State.PRESENT_UNVERIFIED : State.ABSENT;
     }
@@ -74,6 +73,14 @@ public final class AiProfileStore {
                 throw new SecurityException("Physical profile directory required");
         }
         return DirectoryState.PRESENT;
+    }
+
+    /** Both configuration and key creation/rewrap can leave protected
+     * interruption markers. Never treat an observed marker as idle or remove it. */
+    private boolean writerPending(String provider, Path directory) throws IOException {
+        return FileVaultStore.privateFilePresent(directory.resolve("configuring"))
+                || FileVaultStore.privateFilePresent(directory.resolve("master.key.creating"))
+                || publicationPending(provider);
     }
 
     private boolean publicationPending(String provider) throws IOException {
@@ -170,9 +177,7 @@ public final class AiProfileStore {
         var spec = ProviderCatalog.get(provider);
         config(provider, "validate", host);
         Path directory = root.resolve(provider);
-        Path marker = directory.resolve("configuring");
-        if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS) || publicationPending(provider))
-            throw new SecurityException("Profile is busy");
+        if (writerPending(spec.id(),directory)) throw new SecurityException("Profile is busy");
         try (var protector = new HeadlessKeyFileProtector(directory.resolve("master.key"), passphrase)) {
             var key = protector.unlock();
             if (!Files.exists(directory.resolve("profile.vault"), LinkOption.NOFOLLOW_LINKS))
@@ -180,8 +185,7 @@ public final class AiProfileStore {
             LocalVault vault = verifiedVault(new FileVaultStore(directory.resolve("profile.vault")), key, spec.id(), audit);
             var config = config(provider, vault.getScopedInternal(provider, MODEL), host);
             if (host != null) vault.exportScopedSealed(provider, config.vaultSecretName()); // presence only; loadInto authenticated all entries
-            if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS) || publicationPending(provider))
-                throw new SecurityException("Profile is busy");
+            if (writerPending(spec.id(),directory)) throw new SecurityException("Profile is busy");
             return new Profile(config, vault);
         }
     }

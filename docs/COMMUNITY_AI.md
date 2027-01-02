@@ -34,9 +34,11 @@ The encrypted, per-OS-user profiles live under
 PBKDF2/AES-GCM and each profile field is sealed with scoped authenticated
 encryption. File writes are owner-only and atomic; corrupt data, wrong
 passphrases, and missing keys are not silently replaced. A stale
-`configuring` marker means an interrupted writer: preserve the directory and
-resolve it locally only after confirming no writer is running. Back up the
-encrypted profile and its master-key file together and keep the passphrase
+`configuring`, `master.key.creating` or publication marker means an interrupted
+writer: preserve the directory and marker and investigate locally only after
+confirming no writer is running. The key marker can represent interrupted
+initialization or passphrase rewrap, even if both protected files exist. Back
+up the encrypted profile and its master-key file together and keep the passphrase
 separate. Loss of the passphrase cannot be recovered by OpenVeyra.
 
 Banking Mode is on by default for this local command. Only local Ollama, LM
@@ -346,9 +348,9 @@ remove a marker. The AI kill switch and Banking Mode still apply.
 
 - `ABSENT`: neither file was found. The original report does not distinguish an empty existing provider directory from a wholly missing directory.
 - `INCOMPLETE`: only one file was found. Preserve it and review a matching backup.
-- `BUSY_OR_INTERRUPTED`: a configuration marker was observed. Wait for any
-  writer to finish, then retry. If it persists, preserve the directory for
-  local recovery. A marker alone cannot establish that a writer has stopped.
+- `BUSY_OR_INTERRUPTED`: a configuration, key creation/rewrap or publication
+  marker was observed. Wait for any writer to finish, then retry. If it persists,
+  preserve the directory for local recovery. A marker alone cannot establish that a writer has stopped.
 - `PRESENT_UNVERIFIED`: both files were found. Use `manage ai check` to
   authenticate the profile locally. Status cannot detect corrupt contents.
 
@@ -549,7 +551,13 @@ passphrase separately. Stop all other profile writers, recheck the actual
 active profile locally, and stop on any refusal or interrupted marker.
 
 Run the passphrase-change command manually in the terminal, with the current
-passphrase and a different new passphrase twice. It rewraps the master key,
+passphrase and a different new passphrase twice. The AI command requires
+a complete idle profile and takes the same stable per-provider writer lock
+as configuration and restore before prompting. A held writer lock or an
+observed interruption marker refuses the operation; do not remove markers
+or the stable lock file. Active profile authentication also refuses an
+observed writer marker before and after loading the profile. The passphrase-
+change operation rewraps the master key,
 not the provider API key or underlying AES key, and does not authenticate
 the complete vault or emit a JSON change receipt. No provider is contacted.
 Keep old protected copies and their passphrases under the appropriate local
