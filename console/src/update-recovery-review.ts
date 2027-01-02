@@ -81,7 +81,7 @@ export class UpdateRecoveryReview implements OnDestroy {
  readonly bundleGuidance=bundleGuidance;
  private readonly native=viewChild(NativeInspectionReview);
  readonly mixedAdapters=computed(()=>this.native()?.comparison()==='MIXED_ADAPTERS');
- readonly nativeBlocked=computed(()=>this.mixedAdapters()||this.native()?.comparison()==='CONFLICT');
+ readonly nativeBlocked=computed(()=>this.mixedAdapters()||this.native()?.comparison()==='CONFLICT'||this.native()?.comparison()==='LEGACY_DEB');
  readonly bundleComparison=computed(()=>compareBundleRecovery(this.report(),this.bundle()));
  readonly bundleComparisonCopy=bundleComparisonCopy;
  readonly stateBlocked=computed(()=>this.nativeBlocked()||this.bundleComparison()==='CONFLICT'||this.bundleComparison()==='MANUAL_REVIEW');

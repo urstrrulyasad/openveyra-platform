@@ -40,6 +40,9 @@ import type {UpdateRecoveryReport} from './update-recovery';
  <p role="status">{{comparisonCopy.COMPATIBLE}}</p>
  <p class="warning">{{content.description}}</p>
  }
+ @case('LEGACY_DEB'){
+ <p role="status" class="warning">{{content.description}}</p>
+ }
  @case('NEEDS_STATE'){
  <p role="status">{{comparisonCopy.NEEDS_STATE}}</p>
  }

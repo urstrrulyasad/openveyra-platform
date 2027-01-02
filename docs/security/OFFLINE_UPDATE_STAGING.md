@@ -177,8 +177,9 @@ both Java executables and the management archive. This does **not** start a
 service or prove application readiness. After a successful commit, review
 the package and perform the normal service health and data checks.
 
-Exit 0 means committed; exit 3 means a failed candidate was replaced by
-the verified previous package. Exit 2 means refusal or an uncertain result:
+Exit 0 means committed or explicit prior confirmation/restoration; exit 3
+means a failed candidate left or was replaced by the verified previous package.
+Exit 2 means refusal or an uncertain result:
 inspect package manager state and the protected sibling .state.pending
 marker (for a state filename of state). If the native dpkg wait times out
 or is interrupted, or its input pipe cannot be closed reliably, the command
@@ -188,12 +189,27 @@ no package operations or post-install scripts are still running. Resolve any
 dpkg lock or database issues through normal system administration. Keep the
 marker intact and invoke the same command with **recover-deb** instead of
 activate-deb. Use exactly the original package pair and trust material.
-Recovery either reinstalls the prior package at the unchanged sequence or
-checks the already committed version; it cannot lower the protected sequence.
+Recovery confirms the exact retained prior package without replay when it
+is already installed, or restores the authenticated prior at the unchanged
+sequence when an exact signed candidate is verified installed. It checks
+only the committed candidate at the newer sequence; it cannot lower the
+protected sequence. A candidate replacement during the same authenticated
+invocation that completed but failed layout checks may still be restored,
+provided the observed selected package status matches that attempted candidate.
+Unrecognized versions, same-version prior drift, absent/partial installations
+not attributable to the completed attempt, unsafe paths, or uncertain package
+queries need manual review instead of automatic reinstall or downgrade.
 Both original manifests, the trusted key and journal are still required.
 Only for explicit recovery, a positively absent payload.bin in the unneeded
-stage may be tolerated: the candidate at the prior floor, or the prior
-package at the committed floor. The required payload must authenticate;
+stage may be tolerated: the candidate when the exact prior installation is
+confirmed at the prior floor, or the prior package at the committed floor.
+An installed candidate at the prior floor requires both original signed
+payloads and exact candidate installation evidence before explicit restoration.
+If that candidate ever started, do not run package-only restoration until an
+administrator has independently established database compatibility or restored
+a suitable authenticated offline backup. Package identity is not proof of
+unchanged H2 contents.
+The required payload must authenticate;
 a present unsafe path (including a dangling link) or uncertain absence
 is refused. Activation and read-only inspection still require both files.
 An expired or revoked recovery key needs independent operator intervention.
@@ -224,9 +240,10 @@ The installed collector/runtime must match the selected retained package
 and pass the existing dpkg and layout checks. There is no install, repair,
 service-control, journal cleanup or floor change.
 
-- REINSTALL_PREVIOUS: the prior signed package is still verified installed,
-  and its prior floor remains. A later **explicit** recover-deb reinstalls
-  the prior package even in this case; inspection itself does not.
+- CONFIRM_PREVIOUS: the prior signed package is still verified installed,
+  and its prior floor remains. A later **explicit** recover-deb rechecks the
+  exact prior installation and can clear the marker without replaying dpkg.
+  Inspection itself does not clear anything.
 - CONFIRM_COMMITTED: the signed candidate is verified installed and its
   sequence has already been committed. Downgrade is not eligible.
 
@@ -234,7 +251,7 @@ If the candidate appears installed but the previous floor remains, or the
 installation is absent, partially configured, ambiguous or the service
 state cannot be confirmed, inspection refuses (exit 2). Preserve evidence
 and review manually. This deliberately conservative read-only check does
-not change the explicit recovery contract. Exit 0 is a point-in-time
+not itself authorize explicit recovery. Exit 0 is a point-in-time
 observation with activationPerformed=false, never permission to change
 the package. The command does not lock dpkg or systemd, inspect customer
 data or establish schema downgrade safety. Keep the independent backup
@@ -250,7 +267,10 @@ installation type is operator-supplied context, not proof of origin.
 For an intended matching operation, also import the read-only
 `update state recovery --state STATE_FILE --json` observation. Studio
 compares phase/action compatibility only: RESTORE_PREVIOUS allows the
-prior-installation observation; CHECK_COMMITTED allows CONFIRM_COMMITTED.
+CONFIRM_PREVIOUS; CHECK_COMMITTED allows CONFIRM_COMMITTED. Studio may display
+older DEB REINSTALL_PREVIOUS receipts as legacy evidence, but cannot pair
+them for next-step guidance; obtain a fresh inspect-deb receipt. Direct
+MSI action interpretation is unchanged.
 Other phases (including EXE and legacy native phases), a contradictory
 action, or simultaneous EXE and direct-native reports withhold next-step
 guidance. Preserve evidence and recheck independently on the maintenance
@@ -275,9 +295,11 @@ Before committing a replacement, while the service remains offline, the
 adapter compares the two collectors without running either one. The H2
 driver must be byte-identical. Existing numbered H2 SQL migrations must
 retain their names and bytes, starting at V1 without gaps. Only additional
-consecutive versions are accepted. A confirmed mismatch after installation
-causes restoration of the prior signed package before advancing the floor;
-an ambiguous IO failure leaves the marker for explicit recovery. The
+consecutive versions are accepted. A confirmed layout mismatch after a
+completed signed candidate installation can restore the prior signed package
+without advancing the floor, but only for the known attempted candidate.
+An already intact prior installation is confirmed without dpkg replay. An
+ambiguous package or IO failure leaves the marker for manual review. The
 check does not inspect a live database, validate new SQL semantics, authorize
 schema downgrade or cover custom Flyway locations. Verify a backup and
 test the actual data migration separately before service restart.
