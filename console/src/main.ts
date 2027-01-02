@@ -10,8 +10,9 @@ import type {JdkRow} from './jdk-selection';
 import {DatePipe} from '@angular/common';
 import {alerts,heapPct,mib,validateFleet,operationRows,memoryRows,hasMemoryMetrics,hasOperationMetrics,hikariGauges} from './metrics';
 import type {Instance} from './metrics';
-import {decodeSchedule,encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
-import type {WorkflowMode} from './workflow';
+import {diagnosticCatalog,decodeSchedule,encodeSchedule,triggers,decodeWorkflow,encodeWorkflow,MAX_WORKFLOW_BYTES} from './workflow';
+import type {AgentRow,WorkflowMode} from './workflow';
+import {diagnosticInstances,diagnosticAgentAvailable,diagnosticReadiness} from './diagnostic-readiness';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
 import {intervalTrends,signedMib,signedCount,observed,trendCsv} from './trends';
@@ -25,7 +26,6 @@ import type {Lens} from './observe';
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
 import type {AuditRow} from './policy-review';
 type StudioTab = 'recovery'|'policy'|'observe'|'settings'|'fleet'|'jdks'|'agents'|'ai'|'security'|'audit'|'incidents'|'license'|'exchange'|'performance'|'archive';
-interface AgentRow {id:string;name:string;version:string;edition:string;execution:'telemetry'|'archive-required';capabilities:string[]}
 interface AgentReport {agentId:string;status:'OBSERVED'|'ATTENTION'|'INSUFFICIENT_DATA';metrics:Record<string,number>;recommendations:string[]}
 interface DiagnosticResult {instanceId:string;source:string;mode:WorkflowMode;advisoryOnly:boolean;succeeded:boolean;auditIntegrityOk:boolean;reports:AgentReport[]}
 interface ProviderRow {id:string;localOnly:boolean;authScheme:string;format:string;blockedByBankingMode:boolean;supportsFixedEndpoint:boolean;configured:boolean;liveQualified:boolean}
@@ -74,7 +74,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <option value="0">Paused</option><option value="5">Every 5 seconds</option>
  <option value="15">Every 15 seconds</option><option value="60">Every minute</option></select>
  <p>Controls this browser session only. Pausing lets an in-flight request finish. Disconnecting restores the default.</p>
- <button type="button" class="secondary" [disabled]="busy()" (click)="refresh()">Refresh now</button>
+ <button type="button" class="secondary" [disabled]="busy()||platformBusy()" (click)="refresh()">Refresh now</button>
  <p role="status">Last successful fleet refresh: {{lastRefresh() ? (lastRefresh() | date:'medium') : 'Unavailable'}}</p>
  </section>}
  @if(tab()==='observe'){
@@ -118,7 +118,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <article><span>Advisory alerts</span><strong>{{alertCount()}}</strong></article>
  </section>
  <section class="workspace">
- <div class="inventory"><div class="section-head"><h2>Instances</h2><button class="secondary" (click)="refresh()" [disabled]="busy()">Refresh</button></div>
+ <div class="inventory"><div class="section-head"><h2>Instances</h2><button class="secondary" (click)="refresh()" [disabled]="busy()||platformBusy()">Refresh</button></div>
  <label for="search">Filter by instance ID</label><input id="search" type="search" [value]="filter()" (input)="filter.set($any($event.target).value)">
  @if(filtered().length===0){<p class="muted">No matching telemetry instances.</p>}
  @for(vm of filtered();track vm.latest.instanceId){<button class="instance" [class.active]="selectedId()===vm.latest.instanceId" (click)="selection.set(vm.latest.instanceId)" [attr.aria-pressed]="selectedId()===vm.latest.instanceId">
@@ -205,8 +205,8 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <p>Build a sequential or parallel read-only diagnostic workflow from the built-in agents. It uses only retained telemetry from the chosen instance; no model, shell, attachment or automatic configuration change is invoked.</p>
  <label for="diagnostic-instance">Diagnostic instance</label>
  <select id="diagnostic-instance" [value]="diagnosticInstance()" (change)="chooseDiagnosticInstance($any($event.target).value)" [disabled]="diagnosticBusy()">
- <option value="">Select a JVM</option>
- @for(vm of fleet();track vm.latest.instanceId){<option [value]="vm.latest.instanceId">{{vm.latest.instanceId}}</option>}
+ <option value="" [selected]="!diagnosticInstance()">Select a JVM</option>
+ @for(vm of diagnosticChoices();track vm.latest.instanceId){<option [value]="vm.latest.instanceId" [selected]="diagnosticInstance()===vm.latest.instanceId">{{vm.latest.instanceId}}</option>}
  </select>
  <div class="scroll"><table><thead><tr><th>Name</th><th>Execution</th><th>Workflow order</th></tr></thead><tbody>
  @for(a of agents();track a.id){<tr><td>{{a.name}}</td><td>{{a.execution==='telemetry'?'Ready (telemetry)':'Archive evidence needed'}}</td>
@@ -220,12 +220,13 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <select id="workflow-mode" [value]="diagnosticMode()" (change)="setDiagnosticMode($any($event.target).value)" [disabled]="diagnosticBusy()">
  <option value="sequential">Sequential</option><option value="parallel">Parallel (read-only)</option></select>
  <p>Workflow: {{diagnosticPlan().join(diagnosticMode()==='parallel'?' · ':' → ') || 'No agents selected'}}</p>
- @if(diagnosticPlan().length>1){
+ @if(diagnosticPlan().length){
  <ol aria-label="Workflow order" class="flow-order">
  @for(step of diagnosticPlan();track step;let i=$index){
  <li><span>{{i+1}}. {{step}}</span>
  <button type="button" class="secondary" [attr.aria-label]="'Move '+step+' earlier'" [disabled]="diagnosticBusy()||i===0" (click)="moveStep(i,-1)">Earlier</button>
  <button type="button" class="secondary" [attr.aria-label]="'Move '+step+' later'" [disabled]="diagnosticBusy()||i===diagnosticPlan().length-1" (click)="moveStep(i,1)">Later</button>
+ @if(!diagnosticAgentAvailable(step)){<button type="button" class="secondary" [disabled]="diagnosticBusy()" (click)="toggleDiagnosticAgent(step)">Remove unavailable step</button>}
  </li>}</ol>}
  <div class="workflow-controls">
  <label for="workflow-name">Workflow name</label>
@@ -260,7 +261,8 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <code>openveyra manage flow import my-watch INSTANCE_UUID openveyra-schedule.json</code>
  <p>Check the plan with <code>openveyra manage flow list</code> before running <code>openveyra manage flow resume my-watch</code>. A local watcher or tick is required.</p>
  </details>
- <button type="button" (click)="runDiagnostics()" [disabled]="diagnosticBusy()||!diagnosticInstance()||!diagnosticPlan().length">Run diagnostic workflow</button>
+ <button type="button" (click)="runDiagnostics()" [disabled]="diagnosticBusy()||!!diagnosticBlocker()">Run diagnostic workflow</button>
+ @if(diagnosticBlocker();as blocker){<p class="muted" role="status">{{blocker}}</p>}
  @if(diagnosticBusy()){<p role="status">Analyzing retained samples…</p>}
  @if(diagnosticError()){<p role="alert" class="error">{{diagnosticError()}}</p>}
  @if(diagnosticResult();as result){
@@ -450,6 +452,10 @@ class ConsoleApp implements OnDestroy {
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
  readonly providers=signal<ProviderRow[]>([]);readonly auditRows=signal<AuditRow[]>([]);
  readonly diagnosticInstance=signal('');readonly diagnosticPlan=signal<string[]>([]);readonly diagnosticMode=signal<WorkflowMode>('sequential');
+ readonly diagnosticFleetReady=signal(false);readonly diagnosticCatalogReady=signal(false);
+ readonly diagnosticChoices=computed(()=>diagnosticInstances(this.fleet()));
+ readonly diagnosticAgentAvailable=(id:string)=>diagnosticAgentAvailable(this.agents(),id);
+ readonly diagnosticBlocker=computed(()=>diagnosticReadiness(this.diagnosticFleetReady(),this.diagnosticCatalogReady(),this.fleet(),this.agents(),this.diagnosticInstance(),this.diagnosticPlan()));
  readonly condition=signal('NEVER');readonly minutes=signal(15);readonly followUp=signal<string[]>([]);
  readonly scheduleText=computed(()=>{
   const ready=new Set(this.agents().filter(a=>a.execution==='telemetry').map(a=>a.id));
@@ -506,6 +512,7 @@ class ConsoleApp implements OnDestroy {
  }
  readonly platformErrors=signal<string[]>([]);
  readonly jdkSnapshot=computed(()=>this.error()||!this.reviewTime()||this.platformErrors().includes('JDKs')?null:this.jdks());
+ readonly platformBusy=signal(false);
  private platformController:AbortController|undefined;
  readonly advisoryRows=computed(()=>this.fleet().flatMap(vm=>alerts(vm).map(a=>({...a,instanceId:vm.latest.instanceId}))));
  readonly connected=signal(false);readonly busy=signal(false);readonly error=signal('');readonly status=signal('Disconnected');
@@ -532,7 +539,7 @@ class ConsoleApp implements OnDestroy {
  async loadPlatformData(){
   // One bounded poll at a time. Independent endpoint failures cannot keep stale security data visible.
   if(!this.token||this.platformController)return;
-  const gen=this.generation,controller=new AbortController();this.platformController=controller;
+  const gen=this.generation,controller=new AbortController();this.platformController=controller;this.platformBusy.set(true);
   const timeout=setTimeout(()=>controller.abort(),8000);
   const failures:string[]=[];let audit:AuditRow[]=[];
   const current=()=>gen===this.generation&&this.platformController===controller;
@@ -548,7 +555,9 @@ class ConsoleApp implements OnDestroy {
    await Promise.all([
     load('overview','/api/v1/platform/overview',v=>v as Overview,v=>this.overview.set(v)),
     load('JDKs','/api/v1/platform/jdks',jdkInventory,v=>this.jdks.set(v??[])),
-    load('agents','/api/v1/platform/agents',v=>array<AgentRow>(v),v=>this.agents.set(v??[])),
+    load('agents','/api/v1/platform/agents',diagnosticCatalog,v=>{
+     this.agents.set(v??[]);this.diagnosticCatalogReady.set(v!==null);this.reconcileDiagnostics();
+    }),
     load('AI providers','/api/v1/platform/ai/providers',v=>array<ProviderRow>(v),v=>this.providers.set(v??[])),
     load('audit','/api/v1/audit',auditEvents,v=>{audit=v??[];}),
     load('Shield','/api/v1/platform/shield',shieldStatus,v=>this.shield.set(v)),
@@ -563,7 +572,7 @@ class ConsoleApp implements OnDestroy {
    }
   }finally{
    clearTimeout(timeout);
-   if(current())this.platformController=undefined;
+   if(current()){this.platformController=undefined;this.platformBusy.set(false);}
   }
  }
 
@@ -591,9 +600,23 @@ class ConsoleApp implements OnDestroy {
    const link=document.createElement('a');link.href=url;link.download='openveyra-jvm-trends.csv';link.click();
   }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
  }
- chooseDiagnosticInstance(id:string){this.diagnosticInstance.set(id);this.diagnosticResult.set(null);this.diagnosticError.set('');}
+ private cancelDiagnostics(){
+  const old=this.diagnosticController;this.diagnosticController=undefined;old?.abort();
+  this.diagnosticBusy.set(false);this.diagnosticResult.set(null);this.diagnosticError.set('');
+ }
+ private reconcileDiagnostics(){
+  // A successful inventory update can invalidate a chosen JVM; a transport failure
+  // does not establish its disappearance. Never substitute a different JVM.
+  if(this.diagnosticFleetReady()&&this.diagnosticInstance()&&!this.diagnosticChoices().some(vm=>vm.latest.instanceId===this.diagnosticInstance()))this.diagnosticInstance.set('');
+  if(this.diagnosticBlocker())this.cancelDiagnostics();
+ }
+ chooseDiagnosticInstance(id:string){
+  if(this.diagnosticBusy())return;
+  this.diagnosticInstance.set(this.diagnosticChoices().some(vm=>vm.latest.instanceId===id)?id:'');
+  this.diagnosticResult.set(null);this.diagnosticError.set('');
+ }
  toggleDiagnosticAgent(id:string){
-  if(this.diagnosticBusy()||!this.agents().some(a=>a.id===id&&a.execution==='telemetry'))return;
+  if(this.diagnosticBusy()||(!this.diagnosticPlan().includes(id)&&!diagnosticAgentAvailable(this.agents(),id)))return;
   this.diagnosticPlan.update(plan=>plan.includes(id)?plan.filter(x=>x!==id):[...plan,id]);
   this.diagnosticResult.set(null);
  }
@@ -652,18 +675,18 @@ class ConsoleApp implements OnDestroy {
  }
  async runDiagnostics(){
   const instance=this.diagnosticInstance(),plan=this.diagnosticPlan(),mode=this.diagnosticMode();
-  if(this.diagnosticBusy()||!this.token||!plan.length||!this.fleet().some(x=>x.latest.instanceId===instance)
-   ||!plan.every(id=>this.agents().some(a=>a.id===id&&a.execution==='telemetry')))return;
+  if(this.diagnosticBusy()||!this.token||this.diagnosticBlocker())return;
   const gen=this.generation,controller=new AbortController();this.diagnosticController=controller;
+  const current=()=>gen===this.generation&&this.diagnosticController===controller;
   this.diagnosticBusy.set(true);this.diagnosticError.set('');this.diagnosticResult.set(null);
   const timeout=setTimeout(()=>controller.abort(),8000);
   try{
    const result=await this.fetchJson<DiagnosticResult>('/api/v1/platform/diagnostics/'+encodeURIComponent(instance)+'/'+plan.map(encodeURIComponent).join(',')+'/'+mode,controller.signal);
-   if(gen!==this.generation)return;
+   if(!current()||this.diagnosticBlocker()||this.diagnosticInstance()!==instance)return;
    if(result.instanceId!==instance||result.source!=='tenant-telemetry'||result.mode!==mode||result.advisoryOnly!==true||!Array.isArray(result.reports))throw Error('Invalid diagnostic result');
    this.diagnosticResult.set(result);
-  }catch{if(gen===this.generation)this.diagnosticError.set('Diagnostic workflow unavailable or no retained telemetry. Try again after refreshing.');}
-  finally{clearTimeout(timeout);if(gen===this.generation)this.diagnosticBusy.set(false);}
+  }catch{if(current())this.diagnosticError.set('Diagnostic workflow unavailable or no retained telemetry. Try again after refreshing.');}
+  finally{clearTimeout(timeout);if(current()){this.diagnosticController=undefined;this.diagnosticBusy.set(false);}}
  }
 
  moveStep(index:number,direction:-1|1){
@@ -686,18 +709,18 @@ class ConsoleApp implements OnDestroy {
   try{
    const raw=await this.fetchJson<unknown>('/api/v1/instances',controller.signal);
    const result=validateFleet(raw);if(gen!==this.generation)return;
-   this.fleet.set(result);this.connected.set(true);this.status.set('Connected');
+   this.fleet.set(result);this.diagnosticFleetReady.set(true);this.reconcileDiagnostics();this.connected.set(true);this.status.set('Connected');
    void this.loadPlatformData();
    this.lastRefresh.set(Date.now());
    if(!this.timer&&this.pollSeconds())this.changePolling(this.pollSeconds());
   }catch(e){
-   if(gen!==this.generation)return;this.error.set(e instanceof Error?e.message:'Request failed');this.status.set('Connection error');
+   if(gen!==this.generation)return;this.error.set(e instanceof Error?e.message:'Request failed');this.status.set('Connection error');this.diagnosticFleetReady.set(false);this.reconcileDiagnostics();
    if(!this.connected())this.token='';
   }finally{clearTimeout(timeout);if(gen===this.generation)this.busy.set(false);}
  }
 
  logout(){
-  this.generation++;this.clearArchiveReport();this.controller?.abort();this.diagnosticController?.abort();this.platformController?.abort();this.platformController=undefined;if(this.timer)clearInterval(this.timer);
+  this.generation++;this.clearArchiveReport();this.controller?.abort();this.cancelDiagnostics();this.diagnosticFleetReady.set(false);this.diagnosticCatalogReady.set(false);this.platformController?.abort();this.platformController=undefined;this.platformBusy.set(false);if(this.timer)clearInterval(this.timer);
   this.pollSeconds.set(5);this.lastRefresh.set(null);this.lens.set('gc');this.observeFilter.set('');
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.resetAudit();this.reviewTime.set(null);this.policyRows.set([]);this.providers.set([]);this.auditRows.set([]);this.overview.set(null);

@@ -504,3 +504,30 @@ test('isolated heap handoff rejects unsafe endpoints and ambiguous, expired or i
  const boundary={...last,receivedAtEpochMs:now-MAX_HEAP_SAMPLE_AGE_MS};
  assert(heapHandoff([{latest:boundary,history:[boundary]}],last.instanceId,endpoint,now));
 });
+
+import {diagnosticReadiness,diagnosticInstances,diagnosticAgentAvailable} from '../src/diagnostic-readiness.ts';
+test('diagnostic readiness uses one explicitly selected current JVM and one ready catalog entry per step',()=>{
+ const vm={latest:sample,history:[sample]},other={latest:{...sample,instanceId:'00000000-0000-0000-0000-000000000002'},history:[]};
+ const agents=[{id:'memory-analysis',execution:'telemetry'}],plan=['memory-analysis'];
+ assert.equal(diagnosticReadiness(true,true,[vm,other],agents,sample.instanceId,plan),'');
+ for(const fleet of [[],[other],[vm,vm,other]])assert.match(diagnosticReadiness(true,true,fleet,agents,sample.instanceId,plan),/uniquely listed JVM/);
+ assert.deepEqual(diagnosticInstances([vm,vm,other]),[other]);
+ assert.match(diagnosticReadiness(true,true,[vm],agents,'',plan),/Select/);
+ assert.match(diagnosticReadiness(false,true,[vm],agents,sample.instanceId,plan),/Fleet telemetry is unavailable/);
+ assert.match(diagnosticReadiness(true,false,[vm],agents,sample.instanceId,plan),/catalog is unavailable/);
+ assert.match(diagnosticReadiness(true,true,[vm],agents,sample.instanceId,[]),/Choose/);
+ for(const catalog of [[],[...agents,...agents],[{id:'memory-analysis',execution:'archive-required'}]]) {
+  assert(!diagnosticAgentAvailable(catalog,'memory-analysis'));
+  assert.match(diagnosticReadiness(true,true,[vm],catalog,sample.instanceId,plan),/selected diagnostic agent is unavailable/);
+ }
+ assert.deepEqual(plan,['memory-analysis']);
+});
+
+import {diagnosticCatalog} from '../src/workflow.ts';
+test('refuse ambiguous or malformed catalogs and unknown telemetry handlers',()=>{
+ const agent={id:'memory-analysis',name:'Memory Analysis Agent',execution:'telemetry'};
+ const archive={id:'java-security',name:'Java Security Agent',execution:'archive-required'};
+ assert.deepEqual(diagnosticCatalog([{...agent,version:'1.0'},archive]),[agent,archive]);
+ for(const bad of [null,[null],[agent,agent],[{...agent,id:'other'}],[{...agent,name:''}],
+    [{...archive,execution:'telemetry'}],[{...agent,execution:'unknown'}]])assert.throws(()=>diagnosticCatalog(bad));
+});
