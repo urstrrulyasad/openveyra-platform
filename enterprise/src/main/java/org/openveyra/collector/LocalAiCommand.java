@@ -60,7 +60,7 @@ final class LocalAiCommand {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
-                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>]");
+                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
                 return 0;
@@ -127,6 +127,8 @@ final class LocalAiCommand {
                         Instant.ofEpochMilli(row.at()), row.provider(), row.outcome(), row.amount());
                 return 0;
             }
+            boolean checkJson = "check".equals(args[0]) && args.length >= 3 && "--json".equals(args[args.length-1]);
+            if (checkJson) args = Arrays.copyOf(args, args.length-1);
             String host = null;
             if (args.length >= 4 && "--host".equals(args[args.length-2])) {
                 host = args[args.length-1];
@@ -180,8 +182,16 @@ final class LocalAiCommand {
             if (check) {
                 if (backupCheck) {
                     validateBackup(profiles, Path.of(args[3]), provider);
-                    out.println("Selected encrypted backup verified. Nothing restored or activated.");
                 }
+                if (checkJson) {
+                    // Report only a successful local authentication; no private profile, path,
+                    // host, model, timestamps or credentials. Denials produce no report.
+                    out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                            "schemaVersion", 1, "kind", "openveyra-ai-check", "provider", spec.id(),
+                            "source", backupCheck ? "BACKUP" : "ACTIVE", "state", "LOCAL_VERIFIED")));
+                    return out.checkError() ? 2 : 0;
+                }
+                if (backupCheck) out.println("Selected encrypted backup verified. Nothing restored or activated.");
                 out.println("Encrypted profile and provider binding verified locally. No provider contacted.");
                 out.println("Connectivity, credential validity and model availability were not tested.");
                 return 0;

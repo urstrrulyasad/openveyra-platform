@@ -1,15 +1,15 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
-import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES} from './local-ai';
+import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
-import type {OfflineSignal} from './local-ai';
+import type {OfflineSignal,CheckSource} from './local-ai';
 
 @Component({
  selector:'ov-local-ai-review',
  template:`
  <section class="detail local-ai-review">
  <div class="section-head"><h2>Local AI review</h2><button type="button" class="secondary" (click)="clear()">Clear local AI selection</button></div>
- <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage and profile status reports; it cannot launch a terminal, read profiles or contact a model.</p>
+ <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage, profile status and check reports; it cannot launch a terminal, read profiles or contact a model.</p>
  <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks offline signal review and profile checks. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
  <h3>Local usage snapshot</h3>
  <p>Run <code>openveyra manage ai usage --json</code> in your terminal. Choose only its redacted UTF-8 JSON output, not a profile or ledger. The file stays in this tab and is cleared on disconnect.</p>
@@ -71,8 +71,27 @@ import type {OfflineSignal} from './local-ai';
  @if(p.host){<p>Replace CONFIGURED_DNS_HOST in your own terminal with the public DNS hostname already enrolled in your encrypted profile, not a URL. Do not enter it here.</p>}
  @if(!p.local){<p class="warning">This external-provider profile check is refused when local CLI Banking Mode is on (the default). Do not change a restricted installation's policy to run it.</p>}
  <p>The CLI prompts for your profile passphrase with terminal echo disabled. It checks local encrypted state and endpoint binding only; no request is made to the configured provider. A successful check does not establish model availability, API key validity or live qualification.</p>
+ <h4>Review a local verification report</h4>
+ <label for="ai-check-source">Profile check source</label>
+ <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
+ <option value="ACTIVE">Active profile</option><option value="BACKUP">Separate backup</option>
+ </select>
+ @if(reportCommand();as command){
+ <div class="command-preview" role="region" aria-label="Profile report command"><code>{{command}}</code></div>
+ }
+ @if(checkSource()==='BACKUP'){
+ <p>Replace BACKUP_ROOT_ABSOLUTE_PATH in your own terminal with an absolute private backup root outside the active profile tree, containing the selected provider subdirectory. Quote paths with spaces. Do not enter paths here. Checking a backup never restores or activates it.</p>
+ }
+ <p>Only after a successful exit, save the redacted JSON output from the terminal to a file. This report identifies a provider and active or backup scope, not an exact backup, path or resource host.</p>
+ <label for="ai-check-file">Profile check JSON (up to 1 KiB)</label>
+ <input id="ai-check-file" type="file" accept=".json,application/json" (change)="loadCheck($any($event.target))">
+ @if(checkMessage()){<p role="status">{{checkMessage()}}</p>}
+ @if(checkReport();as report){
+ <p><strong>{{p.label}} · {{report.source==='BACKUP'?'Backup':'Active'}} local verification reported</strong></p>
+ <p class="muted">This unauthenticated report may be stale or fabricated. It does not prove this is the intended backup, current profile, accepted API key or available model. Nothing was verified by this browser, restored or activated.</p>
+ }
  } @else {<p class="muted">Choose a supported catalog provider to see its local check command.</p>}
- <p class="muted">This browser never accepts passphrases, API keys, prompts, profile files or hostnames. Selections stay in memory and clear upon leaving AI Providers or disconnecting.</p>
+ <p class="muted">This browser never accepts passphrases, API keys, prompts, profile files, paths or hostnames. Selections stay in memory and clear upon leaving AI Providers or disconnecting.</p>
  </section>`
 })
 export class LocalAiReview implements OnDestroy{
@@ -103,7 +122,31 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.statusRequest)this.statusMessage.set('Profile status refused. Choose the CLI status JSON for the selected provider.');
   }
  }
+ readonly checkSource=signal<CheckSource>('ACTIVE');
+ readonly reportCommand=computed(()=>profileReportCommand(this.providerId(),this.checkSource()));
+ readonly checkReport=signal<ReturnType<typeof decodeProfileCheck>|null>(null);
+ readonly checkMessage=signal('');
+ private checkRequest=0;
+ chooseSource(source:string){
+  this.checkRequest++;this.checkReport.set(null);this.checkMessage.set('');
+  this.checkSource.set(source==='BACKUP'?'BACKUP':'ACTIVE');
+ }
+ async loadCheck(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  const id=++this.checkRequest;
+  this.checkReport.set(null);this.checkMessage.set('Reading profile check…');
+  try{
+   if(file.size>MAX_AI_CHECK_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.checkRequest)return;
+   this.checkReport.set(decodeProfileCheck(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.providerId(),this.checkSource()));
+   this.checkMessage.set('Profile check report loaded.');
+  }catch{
+   if(id===this.checkRequest)this.checkMessage.set('Profile check refused. Choose CLI check JSON for the selected provider and source.');
+  }
+ }
  choose(id:string){
+  this.chooseSource('ACTIVE');
   this.statusRequest++;this.snapshot.set(null);this.statusMessage.set('');
   this.providerId.set(providerChoice(id)?.id??'');}
  readonly usage=signal<AiUsageSnapshot|null>(null);
