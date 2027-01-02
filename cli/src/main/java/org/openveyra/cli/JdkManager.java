@@ -71,8 +71,10 @@ public final class JdkManager {
             try (Stream<Path> children = Files.list(root)) {
                 var it = children.filter(Files::isDirectory).iterator();
                 while (it.hasNext()) addCandidate(found, it.next(), currentDefault,strictMetadata);
-            } catch (java.nio.file.AccessDeniedException ignored) {
-                // An inaccessible optional inventory root must not hide other installations.
+            } catch (java.nio.file.AccessDeniedException denied) {
+                // Inventory is best-effort, but checked selection may not
+                // infer uniqueness when a recognized root cannot be enumerated.
+                if (strictMetadata) throw denied;
             }
         }
         return found.values().stream()
@@ -294,7 +296,7 @@ public final class JdkManager {
     public String selectInstalled(String version, List<Path> roots) throws IOException {
         validateVersionToken(version);
         return withSelectionLock(() -> {
-            String resolved = unique(matching(version.trim(), roots)).version();
+            String resolved = unique(matching(version.trim(), roots, true)).version();
             Selection current = readSelection();
             String active = current.active() == null ? DEFAULT_MAJOR : current.active();
             if (!resolved.equals(active)) writeSelection(new Selection(resolved, active));
@@ -309,7 +311,7 @@ public final class JdkManager {
             if (current.previous() == null || current.previous().equals(current.active()))
                 throw new IllegalStateException("No previous JDK selection recorded for rollback");
             // Validate the old preference but restore its original scope (major vs exact).
-            unique(matching(current.previous(), roots));
+            unique(matching(current.previous(), roots, true));
             writeSelection(new Selection(current.previous(), null));
             return current.previous();
         });
