@@ -846,6 +846,56 @@ test('evaluation review rejects impossible summaries, unknown data and ambiguous
  ]) assert.throws(()=>decodeEvaluationComparison(bad),bad.slice(0,150));
 });
 
+import {pairedSlotCounts} from '../src/ai-evaluation.ts';
+function repeatedEvaluationFixture(){
+ const base=evaluationComparisonFixture();
+ return {...base,kind:'openveyra-ai-evaluation-repeat-comparison',sameDeclaredModel:true,
+  left:{modelOrders:3,exactOrders:1,providerFallbacks:1,unavailable:1,untested:1,identicalModelPairs:1,doubleFallbackPairs:0,
+   outcomes:[['OTHER_ORDER','OTHER_ORDER'],['EXACT','UNTESTED'],['FALLBACK','UNAVAILABLE']]},
+  right:{modelOrders:3,exactOrders:1,providerFallbacks:1,unavailable:1,untested:1,identicalModelPairs:0,doubleFallbackPairs:0,
+   outcomes:[['OTHER_ORDER','OTHER_ORDER'],['UNAVAILABLE','EXACT'],['FALLBACK','UNTESTED']]},
+  pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY'],['BOTH_FALLBACK','NO_MODEL_ORDER']]};
+}
+test('same declared model review compares only valid corresponding model orders and preserves inconclusive slots',()=>{
+ const original=decodeEvaluationComparison(JSON.stringify(evaluationComparisonFixture()));
+ assert.equal(original.sameDeclaredModel,undefined);assert.equal(original.pairedSlots,undefined);
+ const fixture=repeatedEvaluationFixture();
+ const report=decodeEvaluationComparison(JSON.stringify(fixture));
+ assert.equal(report.sameDeclaredModel,true);
+ assert.deepEqual(report.pairedSlots,fixture.pairedSlots);
+ assert.deepEqual(pairedSlotCounts(report.pairedSlots!).map(row=>row.count),[1,1,1,1,1,1]);
+ assert.equal(report.sameDeclaredRuntime,false);
+ for(const bad of [
+  {...fixture,sameDeclaredModel:false},{...fixture,sameDeclaredModel:'true'},{...fixture,kind:'openveyra-ai-evaluation-comparison'},
+  {...fixture,pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY']]},
+  {...fixture,pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['BOTH_FALLBACK','RIGHT_MODEL_ONLY'],['BOTH_FALLBACK','NO_MODEL_ORDER']]},
+  {...fixture,pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY'],['IDENTICAL_MODEL_ORDER','NO_MODEL_ORDER']]},
+  {...fixture,pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY'],['BOTH_FALLBACK','DIFFERENT_MODEL_ORDER']]},
+  {...fixture,pairedSlots:[['IDENTICAL_MODEL_ORDER','DIFFERENT_MODEL_ORDER'],['LEFT_MODEL_ONLY','RIGHT_MODEL_ONLY'],['BOTH_FALLBACK','UNSUPPORTED']]},
+  {...fixture,modelSha256:'a'.repeat(64)}
+ ])assert.throws(()=>decodeEvaluationComparison(JSON.stringify(bad)));
+ const bothExact={...structuredClone(fixture),left:{...fixture.left,exactOrders:3,outcomes:[['EXACT','EXACT'],['EXACT','UNTESTED'],['FALLBACK','UNAVAILABLE']]},
+  right:{...fixture.right,exactOrders:3,identicalModelPairs:1,outcomes:[['EXACT','EXACT'],['UNAVAILABLE','EXACT'],['FALLBACK','UNTESTED']]}};
+ assert.throws(()=>decodeEvaluationComparison(JSON.stringify(bothExact))); // same expected order cannot differ
+ bothExact.pairedSlots[0][1]='IDENTICAL_MODEL_ORDER';
+ assert.equal(decodeEvaluationComparison(JSON.stringify(bothExact)).pairedSlots?.[0][1],'IDENTICAL_MODEL_ORDER');
+ // Cross-run equivalences must be feasible with the within-file identical
+ // pair totals, even when OTHER_ORDER categories conceal exact sequences.
+ const bothPairedIdentical=structuredClone(fixture);
+ bothPairedIdentical.pairedSlots[0][1]='IDENTICAL_MODEL_ORDER';
+ assert.throws(()=>decodeEvaluationComparison(JSON.stringify(bothPairedIdentical))); // left repeated, right not
+ bothPairedIdentical.right.identicalModelPairs=1;
+ assert(decodeEvaluationComparison(JSON.stringify(bothPairedIdentical)).pairedSlots);
+ const conflictingWithinTotals=structuredClone(fixture);
+ conflictingWithinTotals.right.identicalModelPairs=1;
+ assert.throws(()=>decodeEvaluationComparison(JSON.stringify(conflictingWithinTotals))); // one cross match and one mismatch, both sides repeated
+ conflictingWithinTotals.pairedSlots[0][0]='DIFFERENT_MODEL_ORDER';
+ assert(decodeEvaluationComparison(JSON.stringify(conflictingWithinTotals)).pairedSlots); // repeated A versus repeated B is possible
+ const line=JSON.stringify(fixture);
+ assert.throws(()=>decodeEvaluationComparison(line.replace('"sameDeclaredModel":true','"sameDeclaredModel":false,"sameDeclaredModel":true')));
+ assert.throws(()=>decodeEvaluationComparison(line.replace('IDENTICAL_MODEL_ORDER','IDENTICAL_MODEL_\\u004fRDER')));
+});
+
 import {evaluationCommands,decodePastedEvaluationComparison} from '../src/ai-evaluation.ts';
 test('evaluation commands use only the fixed loopback provider and preserves synthetic multiplicity',()=>{
  for(const provider of ['ollama','llama-cpp','lm-studio']){

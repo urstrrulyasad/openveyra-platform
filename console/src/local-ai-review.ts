@@ -2,7 +2,7 @@ import {Component,computed,signal,OnDestroy} from '@angular/core';
 import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand,profileRestoreCommand} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
-import {decodeEvaluationComparison,decodePastedEvaluationComparison,evaluationCommands,evaluationProviders,MAX_AI_EVALUATION_BYTES,outcomeLabels} from './ai-evaluation';
+import {decodeEvaluationComparison,decodePastedEvaluationComparison,evaluationCommands,evaluationProviders,MAX_AI_EVALUATION_BYTES,outcomeLabels,pairedLabels,pairedSlotCounts} from './ai-evaluation';
 import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview,fallbackOfflineSelection} from './local-ai';
@@ -93,7 +93,8 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  } @else {<p class="muted">No valid triage report loaded.</p>}
  <h3>Compare declared local AI evaluations</h3>
  <p>Use the terminal to generate a template and compare two independently retained evaluation files. Review only the resulting comparison JSON here, not the template, individual receipts, model files or private settings.</p>
- <div class="command-preview" role="region" aria-label="Evaluation comparison commands"><code>openveyra manage ai evaluation-template --json</code><br><code>openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --json</code></div>
+ <div class="command-preview" role="region" aria-label="Evaluation comparison commands"><code>openveyra manage ai evaluation-template --json</code><br><code>openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --json</code><br><code>openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --same-model --json</code></div>
+ <p>Use the original comparison when two distinct model digests are declared. Use the opt-in same-model repeat comparison for two separately retained suites of a single declared model, including when runtime or settings declarations have changed. Do not reuse the same file or copy runs to manufacture repeatability. Neither command verifies the actual model or performs any model call.</p>
  <label for="evaluation-provider">Local evaluation CLI provider</label>
  <select id="evaluation-provider" [value]="evaluationProvider()" (change)="chooseEvaluationProvider($any($event.target).value)">
  <option value="">Choose a loopback provider</option>
@@ -116,14 +117,16 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  @if(evaluationMessage()){<p role="status">{{evaluationMessage()}}</p>}
  @if(evaluation();as evaluation){
  <div class="section-head"><h4>Declared evaluation comparison</h4><button type="button" class="secondary" (click)="clearEvaluation()">Clear evaluation comparison</button></div>
- <p class="warning">Unauthenticated declaration only. This does not establish distinct real models, independent runs, ranking accuracy, policy compliance or model safety.</p>
+ <p class="warning">Unauthenticated declaration only. This does not establish real model identities, independent runs, ranking accuracy, policy compliance or model safety.</p>
+ @if(evaluation.sameDeclaredModel){<h5>Same declared model · repeat comparison</h5>}
+ @else{<h5>Distinct model digests declared</h5>}
  <dl>
  <div><dt>Declared provider</dt><dd>{{evaluation.sameDeclaredProvider?'Same':'Different'}}</dd></div>
  <div><dt>Declared runtime</dt><dd>{{evaluation.sameDeclaredRuntime?'Same':'Different'}}</dd></div>
  <div><dt>Declared settings</dt><dd>{{evaluation.sameDeclaredSettings?'Same':'Different'}}</dd></div>
  </dl>
  @if(!evaluation.sameDeclaredProvider||!evaluation.sameDeclaredRuntime||!evaluation.sameDeclaredSettings){
- <p class="warning">Declared conditions differ. Do not attribute outcome differences to the models alone.</p>
+ <p class="warning">Declared conditions differ. {{evaluation.sameDeclaredModel?'Do not infer that a provider, runtime or settings change caused outcome differences.':'Do not attribute outcome differences to the models alone.'}}</p>
  }
  @for(side of evaluationSides;track side){
  <h5>{{side==='left'?'Left':'Right'}} · six declared run slots</h5>
@@ -139,6 +142,14 @@ import {recoveryHandoff,reviewRecovery,recoveryReviewLabels,profilePassphrasePla
  <ol [attr.aria-label]="side+' scenario outcomes'">
  @for(pair of evaluation[side].outcomes;track $index){<li>Scenario {{$index+1}}: Run 1 · {{evaluationLabels[pair[0]]}}; Run 2 · {{evaluationLabels[pair[1]]}}</li>}
  </ol>
+ }
+ @if(evaluation.pairedSlots;as paired){
+ <h5>Corresponding scenario/run slots across both files</h5>
+ <dl>@for(item of evaluationPairCounts(paired);track item.code){<div><dt>{{item.label}}</dt><dd>{{item.count}} / 6</dd></div>}</dl>
+ <ol aria-label="Paired scenario outcomes">
+ @for(pair of paired;track $index){<li>Scenario {{$index+1}}: Run 1 · {{evaluationPairedLabels[pair[0]]}}; Run 2 · {{evaluationPairedLabels[pair[1]]}}</li>}
+ </ol>
+ <p class="muted">Corresponding run positions compare only redacted ordered signal codes. Identical orders may be incorrect; even repeated codes cannot identify individual observations. A slot with only one or no model order is not an order match or mismatch. The browser cannot verify independent files, actual model identity, timing, causal effects, reproducibility or qualification.</p>
  }
  <p class="muted">Expected order matches compare fixed synthetic priorities, not ground truth. Identical model pairs can repeat an incorrect order. Fallbacks are not correct rankings and their causes are unknown: unsupported output, timeout and policy denial cannot be distinguished by this summary. Unavailable means no usable receipt; untested means no observation. Nothing runs automatically.</p>
  } @else {<p class="muted">No valid evaluation comparison loaded.</p>}
@@ -444,6 +455,7 @@ export class LocalAiReview implements OnDestroy{
  readonly evaluationMessage=signal('');
  readonly evaluationSides=['left','right'] as const;
  readonly evaluationLabels=outcomeLabels;
+ readonly evaluationPairedLabels=pairedLabels;readonly evaluationPairCounts=pairedSlotCounts;
  private evaluationRequest=0;
  clearEvaluation(){this.evaluationRequest++;this.evaluation.set(null);this.evaluationMessage.set('');}
  private reviewEvaluationLine(text:string){
