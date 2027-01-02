@@ -125,7 +125,10 @@ staging directory contains only the expected nonempty regular database file.
 A directory, symlink or empty file in its place is INVALID_DATABASE. If that check fails, the CLI reports
 fixed categories: TRACE, TEMP, LOCK, UNKNOWN, INVALID_DATABASE or MISSING_DATABASE. The
 categories describe observed entries, not the underlying cause or proof of
-an active writer. No sidecar contents, paths or database credentials are
+an active writer. The fixed `phase=` label identifies the last completed recovery step (extraction,
+closed schema check, Flyway history/migrate/validate, or final boundary). The exact-file
+check runs after each such step and again before publication, so recovery stops at the
+first observed unexpected entry. No sidecar contents, paths or database credentials are
 reported. Retain the original snapshot and investigate the failed operation;
 do not delete sidecars to force publication.
 No arbitrary SQL or JDBC URL is accepted. Do not open snapshots from

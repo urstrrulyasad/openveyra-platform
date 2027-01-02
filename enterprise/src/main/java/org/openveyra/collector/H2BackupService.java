@@ -139,24 +139,28 @@ final class H2BackupService {
             Path dbFile = database.resolve(dbName + ".mv.db");
             extractSingleMvStore(verified.resolve(BACKUP_ZIP), dbFile);
             FileVaultStore.restrictOwnerOnly(dbFile);
+            requireExactStagingContents(database, dbFile, StagingPhase.EXTRACTION);
             // IFEXISTS prevents a malformed archive from being accepted as a newly created empty database.
             String url = "jdbc:h2:file:" + real.resolve(dbName)
                     + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE;ACCESS_MODE_DATA=r";
             try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
                 verifyOpenVeyraSchema(conn);
             }
+            requireExactStagingContents(database, dbFile, StagingPhase.INITIAL_SCHEMA_CHECK);
             if (action == Action.UPGRADE_COPY) {
                 // Never run DDL against the original DB or the snapshot. H2 DDL can auto-commit;
                 // a failed or partial migration must stay inside disposable private staging.
-                migrateCopy("jdbc:h2:file:" + real.resolve(dbName) + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE", dbUser, dbPassword);
+                migrateCopy("jdbc:h2:file:" + real.resolve(dbName) + ";IFEXISTS=TRUE;AUTO_SERVER=FALSE",
+                        dbUser, dbPassword, database, dbFile);
                 try (Connection conn = DriverManager.getConnection(url, dbUser, dbPassword)) {
                     verifyOpenVeyraSchema(conn);
                     verifySampleIndex(conn);
                 }
+                requireExactStagingContents(database, dbFile, StagingPhase.FINAL_SCHEMA_CHECK);
             }
             // Check and restore must enforce the same final file boundary as upgrade.
             // Close all database handles before inspecting; never ignore an unexpected sidecar.
-            requireExactStagingContents(database, dbFile);
+            requireExactStagingContents(database, dbFile, StagingPhase.FINAL_BOUNDARY);
             if (publish) {
                 FileVaultStore.restrictOwnerOnly(dbFile);
                 RecoveryManager.publishNewDirectory(database, target);
@@ -172,16 +176,23 @@ final class H2BackupService {
 
     private enum StagingIssue { MISSING_DATABASE, INVALID_DATABASE, TRACE, TEMP, LOCK, UNKNOWN }
 
-    /** Fixed-category diagnostics only. Do not include file names, URLs or trace contents. */
+    enum StagingPhase { EXTRACTION, INITIAL_SCHEMA_CHECK, HISTORY_CHECK, MIGRATION, MIGRATION_VALIDATION,
+        CURRENT_HISTORY_CHECK, FINAL_SCHEMA_CHECK, FINAL_BOUNDARY }
+
+    /** Fixed-category and fixed-phase diagnostics only. Never include names, URLs or trace contents. */
     static final class UnexpectedStagingContents extends SQLException {
-        private UnexpectedStagingContents(java.util.EnumSet<StagingIssue> issues) {
-            super("Unexpected staging contents: " + issues);
+        private UnexpectedStagingContents(java.util.EnumSet<StagingIssue> issues, StagingPhase phase) {
+            super("Unexpected staging contents: " + issues + (phase == null ? "" : "; phase=" + phase));
         }
     }
 
     static void requireExactStagingContents(Path database, Path dbFile) throws IOException, SQLException {
+        requireExactStagingContents(database, dbFile, null);
+    }
+
+    static void requireExactStagingContents(Path database, Path dbFile, StagingPhase phase) throws IOException, SQLException {
         if (!Files.isDirectory(database, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            throw new UnexpectedStagingContents(java.util.EnumSet.of(StagingIssue.INVALID_DATABASE));
+            throw new UnexpectedStagingContents(java.util.EnumSet.of(StagingIssue.INVALID_DATABASE), phase);
         try (var files = Files.list(database)) {
             var entries = files.toList();
             var issues = java.util.EnumSet.noneOf(StagingIssue.class);
@@ -211,16 +222,18 @@ final class H2BackupService {
                     issues.add(StagingIssue.UNKNOWN);
                 }
             }
-            if (!issues.isEmpty()) throw new UnexpectedStagingContents(issues);
+            if (!issues.isEmpty()) throw new UnexpectedStagingContents(issues, phase);
         }
     }
 
-    private static void migrateCopy(String url, String user, String password) throws SQLException {
+    private static void migrateCopy(String url, String user, String password, Path database, Path dbFile)
+            throws IOException, SQLException {
         Flyway flyway = Flyway.configure().dataSource(url, user, password)
                 .locations("classpath:db/migration-h2").target("2").loggers(new String[0])
                 .ignoreMigrationPatterns(new String[0]).baselineOnMigrate(false).cleanDisabled(true)
                 .skipDefaultCallbacks(true).validateOnMigrate(true).load();
         var history = flyway.info().applied();
+        requireExactStagingContents(database, dbFile, StagingPhase.HISTORY_CHECK);
         if (history.length < 1 || history.length > 2) throw new SQLException("Unsupported history");
         for (int i = 0; i < history.length; i++) {
             var row = history[i];
@@ -229,8 +242,11 @@ final class H2BackupService {
                     || row.getChecksum() == null) throw new SQLException("Unexpected migration");
         }
         flyway.migrate();
+        requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION);
         flyway.validate();
+        requireExactStagingContents(database, dbFile, StagingPhase.MIGRATION_VALIDATION);
         var current = flyway.info().current();
+        requireExactStagingContents(database, dbFile, StagingPhase.CURRENT_HISTORY_CHECK);
         if (current == null || current.getState() != MigrationState.SUCCESS || current.getVersion() == null
                 || !"2".equals(current.getVersion().getVersion())) throw new SQLException("Incomplete migration");
     }
