@@ -50,6 +50,34 @@ The online backup primitive is covered by live H2 integration tests; this CLI
 uses a stopped database, not a remote online backup administration service.
 No crash/power-loss or production disaster-recovery certification is claimed.
 
+## Select the exact snapshot independently
+
+New `h2-backup` invocations print a 64-character lowercase hexadecimal
+`Snapshot ID` returned directly from snapshot creation. Record this identifier
+in a trusted backup inventory **separate from the snapshot directory**, along
+with its intended database and backup time. Do not obtain the expected ID
+from the directory presented for recovery.
+
+Use that recorded ID to select the intended snapshot:
+
+```text
+openveyra manage recovery h2-verify <snapshot-dir> --snapshot-id <id>
+openveyra manage recovery h2-check <snapshot-dir> <existing-private-work-dir> --snapshot-id <id> [--db-user <user>]
+openveyra manage recovery h2-restore <snapshot-dir> <new-db-dir> openveyra --snapshot-id <id> [--db-user <user>]
+openveyra manage recovery h2-upgrade-copy <snapshot-dir> <new-db-dir> openveyra --snapshot-id <id> [--db-user <user>]
+```
+
+With a selected ID, verification and authenticated extraction require the
+same authenticated manifest to match that exact ID. A different otherwise
+valid snapshot authenticated with the same key is refused, and no database
+is published. The ID names the authenticated file contents, not a unique
+backup event or a timestamp. It is not an encryption key, a freshness
+certificate or proof of database health. Without the optional
+`--snapshot-id` flag, existing invocations remain compatible: they check
+authentication and integrity but do not establish that the independently
+intended snapshot was selected. Older snapshots can still be used with a
+separately trusted record of their authenticated identifier.
+
 ## Exercise recovery without publishing a database
 
 `h2-verify` authenticates the manifest and payload digests, but does not

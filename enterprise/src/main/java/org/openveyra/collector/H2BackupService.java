@@ -27,7 +27,7 @@ final class H2BackupService {
 
     private H2BackupService() {}
 
-    static Map<String, String> createOnlineBackup(JdbcTemplate jdbc, Path snapshotDir, SecretKey macKey) throws IOException {
+    static String createOnlineBackup(JdbcTemplate jdbc, Path snapshotDir, SecretKey macKey) throws IOException {
         requireKey(macKey);
         Path target = snapshotDir.toAbsolutePath().normalize();
         if (target.getParent() == null || Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
@@ -51,7 +51,7 @@ final class H2BackupService {
             try (ZipFile archive = new ZipFile(zip.toFile())) {
                 singleMvEntry(archive);
             }
-            return RecoveryManager.createAuthenticatedSnapshot(target, List.of(zip), macKey);
+            return RecoveryManager.createPinnedSnapshot(target, List.of(zip), macKey);
         } finally {
             deleteWorkspace(workspace);
         }
@@ -64,29 +64,44 @@ final class H2BackupService {
 
     static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey,
                                     String dbUser, String dbPassword) throws IOException, SQLException {
-        recover(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, Action.RESTORE);
+        restoreOnlineBackup(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, null);
+    }
+
+    static void restoreOnlineBackup(Path snapshotDir, Path targetDbDir, String dbName, SecretKey macKey,
+                                    String dbUser, String dbPassword, String snapshotId) throws IOException, SQLException {
+        recover(snapshotDir, targetDbDir, dbName, macKey, dbUser, dbPassword, Action.RESTORE, snapshotId);
     }
 
     private enum Action { CHECK, RESTORE, UPGRADE_COPY }
 
     static void upgradeCopy(Path snapshotDir, Path newDbDir, String dbName, SecretKey macKey,
                             String dbUser, String dbPassword) throws IOException, SQLException {
-        recover(snapshotDir, newDbDir, dbName, macKey, dbUser, dbPassword, Action.UPGRADE_COPY);
+        upgradeCopy(snapshotDir, newDbDir, dbName, macKey, dbUser, dbPassword, null);
+    }
+
+    static void upgradeCopy(Path snapshotDir, Path newDbDir, String dbName, SecretKey macKey,
+                            String dbUser, String dbPassword, String snapshotId) throws IOException, SQLException {
+        recover(snapshotDir, newDbDir, dbName, macKey, dbUser, dbPassword, Action.UPGRADE_COPY, snapshotId);
     }
 
     /** Exercise the exact authenticated extraction and offline schema check; publish nothing. */
     static void checkOnlineBackup(Path snapshotDir, Path workDir, SecretKey macKey,
                                   String dbUser, String dbPassword) throws IOException, SQLException {
+        checkOnlineBackup(snapshotDir, workDir, macKey, dbUser, dbPassword, null);
+    }
+
+    static void checkOnlineBackup(Path snapshotDir, Path workDir, SecretKey macKey,
+                                  String dbUser, String dbPassword, String snapshotId) throws IOException, SQLException {
         Path root = workDir.toAbsolutePath().normalize();
         if (!Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 || !root.toRealPath().equals(root.toRealPath(java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 || root.toRealPath().startsWith(snapshotDir.toRealPath()))
             throw new SecurityException("Expected existing private scratch directory outside snapshot");
-        recover(snapshotDir, root, "openveyra-check", macKey, dbUser, dbPassword, Action.CHECK);
+        recover(snapshotDir, root, "openveyra-check", macKey, dbUser, dbPassword, Action.CHECK, snapshotId);
     }
 
     private static void recover(Path snapshotDir, Path destination, String dbName, SecretKey macKey,
-                                String dbUser, String dbPassword, Action action) throws IOException, SQLException {
+                                String dbUser, String dbPassword, Action action, String snapshotId) throws IOException, SQLException {
         boolean publish = action != Action.CHECK;
         requireKey(macKey);
         if (dbUser == null || !dbUser.matches("[a-zA-Z0-9_.-]{1,64}") || dbPassword == null
@@ -108,7 +123,10 @@ final class H2BackupService {
         Path database = null;
         try {
             Path verified = workspace.resolve("verified");
-            RecoveryManager.restoreAuthenticatedSnapshot(snapshotDir, verified, macKey);
+            // Verify the selection within the same authenticated manifest read used for
+            // extraction; a separately authenticated snapshot under this key is not enough.
+            if (snapshotId == null) RecoveryManager.restoreAuthenticatedSnapshot(snapshotDir, verified, macKey);
+            else RecoveryManager.restorePinnedSnapshot(snapshotDir, verified, macKey, snapshotId);
             try (var files = Files.list(verified)) {
                 if (!files.map(p -> p.getFileName().toString()).toList().equals(List.of(BACKUP_ZIP)))
                     throw new SecurityException("Expected exactly one authenticated H2 backup ZIP");

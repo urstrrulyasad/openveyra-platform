@@ -42,7 +42,9 @@ class H2BackupServiceTest {
         SecretKey macKey = kg.generateKey();
         Path snapDir = temp.resolve("snapshot");
         // Online backup executed while liveDb remains open
-        assertEquals(1, H2BackupService.createOnlineBackup(jdbc, snapDir, macKey).size());
+        String snapshotId = H2BackupService.createOnlineBackup(jdbc, snapDir, macKey);
+        assertTrue(snapshotId.matches("[0-9a-f]{64}"));
+        assertTrue(org.openveyra.security.RecoveryManager.verifyPinnedSnapshot(snapDir, macKey, snapshotId));
 
         // Mutate live DB AFTER backup
         String id2 = UUID.randomUUID().toString();
