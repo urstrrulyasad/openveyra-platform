@@ -21,6 +21,56 @@ class ScheduleRoundTripTest {
         return LocalFlowCommand.run(args, dir.resolve("plans"), clock, null, sink, sink);
     }
 
+    @Test void rebindRequiresPausedMatchingTargetAndSeparateResume() throws Exception {
+        String next = "05bebb74-aac2-4832-b1d1-1040d3ab24dc";
+        String other = UUID.randomUUID().toString();
+        Path state = dir.resolve("plans");
+        assertEquals(0, command("create","monitor",id,"9","parallel","gc-analysis,thread-analysis",
+                "ALWAYS","memory-analysis"));
+        assertEquals(0, command("create","second",other,"5","sequential","gc-analysis"));
+        assertEquals(0, command("pause","second"));
+        var scheduler = new DiagnosticSchedule(state,clock);
+        var failed = scheduler.tick((instance, agents, mode) -> { throw new java.io.IOException(); }).orElseThrow();
+        assertEquals(DiagnosticSchedule.Outcome.FAILED, failed.outcome());
+        byte[] active = Files.readAllBytes(state);
+        assertEquals(2, command("rebind","monitor",id,next));
+        assertArrayEquals(active,Files.readAllBytes(state));
+        assertEquals(0, command("pause","monitor"));
+        byte[] paused = Files.readAllBytes(state);
+        var untouched = scheduler.list().get(1);
+        for (String invalid : List.of(id,"0-0-0-0-0",next.toUpperCase(java.util.Locale.ROOT),"bad-id"))
+            assertEquals(2, command("rebind","monitor",id,invalid));
+        assertEquals(2, command("rebind","missing",id,next));
+        assertEquals(2, command("rebind","monitor",other,next));
+        assertEquals(2, command("rebind","monitor",id));
+        assertEquals(2, command("rebind","monitor",id,next,"resume"));
+        assertArrayEquals(paused,Files.readAllBytes(state));
+
+        assertEquals(0, command("rebind","monitor",id,next));
+        var fresh = new DiagnosticSchedule(state,clock);
+        var plan = fresh.list().get(0);
+        assertEquals(UUID.fromString(next),plan.instanceId());
+        assertEquals(failed.primary(),plan.primary());
+        assertEquals(failed.mode(),plan.mode());
+        assertEquals(failed.trigger(),plan.trigger());
+        assertEquals(failed.followUp(),plan.followUp());
+        assertEquals(failed.intervalMinutes(),plan.intervalMinutes());
+        assertTrue(plan.paused());
+        assertEquals(0,plan.lastRunMs());
+        assertEquals(DiagnosticSchedule.Outcome.NEVER_RUN,plan.outcome());
+        assertEquals(2, command("rebind","monitor",id,other), "stale operator");
+        assertEquals(plan,fresh.list().get(0));
+        assertTrue(fresh.tick((x,y,z) -> fail("rebinding may not start the watcher")).isEmpty());
+        assertEquals(0,command("resume","monitor"));
+        var ran = fresh.tick((instance,agents,mode) -> {
+            assertEquals(plan.instanceId(),instance);
+            return new DiagnosticSchedule.Batch(java.util.Collections.nCopies(agents.size(),
+                    org.openveyra.agents.CommunityDiagnostics.Status.ATTENTION));
+        }).orElseThrow();
+        assertEquals(DiagnosticSchedule.Outcome.BRANCH_COMPLETE,ran.outcome());
+        assertEquals(untouched,fresh.list().get(1));
+    }
+
     @Test void portableTemplateCannotActivateOrRetargetPlans() throws Exception {
         Path file = dir.resolve("plan.json");
         assertEquals(0, command("create","private-name",id,"7","parallel","gc-analysis,thread-analysis",

@@ -63,8 +63,14 @@ class LocalFlowLiveH2Test {
                 assertFalse(java.nio.file.Files.exists(state));
                 return;
             }
-            assertEquals(0, LocalFlowCommand.run(new String[]{"create","real-h2",id.toString(),"5","sequential","jvm-diagnostic",
+            // Only the replacement instance has retained samples. Both stages must use its binding.
+            String previous = UUID.randomUUID().toString();
+            assertEquals(0, LocalFlowCommand.run(new String[]{"create","real-h2",previous,"5","sequential","jvm-diagnostic",
                     "ATTENTION","memory-analysis"}, state, clock, null, out, out));
+            assertEquals(0, LocalFlowCommand.run(new String[]{"pause","real-h2"}, state, clock, null, out, out));
+            assertEquals(0, LocalFlowCommand.run(new String[]{"rebind","real-h2",previous,id.toString()},
+                    state, clock, null, out, out));
+            assertEquals(0, LocalFlowCommand.run(new String[]{"resume","real-h2"}, state, clock, null, out, out));
             assertEquals(0, LocalFlowCommand.run(new String[]{"tick", Integer.toString(port)}, state, clock,
                     label -> read.toCharArray(), out, out));
             assertEquals(DiagnosticSchedule.Outcome.BRANCH_COMPLETE, new DiagnosticSchedule(state, clock).list().get(0).outcome());
