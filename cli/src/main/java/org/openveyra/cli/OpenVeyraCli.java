@@ -562,25 +562,26 @@ public final class OpenVeyraCli {
         RuntimeIdentity.Info info = RuntimeIdentity.detect(VERSION);
         List<JdkManager.JdkInstallation> jdks = manager.discover(JdkManager.defaultSearchRoots());
         Path base = RuntimeIdentity.resolveInstallBase();
-        boolean studioPresent = studioBundled(base);
+        StudioAssets studio = StudioAssets.inspect(base);
         boolean launcher = appToolBundled(info, base, "java");
         boolean compiler = appToolBundled(info, base, "javac");
         boolean appBundled = launcher && compiler;
         boolean managementBundled = managementRuntimeBundled(base);
-        String health = packageHealth(info, launcher, compiler, managementBundled, studioPresent);
+        String health = packageHealth(info, launcher, compiler, managementBundled, studio);
         boolean complete = "OK".equals(health);
         if (json) {
             out.printf("{\"healthy\":%s,\"qualificationStatus\":\"%s\",\"appJdkPresent\":%s,\"appJdkVersion\":\"%s\","
-                            + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"appJdkBundled\":%s,"
+                            + "\"mgmtRuntimeVersion\":\"%s\",\"studioBundled\":%s,\"studioAssetsReady\":%s,\"appJdkBundled\":%s,"
                             + "\"appCompilerBundled\":%s,\"managementRuntimeBundled\":%s,\"healthReason\":\"%s\",\"discoveredJdks\":%d,\"externalDepsRequired\":%s}%n",
                     complete, esc(info.qualificationStatus()), info.appJdkPresent(), esc(info.appJdkVersion()),
-                    esc(info.mgmtRuntimeVersion()), studioPresent, appBundled, compiler, managementBundled, health, jdks.size(), !managementBundled);
+                    esc(info.mgmtRuntimeVersion()), studio != StudioAssets.MISSING, studio == StudioAssets.READY,
+                    appBundled, compiler, managementBundled, health, jdks.size(), !managementBundled);
         } else {
             out.println("Doctor health      : " + health);
             out.println("App JDK bundled    : " + appBundled + " (" + info.appJdkVersion() + ")");
             out.println("Compiler bundled   : " + compiler);
             out.println("Mgmt runtime       : " + info.mgmtRuntimeVersion() + " (bundled=" + managementBundled + ")");
-            out.println("Studio UI bundled  : " + studioPresent);
+            out.println("Studio assets      : " + studio);
             out.println("Discovered JDKs    : " + jdks.size());
             out.println("External Java runtime required: " + !managementBundled);
         }
@@ -588,20 +589,8 @@ public final class OpenVeyraCli {
     }
 
     static boolean studioBundled(Path base) {
-        if (Files.isRegularFile(base.resolve("web/console/index.html"))) return true;
-        for (String jar : List.of("bin/openveyra-enterprise.jar", "app/openveyra-enterprise.jar", "openveyra-enterprise.jar")) {
-            Path path = base.resolve(jar);
-            if (!Files.isRegularFile(path)) continue;
-            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(path.toFile())) {
-                var entry = zip.getEntry("BOOT-INF/classes/web/console/index.html");
-                if (entry != null && !entry.isDirectory() && entry.getSize() > 0) return true;
-                entry = zip.getEntry("web/console/index.html");
-                if (entry != null && !entry.isDirectory() && entry.getSize() > 0) return true;
-            } catch (java.io.IOException ignored) {
-                // Missing or unreadable UI archive is not a healthy installation.
-            }
-        }
-        return false;
+        // Preserve stop and private rotation when an index remains but a startup asset is missing.
+        return StudioAssets.inspect(base) != StudioAssets.MISSING;
     }
 
     static boolean appJdkBundled(RuntimeIdentity.Info info, Path base) {
@@ -649,16 +638,17 @@ public final class OpenVeyraCli {
 
     static String packageHealth(RuntimeIdentity.Info info, Path base) {
         return packageHealth(info, appToolBundled(info, base, "java"), appToolBundled(info, base, "javac"),
-                managementRuntimeBundled(base), studioBundled(base));
+                managementRuntimeBundled(base), StudioAssets.inspect(base));
     }
 
     private static String packageHealth(RuntimeIdentity.Info info, boolean launcher, boolean compiler,
-                                        boolean management, boolean studio) {
+                                        boolean management, StudioAssets studio) {
         if (!info.appJdkUsable()) return info.appJdkHealth();
         if (!launcher) return "APP_JDK_NOT_BUNDLED";
         if (!compiler) return "APP_COMPILER_NOT_BUNDLED";
         if (!management) return "MANAGEMENT_RUNTIME_NOT_BUNDLED";
-        if (!studio) return "STUDIO_NOT_BUNDLED";
+        if (studio == StudioAssets.MISSING) return "STUDIO_NOT_BUNDLED";
+        if (studio != StudioAssets.READY) return "STUDIO_ASSETS_INCOMPLETE";
         return "OK";
     }
 
