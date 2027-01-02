@@ -84,7 +84,7 @@ public final class OpenVeyraCli {
         out.println("  diagnose [--pid self]  Inspect live JVM MXBeans without attach");
         out.println("  diagnose --pid <id> --allow-attach  Authorized local VM version only, outside Banking Mode");
         out.println("  diagnose --isolated-heap <used-bytes> <max-bytes> [--json]  Confined, read-only heap advisory");
-        out.println("  diagnose --isolated-heap --instance <uuid> --port <loopback-port> [--json]");
+        out.println("  diagnose --isolated-heap --instance <uuid> --port <loopback-port> [--received-at <epoch-ms>] [--json]");
         out.println("  scan --file <jar>      Archive dependency & security analysis (optional --osv-db, --target-jdk)");
         out.println("       --osv-signature <raw-signature> --osv-key <trusted-public.der>  Verify signed feed");
         out.println("       --reviews <json>  Annotate offline --osv-db findings without suppressing matches");

@@ -475,3 +475,32 @@ test('AI usage refuses non-CLI reports, duplicate keys, unexpected fields and in
   raw.replace('20,','20.0000000000000001,'),raw.replace('20,','-0,'),raw.replace('kind','\\u006bind'),
   raw+' '.repeat(MAX_AI_USAGE_BYTES)])assert.throws(()=>decodeAiUsage(text));
 });
+
+import {heapHandoff,heapCommand,sameHeapHandoff,MAX_HEAP_SAMPLE_AGE_MS} from '../src/heap-handoff.ts';
+test('isolated heap handoff targets exact uniquely retained local measurement and survives new telemetry',()=>{
+ const now=2000000,endpoint={protocol:'http:',hostname:'127.0.0.1',port:'9199'};
+ const last={...sample,receivedAtEpochMs:now-100};
+ const vm={latest:last,history:[last]};
+ const initial=heapHandoff([vm],last.instanceId,endpoint,now)!;
+ assert.equal(heapCommand(initial),'openveyra diagnose --isolated-heap --instance '+last.instanceId+' --port 9199 --received-at 1999900 --json');
+ const next={...last,receivedAtEpochMs:now,heapUsedBytes:92};
+ assert(sameHeapHandoff(initial,heapHandoff([{latest:next,history:[last,next]}],last.instanceId,endpoint,now,initial.receivedAtEpochMs)));
+ assert(!sameHeapHandoff(initial,heapHandoff([{latest:next,history:[next]}],last.instanceId,endpoint,now,initial.receivedAtEpochMs)));
+ assert(!sameHeapHandoff(initial,heapHandoff([{latest:next,history:[{...last,heapUsedBytes:91},next]}],last.instanceId,endpoint,now,initial.receivedAtEpochMs)));
+ assert.equal(heapHandoff([{latest:next,history:[next,last]}],last.instanceId,endpoint,now,initial.receivedAtEpochMs),null);
+ assert.equal(heapHandoff([{latest:next,history:[...Array(60).fill(last),next]}],last.instanceId,endpoint,now),null);
+});
+test('isolated heap handoff rejects unsafe endpoints and ambiguous, expired or inconsistent samples',()=>{
+ const now=2000000,endpoint={protocol:'http:',hostname:'127.0.0.1',port:'9199'};
+ const last={...sample,receivedAtEpochMs:now};
+ const vm={latest:last,history:[last]};
+ for(const where of [{...endpoint,protocol:'https:'},{...endpoint,hostname:'localhost'},{...endpoint,hostname:'127.0.0.1.evil'},{...endpoint,port:''},{...endpoint,port:'0'},{...endpoint,port:'65536'},{...endpoint,port:'00081'},{...endpoint,port:'80 --flag'}])
+  assert.equal(heapHandoff([vm],last.instanceId,where,now),null);
+ const badSamples=[{...last,heapMaxBytes:-1},{...last,heapMaxBytes:0},{...last,heapMaxBytes:94},{...last,heapUsedBytes:96},{...last,heapCommittedBytes:95.1},{...last,heapUsedBytes:-1},{...last,heapMaxBytes:Number.MAX_SAFE_INTEGER+1},{...last,receivedAtEpochMs:now+1},{...last,receivedAtEpochMs:0},{...last,receivedAtEpochMs:now-.5},{...last,receivedAtEpochMs:now-MAX_HEAP_SAMPLE_AGE_MS-1},{...last,instanceId:'a'.repeat(36)},{...last,instanceId:'ABCDEFAB-0000-0000-0000-000000000000'}];
+ for(const bad of badSamples)assert.equal(heapHandoff([{latest:bad,history:[bad]}],bad.instanceId,endpoint,now),null);
+ for(const bad of [{latest:last,history:[]},{latest:last,history:[last,last]},{latest:last,history:[{...last,heapMaxBytes:101}]},{latest:last,history:[last,{...last,receivedAtEpochMs:now-1,instanceId:'00000000-0000-0000-0000-000000000002'}]}])
+  assert.equal(heapHandoff([bad],last.instanceId,endpoint,now),null);
+ assert.equal(heapHandoff([vm,vm],last.instanceId,endpoint,now),null);
+ const boundary={...last,receivedAtEpochMs:now-MAX_HEAP_SAMPLE_AGE_MS};
+ assert(heapHandoff([{latest:boundary,history:[boundary]}],last.instanceId,endpoint,now));
+});

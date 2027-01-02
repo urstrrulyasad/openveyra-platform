@@ -19,12 +19,17 @@ final class ObservedJvm {
                                Long processors, Long receivedAt) {}
 
     static Measurement read(String id, int port, Supplier<char[]> prompt) throws IOException {
+        return read(id, port, null, prompt);
+    }
+
+    static Measurement read(String id, int port, Long receivedAt, Supplier<char[]> prompt) throws IOException {
+        if (receivedAt != null) requireFresh(receivedAt, System.currentTimeMillis());
         if (id == null || !UUID.fromString(id).toString().equals(id) || port < 1 || port > 65535 || prompt == null)
             throw invalid();
         char[] token = prompt.get();
         try {
             if (!validToken(token)) throw new IOException("Invalid read credential");
-            return select(readSnapshot(port, token), id, System.currentTimeMillis());
+            return select(readSnapshot(port, token), id, receivedAt, System.currentTimeMillis());
         } finally {
             if (token != null) Arrays.fill(token, (char)0);
         }
@@ -62,7 +67,27 @@ final class ObservedJvm {
         } finally { connection.disconnect(); }
     }
 
-    private static Measurement select(Object snapshot, String id, long now) throws IOException {
+    private static void requireFresh(long receivedAt, long now) throws IOException {
+        if (receivedAt < 1 || receivedAt > now || now - receivedAt > RETENTION_MS) throw invalid();
+    }
+
+    // The collector includes latest as the last history item. Count history
+    // matches only: two rows can share a millisecond, even on the same JVM.
+    private static Map<?,?> retained(Map<?,?> entry, Map<?,?> latest, String id, long wanted) throws IOException {
+        if (!(entry.get("history") instanceof List<?> history) || history.isEmpty() || history.size() > 60
+                || !latest.equals(history.get(history.size() - 1))) throw invalid();
+        Map<?,?> match = null;
+        for (var row : history) {
+            if (!(row instanceof Map<?,?> sample) || !id.equals(sample.get("instanceId"))) throw invalid();
+            if (metric(sample, "receivedAtEpochMs", 1) != wanted) continue;
+            if (match != null) throw invalid();
+            match = sample;
+        }
+        if (match == null) throw invalid();
+        return match;
+    }
+
+    private static Measurement select(Object snapshot, String id, Long wanted, long now) throws IOException {
         if (!(snapshot instanceof Map<?, ?> root) || !(root.get("instances") instanceof List<?> fleet)
                 || fleet.size() > 64) throw invalid();
         Map<?, ?> chosen = null;
@@ -71,7 +96,7 @@ final class ObservedJvm {
                 throw invalid();
             if (!id.equals(latest.get("instanceId"))) continue;
             if (chosen != null) throw invalid();
-            chosen = latest;
+            chosen = wanted == null ? latest : retained(entry, latest, id, wanted);
         }
         if (chosen == null) throw invalid();
         long version = metric(chosen,"schemaVersion",1);
@@ -85,7 +110,7 @@ final class ObservedJvm {
             }
         }
         long receivedAt = metric(chosen,"receivedAtEpochMs",1);
-        if (receivedAt > now || now - receivedAt > RETENTION_MS) throw invalid();
+        requireFresh(receivedAt, now);
         long used = metric(chosen,"heapUsedBytes",0), committed = metric(chosen,"heapCommittedBytes",0);
         long max = metric(chosen,"heapMaxBytes",-1);
         if (used > committed || max >= 0 && committed > max) throw invalid();
