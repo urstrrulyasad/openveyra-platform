@@ -42,7 +42,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         return ((long) a << 24) | ((long) b << 16) | c;
     }
 
-    private static SignedPackage read(Path stage, String keyId) throws IOException {
+    static SignedPackage read(Path stage, String keyId) throws IOException {
         var manifest = OfflineUpdateCommand.manifest(OfflineUpdateCommand.readBounded(stage.resolve("manifest.txt"), 8192));
         if (!keyId.equals(manifest.keyId())) throw new SecurityException();
         return new SignedPackage(manifest, stage.resolve("package.msi"));
@@ -59,7 +59,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         try {
             boolean recovery = args[1].equals("recover-msi");
             WindowsMsi windows = new WindowsMsi(args[2]);
-            Path root = windows.protectedRoot();
+            Path root = windows.protectedRoot(recovery);
             var next = read(root.resolve("candidate"), args[3]);
             var prior = read(root.resolve("previous"), args[3]);
             var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(root.resolve("release.der"), 4096));
@@ -88,7 +88,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         }
         try {
             WindowsMsi windows = new WindowsMsi(args[2]);
-            Path root = windows.protectedRoot();
+            Path root = windows.protectedRoot(false);
             var next = read(root.resolve("candidate"),args[3]);
             var prior = read(root.resolve("previous"),args[3]);
             var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(root.resolve("release.der"),4096));

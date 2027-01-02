@@ -38,15 +38,15 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         try {
             // Verify the effective UID using an OS-owned utility, not a Java system property.
             requireRoot();
-            var next = stage(args[3], args[6]);
-            var prior = stage(args[4], args[6]);
+            boolean recover = args[1].equals("recover-deb");
+            var next = stage(args[3], args[6], recover, DebUpdateCommand::trusted);
+            var prior = stage(args[4], args[6], recover, DebUpdateCommand::trusted);
             Path keyPath = trusted(Path.of(args[5]));
             Path state = trusted(Path.of(args[7]));
             trusted(state.resolveSibling("." + state.getFileName() + ".lock"));
             var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyPath, 4096));
             var installer = new DebUpdateCommand(args[2], next, prior);
             var store = new PersistentAntiRollbackStore(state);
-            boolean recover = args[1].equals("recover-deb");
             var result = store.installSignedPair(next, prior, key, Clock.systemUTC(), installer, recover);
             if (result == PersistentAntiRollbackStore.Outcome.RESTORED) {
                 out.println("Prior signed package restored. Sequence unchanged. Service not started.");
@@ -70,8 +70,8 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         }
         try {
             requireRoot();
-            var next = stage(args[3],args[6]);
-            var prior = stage(args[4],args[6]);
+            var next = stage(args[3],args[6],false,DebUpdateCommand::trusted);
+            var prior = stage(args[4],args[6],false,DebUpdateCommand::trusted);
             Path keyPath = trusted(Path.of(args[5]));
             Path state = trusted(Path.of(args[7]));
             trusted(state.resolveSibling("." + state.getFileName() + ".lock"));
@@ -144,13 +144,13 @@ final class DebUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         return path;
     }
 
-    private static SignedPackage stage(String location, String keyId) throws IOException {
+    static SignedPackage stage(String location, String keyId, boolean recover, RetainedPackagePath.Protection protection) throws IOException {
         Path directory = Path.of(location);
         var manifest = OfflineUpdateCommand.manifest(
-                OfflineUpdateCommand.readBounded(trusted(directory.resolve("manifest.txt")), 8192));
+                OfflineUpdateCommand.readBounded(RetainedPackagePath.require(directory.resolve("manifest.txt"), false, protection), 8192));
         if (!keyId.equals(manifest.keyId()) || !manifest.versionLabel().matches("[0-9][A-Za-z0-9.+-]{0,62}"))
             throw new SecurityException();
-        return new SignedPackage(manifest, trusted(directory.resolve("payload.bin")));
+        return new SignedPackage(manifest, RetainedPackagePath.require(directory.resolve("payload.bin"), recover, protection));
     }
 
     private static ProcessBuilder command(String... args) {

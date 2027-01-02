@@ -178,6 +178,12 @@ marker intact and invoke the same command with **recover-deb** instead of
 activate-deb. Use exactly the original package pair and trust material.
 Recovery either reinstalls the prior package at the unchanged sequence or
 checks the already committed version; it cannot lower the protected sequence.
+Both original manifests, the trusted key and journal are still required.
+Only for explicit recovery, a positively absent payload.bin in the unneeded
+stage may be tolerated: the candidate at the prior floor, or the prior
+package at the committed floor. The required payload must authenticate;
+a present unsafe path (including a dangling link) or uncertain absence
+is refused. Activation and read-only inspection still require both files.
 An expired or revoked recovery key needs independent operator intervention.
 Never use this to reset the floor. Recovery is not protection from disk
 failure or a hostile root user.

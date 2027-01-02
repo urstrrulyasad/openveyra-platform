@@ -146,23 +146,29 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         return executable.isAbsolute() && executable.normalize().startsWith(target.normalize());
     }
 
-    Path protectedRoot() throws Exception {
-        return protectedRoot(List.of("manifest.txt", "package.msi"));
+    Path protectedRoot(boolean recover) throws Exception {
+        return protectedRoot(List.of("manifest.txt", "package.msi"), recover);
     }
 
     Path protectedBundleRoot() throws Exception {
-        return protectedRoot(List.of("manifest.txt", "payload.bin", "bundle.exe", "embedded.msi", "engine.exe"));
+        return protectedRoot(List.of("manifest.txt", "payload.bin", "bundle.exe", "embedded.msi", "engine.exe"), false);
     }
 
-    private Path protectedRoot(List<String> artifacts) throws Exception {
+    private Path protectedRoot(List<String> artifacts, boolean recoverDirectMsi) throws Exception {
         requireMaintenanceHost();
         protect(root, true);
         for (String file : List.of("release.der", "state", ".state.lock")) protect(root.resolve(file), false);
         for (String stage : List.of("candidate", "previous"))
-            for (String file : artifacts) protect(root.resolve(stage).resolve(file), false);
+            checkStage(root.resolve(stage), artifacts, recoverDirectMsi, file -> { protect(file, false); return file; });
         Path pending = root.resolve(".state.pending");
         if (!Files.notExists(pending, NOFOLLOW)) protect(pending, false);
         return root;
+    }
+
+    static void checkStage(Path stage, List<String> artifacts, boolean recoverDirectMsi,
+                           RetainedPackagePath.Protection protection) throws IOException {
+        for (String file : artifacts)
+            RetainedPackagePath.require(stage.resolve(file), recoverDirectMsi && "package.msi".equals(file), protection);
     }
 
     private void requireMaintenanceHost() throws Exception {
