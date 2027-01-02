@@ -153,7 +153,10 @@ prove that the H2 ZIP can be opened. Use `h2-check` after taking a trusted
 backup to exercise the same authenticated staging, bounded ZIP extraction,
 H2 credential validation and read-only schema checks as restore.
 Choose an existing protected scratch directory outside the snapshot;
-allow space for the staged archive and expanded database. The operation
+restore and upgrade destinations must also be outside that snapshot. An
+invalid nested destination is refused before credentials are requested or
+any staging directory (including a missing parent) is created.
+Allow space for the staged archive and expanded database. The operation
 does not open the original database or publish any database, and cleans
 the temporary private workspaces even when verification fails. An abnormal
 termination or filesystem cleanup failure can leave private staging data;

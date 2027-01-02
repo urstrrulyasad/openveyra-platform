@@ -1,6 +1,6 @@
 # Recovery and backup safety boundary
 
-Snapshot and restore are now **create-only** directory operations. Select a new destination directory. Existing data is never replaced by these commands, even if the target is empty.
+Snapshot and restore are now **create-only** directory operations. Select a new destination directory. Existing data is never replaced by these commands, even if the target is empty. Restore must publish outside its source snapshot: even a missing nested parent is refused before directory creation, preserving the snapshot and its integrity verification across interruptions.
 
 ```sh
 openveyra manage recovery snapshot --dir recovery/policy-20261231 --files policy.conf
