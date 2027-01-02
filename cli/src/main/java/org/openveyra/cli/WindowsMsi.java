@@ -123,6 +123,29 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         };
     }
 
+    /**
+     * A detectable live executable in the selected JDK is a hard refusal,
+     * even if the operator has confirmed downtime. This is not a complete
+     * process inventory: Windows may conceal command paths, and code/data
+     * can be held open by executables outside the installation.
+     */
+    @Override public void requireNoKnownTargetProcess() throws IOException {
+        try (var processes = ProcessHandle.allProcesses()) {
+            if (processes.filter(ProcessHandle::isAlive)
+                    .map(process -> process.info().command())
+                    .flatMap(java.util.Optional::stream)
+                    .map(Path::of)
+                    .anyMatch(executable -> underTarget(target, executable)))
+                throw new IOException("Selected JDK still has a running executable");
+        } catch (RuntimeException uncertain) {
+            throw new IOException("Cannot inspect selected JDK process state", uncertain);
+        }
+    }
+
+    static boolean underTarget(Path target, Path executable) {
+        return executable.isAbsolute() && executable.normalize().startsWith(target.normalize());
+    }
+
     Path protectedRoot() throws Exception {
         return protectedRoot(List.of("manifest.txt", "package.msi"));
     }
@@ -472,6 +495,7 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
 
     @Override public int install(SignedPackage item) throws IOException {
         protect(item.payload(), false);
+        requireNoKnownTargetProcess();
         return await(command("msiexec.exe", "/i", item.payload().toString(), "/qn", "/norestart",
                 "REBOOT=ReallySuppress", "MSIRESTARTMANAGERCONTROL=DisableShutdown")
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start(), 900);

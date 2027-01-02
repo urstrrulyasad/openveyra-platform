@@ -44,7 +44,10 @@ class MsiUpdateCommandTest {
         final List<Long> attempts = new ArrayList<>();
         int exit;
         long installed = 1;
-        boolean sameCode, transactionChecked, bundled;
+        boolean sameCode, transactionChecked, bundled, running, runningAfterInstall;
+        @Override public void requireNoKnownTargetProcess() throws IOException {
+            if (running) throw new IOException("Selected JDK still running");
+        }
         @Override public boolean relatedBundle() { return bundled; }
         @Override public String productCode(SignedPackage item, boolean requireRollback) {
             if (requireRollback) transactionChecked = true;
@@ -58,6 +61,7 @@ class MsiUpdateCommandTest {
             long seq = item.manifest().versionSequence();
             attempts.add(seq);
             if (exit == 0) installed = seq;
+            if (runningAfterInstall) running = true;
             return exit;
         }
     }
@@ -163,6 +167,59 @@ class MsiUpdateCommandTest {
         assertEquals(List.of(2L),f.attempts);
         assertTrue(db.recoveryRequired());
         assertEquals(1,db.currentSequence());
+    }
+
+    @Test void selectedJdkProcessBlocksMaintenanceNotReadOnlyInspection() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var f = new Fixture();
+        var operation = new MsiUpdateCommand(f,next,prior);
+        f.running = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        assertFalse(db.recoveryRequired());
+        assertTrue(f.attempts.isEmpty());
+        assertFalse(f.transactionChecked);
+        f.running = false;
+        f.exit = 1603;
+        f.runningAfterInstall = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        assertEquals(List.of(2L), f.attempts);
+        assertTrue(db.recoveryRequired());
+        assertEquals(1, db.currentSequence());
+        assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_PREVIOUS,
+                db.inspectNativeRecovery(next,prior,key.getPublic(),clock,operation::inspectRecovery));
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        f.installed = 0;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        assertEquals(List.of(2L), f.attempts);
+        f.running = false;
+        f.runningAfterInstall = false;
+        f.exit = 0;
+        assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        assertEquals(List.of(2L,1L), f.attempts);
+        assertFalse(db.recoveryRequired());
+
+        f.runningAfterInstall = true;
+        assertThrows(IOException.class, () -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        assertEquals(2, f.installed);
+        assertTrue(db.recoveryRequired());
+        assertEquals(1, db.currentSequence());
+        assertThrows(IOException.class, operation::committedVersionPresent);
+        assertEquals(List.of(2L,1L,2L),f.attempts);
+    }
+
+    @Test void processPathMatchesOnlySelectedInstallationTree() {
+        Path home = root.resolve("OpenVeyra");
+        Path target = home.resolve("jdk-17");
+        for (String exe : List.of("app-jdk/bin/java.exe", "app-jdk/bin/javaw.exe", "mgmt-runtime/bin/java.exe"))
+            assertTrue(WindowsMsi.underTarget(target, target.resolve(exe)));
+        assertTrue(WindowsMsi.underTarget(target, target.resolve("app-jdk/../mgmt-runtime/bin/java.exe")));
+        for (String other : List.of("jdk-8", "jdk-21", "jdk-170", "jdk-17-other"))
+            assertFalse(WindowsMsi.underTarget(target, home.resolve(other).resolve("app-jdk/bin/java.exe")));
+        assertFalse(WindowsMsi.underTarget(target, Path.of("java.exe")));
+        if (LocalWindowsStudio.windows())
+            assertTrue(WindowsMsi.underTarget(target, home.resolve("JDK-17").resolve("app-jdk/bin/java.exe")));
     }
 
     @Test void inspectPendingRecoveryNeverInstallsOrChangesProtectedState() throws Exception {
