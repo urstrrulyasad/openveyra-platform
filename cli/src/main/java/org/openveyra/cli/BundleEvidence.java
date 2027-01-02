@@ -103,11 +103,15 @@ final class BundleEvidence {
         var store = new PersistentAntiRollbackStore(root.resolve("state"));
         return store.inspectBundle(next, prior, key, clock, () -> {
             var pair = inspectPair(next, prior, major);
+            BundleStep result;
             try {
-                return probe.inspect(pair);
+                result = probe.inspect(pair);
             } catch (Exception unavailable) {
                 throw new IOException("Installed Windows bundle not confirmed", unavailable);
             }
+            // The store reauthenticates the inventory, not its external chain.
+            inspectPair(next, prior, major);
+            return result;
         });
     }
 
@@ -152,6 +156,7 @@ final class BundleEvidence {
             } catch (Exception unavailable) {
                 throw new IOException("Installed Windows bundle not confirmed", unavailable);
             }
+            inspectPair(next, prior, major);
         });
     }
 
@@ -175,7 +180,12 @@ final class BundleEvidence {
         var store = new PersistentAntiRollbackStore(state);
         store.verifySignedPair(next, prior, key, clock);
         var pair = inspectPair(next, prior, major);
-        if (check != null) check.verify(pair, false);
+        if (check != null) {
+            check.verify(pair, false);
+            // The installed-state check may take time. Rehash all retained
+            // chain files, not just the signed inventory records, before success.
+            inspectPair(next, prior, major);
+        }
         // Recheck both signatures, expiry, revocation, pending work and floor after long reads.
         store.verifySignedPair(next, prior, key, clock);
     }
