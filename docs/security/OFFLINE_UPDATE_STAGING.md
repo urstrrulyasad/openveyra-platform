@@ -296,8 +296,10 @@ For an intended matching operation, also import the read-only
 compares phase/action compatibility only: RESTORE_PREVIOUS allows the
 CONFIRM_PREVIOUS; CHECK_COMMITTED allows CONFIRM_COMMITTED. Studio may display
 older DEB REINSTALL_PREVIOUS receipts as legacy evidence, but cannot pair
-them for next-step guidance; obtain a fresh inspect-deb receipt. Direct
-MSI action interpretation is unchanged.
+them for next-step guidance; obtain a fresh inspect-deb receipt. Older
+MSI REINSTALL_PREVIOUS receipts are likewise legacy evidence under the
+[current direct MSI recovery policy](WINDOWS_MSI_MAINTENANCE.md); an
+absent machine product cannot prove unchanged per-user H2 data.
 Other phases (including EXE and legacy native phases), a contradictory
 action, or simultaneous EXE and direct-native reports withhold next-step
 guidance. Preserve evidence and recheck independently on the maintenance

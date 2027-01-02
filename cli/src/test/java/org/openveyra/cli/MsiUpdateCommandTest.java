@@ -48,6 +48,8 @@ class MsiUpdateCommandTest {
         Process nativeWait;
         long installed = 1;
         boolean sameCode, transactionChecked, bundled, running, runningAfterInstall;
+        boolean absentAfterFatal, absentAfterSuccess;
+        Path mutateAfterInstall;
         @Override public void requireNoKnownTargetProcess() throws IOException {
             if (running) throw new IOException("Selected JDK still running");
         }
@@ -67,7 +69,13 @@ class MsiUpdateCommandTest {
             long seq = item.manifest().versionSequence();
             attempts.add(seq);
             int status = nativeWait == null ? exit : WindowsMsi.awaitNativeInstall(nativeWait);
-            if (status == 0) installed = seq;
+            if (status == 0) installed = absentAfterSuccess ? 0 : seq;
+            if (status == 1603 && absentAfterFatal) {
+                installed = 0;
+                exit = 0; // a separate prior replay may succeed
+                absentAfterFatal = false;
+            }
+            if (mutateAfterInstall != null) Files.writeString(mutateAfterInstall,"changed during signed native action");
             if (runningAfterInstall) running = true;
             return status;
         }
@@ -104,6 +112,50 @@ class MsiUpdateCommandTest {
         @Override public boolean isAlive() { return alive; }
         @Override public void destroy() { throw new AssertionError("Never terminate live MSI"); }
         @Override public Process destroyForcibly() { throw new AssertionError("Never force terminate live MSI"); }
+    }
+
+    @Test void absentMachineProductCannotByItselfEstablishPriorSchemaCompatibility() throws Exception {
+        var prior = item(1,"1.0.0");
+        var candidate = item(2,"1.0.1");
+        var state = PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var fixture = new Fixture();
+        var wait = new NativeWaitFixture();
+        fixture.nativeWait = wait;
+        wait.timeout = true;
+        assertThrows(IOException.class,() -> state.installSignedPair(candidate,prior,key.getPublic(),clock,
+                new MsiUpdateCommand(fixture,candidate,prior),false));
+        byte[] pending = Files.readAllBytes(root.resolve(".state.pending"));
+
+        // After interruption an operator may have started the new Studio and
+        // later removed its machine MSI. Per-user data remains outside the
+        // Program Files target. These are inert schema marker files, not H2 DBs.
+        Path data = Files.createDirectories(root.resolve("profile/LocalAppData/OpenVeyraStudio/jdk-21/data"));
+        Path schema = Files.writeString(data.resolve("schema-version.fixture"),"V2 candidate schema");
+        Path sibling = Files.createDirectories(root.resolve("profile/LocalAppData/OpenVeyraStudio/jdk-17/data"));
+        Path siblingSchema = Files.writeString(sibling.resolve("schema-version.fixture"),"V1 sibling schema");
+        fixture.nativeWait = null;
+        fixture.installed = 0;
+        fixture.attempts.clear();
+        Files.delete(candidate.payload()); // prior-only contract is insufficient for downgrade evidence
+
+        assertThrows(SecurityException.class,() -> state.installSignedPair(candidate,prior,key.getPublic(),clock,
+                new MsiUpdateCommand(fixture,candidate,prior),true));
+        assertTrue(fixture.attempts.isEmpty());
+        assertArrayEquals(pending,Files.readAllBytes(root.resolve(".state.pending")));
+        assertEquals(1,state.currentSequence());
+        assertEquals("V2 candidate schema",Files.readString(schema));
+        assertEquals("V1 sibling schema",Files.readString(siblingSchema));
+
+        // Independently restored exact prior product can be confirmed without
+        // native replay, still using the prior-only payload contract.
+        fixture.installed = 1;
+        assertEquals(Outcome.RESTORED,state.installSignedPair(candidate,prior,key.getPublic(),clock,
+                new MsiUpdateCommand(fixture,candidate,prior),true));
+        assertTrue(fixture.attempts.isEmpty());
+        assertFalse(state.recoveryRequired());
+        assertEquals(1,state.currentSequence());
+        assertEquals("V2 candidate schema",Files.readString(schema));
+        assertEquals("V1 sibling schema",Files.readString(siblingSchema));
     }
 
     @Test void nativeMsiWaitKeepsExactExitStatusWhenCompletionIsConfirmed() throws Exception {
@@ -259,10 +311,58 @@ class MsiUpdateCommandTest {
         assertTrue(db.recoveryRequired());
         assertEquals(List.of(2L,2L), f.attempts);
         f.installed = 0;
+        byte[] marker = Files.readAllBytes(root.resolve(".state.pending"));
+        assertThrows(SecurityException.class,() -> db.installSignedPair(next,prior,key.getPublic(),clock,command,true));
+        assertArrayEquals(marker,Files.readAllBytes(root.resolve(".state.pending")));
+        assertEquals(List.of(2L,2L),f.attempts);
+        f.installed = 1;
         assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,command,true));
-        assertEquals(List.of(2L,2L,1L),f.attempts);
+        assertEquals(List.of(2L,2L),f.attempts);
         assertEquals(1,db.currentSequence());
         assertFalse(db.recoveryRequired());
+    }
+
+    @Test void absentFamilyReplayRequiresCompletedFatalAttemptInSameActivation() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.0.1");
+        var db = PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var f = new Fixture();
+        f.exit=1603;
+        f.absentAfterFatal=true;
+        assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,new MsiUpdateCommand(f,next,prior),false));
+        assertEquals(List.of(2L,1L),f.attempts);
+        assertEquals(1,db.currentSequence());
+        assertFalse(db.recoveryRequired());
+
+        // A claimed successful candidate replacement followed by absence is
+        // not a completed fatal native rollback condition.
+        f.attempts.clear();
+        f.absentAfterSuccess=true;
+        assertThrows(SecurityException.class,() -> db.installSignedPair(next,prior,key.getPublic(),clock,
+                new MsiUpdateCommand(f,next,prior),false));
+        assertEquals(List.of(2L),f.attempts);
+        assertTrue(db.recoveryRequired());
+        assertEquals(1,db.currentSequence());
+    }
+
+    @Test void interruptedRecoveryCannotReuseFatalAttemptEvidenceFromEarlierInvocation() throws Exception {
+        var prior=item(1,"1.0.0");
+        var next=item(2,"1.0.1");
+        var db=PersistentAntiRollbackStore.initialize(root.resolve("state"),1);
+        var f=new Fixture();
+        var operation=new MsiUpdateCommand(f,next,prior);
+        byte[] original=Files.readAllBytes(prior.payload());
+        f.exit=1603;
+        f.absentAfterFatal=true;
+        f.mutateAfterInstall=prior.payload();
+        assertThrows(SecurityException.class,() -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,false));
+        byte[] marker=Files.readAllBytes(root.resolve(".state.pending"));
+        Files.write(prior.payload(),original);
+        f.mutateAfterInstall=null;
+        assertThrows(SecurityException.class,() -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        assertEquals(List.of(2L),f.attempts);
+        assertArrayEquals(marker,Files.readAllBytes(root.resolve(".state.pending")));
+        assertEquals(1,db.currentSequence());
     }
 
     @Test void alteredPackageCannotReachNativePreflight() throws Exception {
@@ -396,8 +496,11 @@ class MsiUpdateCommandTest {
         f.running = false;
         f.runningAfterInstall = false;
         f.exit = 0;
+        assertThrows(SecurityException.class,() -> db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
+        assertTrue(db.recoveryRequired());
+        f.installed = 1;
         assertEquals(Outcome.RESTORED,db.installSignedPair(next,prior,key.getPublic(),clock,operation,true));
-        assertEquals(List.of(2L,1L), f.attempts);
+        assertEquals(List.of(2L), f.attempts);
         assertFalse(db.recoveryRequired());
 
         f.runningAfterInstall = true;
@@ -406,7 +509,7 @@ class MsiUpdateCommandTest {
         assertTrue(db.recoveryRequired());
         assertEquals(1, db.currentSequence());
         assertThrows(IOException.class, operation::committedVersionPresent);
-        assertEquals(List.of(2L,1L,2L),f.attempts);
+        assertEquals(List.of(2L,2L),f.attempts);
     }
 
     @Test void processPathMatchesOnlySelectedInstallationTree() {
@@ -437,7 +540,7 @@ class MsiUpdateCommandTest {
         assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.CONFIRM_PREVIOUS,
                 db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
         f.installed = 0;
-        assertEquals(PersistentAntiRollbackStore.NativeRecoveryStep.REINSTALL_PREVIOUS,
+        assertThrows(SecurityException.class,() ->
                 db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
         f.bundled = true;
         assertThrows(IOException.class, () -> db.inspectNativeRecovery(next,prior,candidateKey,clock,operation::inspectRecovery));
@@ -483,7 +586,7 @@ class MsiUpdateCommandTest {
     @Test void inspectRefusesContradictoryObservationsAndArguments() {
         var phase = PersistentAntiRollbackStore.RecoveryPhase.RESTORE_PREVIOUS;
         for (Presence next : Presence.values()) for (Presence prior : Presence.values()) {
-            if (next == Presence.OTHER && prior == Presence.EXACT || next == Presence.ABSENT && prior == Presence.ABSENT)
+            if (next == Presence.OTHER && prior == Presence.EXACT)
                 continue;
             assertThrows(SecurityException.class, () -> MsiUpdateCommand.inspectPresence(phase,next,prior));
         }

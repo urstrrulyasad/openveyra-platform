@@ -17,6 +17,7 @@ import type {UpdateRecoveryReport} from './update-recovery';
  @switch(kind()){
  @case('MSI'){
  <p>Use the same trusted external elevated maintenance CLI and independently confirm installation downtime, no pending reboot or installer process, and exclusive access.</p>
+ <p class="warning">An absent MSI installation does not prove that user data is absent. If neither version is installed after interruption, stop for independent review. Keep the journal and per-user backups.</p>
  <p><code>openveyra update inspect-msi MAJOR KEY_ID --json</code></p>
  }
  @case('DEB'){
@@ -42,7 +43,7 @@ import type {UpdateRecoveryReport} from './update-recovery';
  <p role="status">{{comparisonCopy.COMPATIBLE}}</p>
  <p class="warning">{{content.description}}</p>
  }
- @case('LEGACY_DEB'){
+ @case('LEGACY_REINSTALL'){
  <p role="status" class="warning">{{content.description}}</p>
  }
  @case('NEEDS_STATE'){

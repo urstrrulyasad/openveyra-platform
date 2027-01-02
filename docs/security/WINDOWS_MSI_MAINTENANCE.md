@@ -84,15 +84,34 @@ state, lock and signed material. After independent review, a qualified
 administrator can use the trusted maintenance CLI version that wrote it,
 if available. Do not reset state, replace the marker or downgrade the
 installed package to bypass the refusal.
-At the prior sequence, recovery confirms native rollback or reinstalls the
-signed prior MSI only when both product registration and the installation
-directory are absent. At the newer sequence recovery checks the committed
-installation only. A different, damaged or uncommitted newer installation
-requires manual intervention: there is no forced uninstall or downgrade.
+At the prior sequence, explicit interrupted recovery confirms only the exact
+prior MSI installation. When both related registration and installation
+directory are absent, the CLI refuses reinstallation: their absence does
+not establish the compatibility of retained per-user H2 data. Windows Studio
+uninstall preserves its per-user data under LocalAppData, including data
+belonging to accounts other than the elevated maintenance account. A
+candidate that previously ran may have migrated that database. An empty or
+absent installation directory (or empty current user profile) is not evidence
+that schema is unchanged. Preserve the signed pair, lock, journal and all
+user data for independent offline recovery review. This version does not
+provide authenticated collector schema evidence for explicit absent-family
+rollback. Do not delete data, reinstall a prior version blindly, or lower the
+protected floor to bypass the refusal.
+
+Only automatic rollback within the same exclusive signed activation may
+reinstall the prior MSI if the candidate returned a completed fatal error
+(1603), the selected family and target are independently observed absent,
+and process and ownership checks remain satisfied. An interrupted
+wait, reboot requirement, claimed successful native installation followed
+by absence, or later explicit recovery does not qualify. At the newer
+sequence recovery checks the committed installation only. A different,
+damaged or uncommitted newer installation requires manual intervention:
+there is no forced uninstall or downgrade.
 Both original manifests, the trusted key and journal are still required.
 Only for explicit recovery, a positively absent package.msi in the unneeded
-stage may be tolerated: the candidate at the prior floor, or the prior
-package at the committed floor. The required payload must authenticate;
+stage may be tolerated: the candidate when the exact prior product is
+confirmed at the prior floor, or the prior package at the committed floor.
+Both-absent interrupted recovery is refused even if both payloads remain. The required payload must authenticate;
 a present unsafe path (including a dangling link) or uncertain absence
 is refused. Activation and read-only inspection still require both files.
 Neither operation restores customer data. File and registration checks are
@@ -116,16 +135,18 @@ run any installer, advance the floor, or clear the pending marker.
 
 For Studio review, import the direct MSI inspection and the intended
 matching read-only state recovery receipt. RESTORE_PREVIOUS is compatible
-only with CONFIRM_PREVIOUS or REINSTALL_PREVIOUS; CHECK_COMMITTED only
-with CONFIRM_COMMITTED. Incompatible phases and mixed EXE/direct-native
+only with CONFIRM_PREVIOUS; CHECK_COMMITTED only
+with CONFIRM_COMMITTED. Older MSI REINSTALL_PREVIOUS receipts are legacy
+observations, not current guidance; obtain a fresh inspect-msi report. Incompatible phases and mixed EXE/direct-native
 inspection reports withhold next-step guidance. The reports have no shared
 sequence, JDK major, adapter identity or journal identifier. Even compatible
 phase/action values do not authenticate the pair or authorize maintenance.
 
 - CONFIRM_PREVIOUS: previous product matches while the prior floor remains.
-- REINSTALL_PREVIOUS: both related product queries and the installation
-  directory indicate absence while the prior floor remains. Reinstallation
-  is eligible for explicit recovery, not already performed.
+- Both related product queries and the installation directory reporting
+  absence while the prior floor remains is a refusal (exit 2), not a
+  REINSTALL_PREVIOUS action. This version cannot establish prior schema
+  compatibility from machine product state alone.
 - CONFIRM_COMMITTED: new product matches an already committed floor.
   Downgrade is not eligible.
 

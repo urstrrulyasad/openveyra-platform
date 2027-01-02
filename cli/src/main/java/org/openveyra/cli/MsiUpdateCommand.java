@@ -24,6 +24,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     private final Installer installer;
     private final SignedPackage candidate, previous;
     private String nextCode;
+    private boolean completedFatalAttempt;
 
     MsiUpdateCommand(Installer installer, SignedPackage candidate, SignedPackage previous) {
         this.installer = installer;
@@ -67,11 +68,14 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             var result = store.installSignedPair(next, prior, key, Clock.systemUTC(),
                     new MsiUpdateCommand(windows, next, prior), recovery);
             if (result == PersistentAntiRollbackStore.Outcome.RESTORED) {
-                out.println("Previous MSI verified after rollback. Sequence unchanged.");
+                out.println("Previous MSI installation verified. Sequence unchanged. Per-user database compatibility not checked.");
                 return recovery ? 0 : 3;
             }
             out.println("Installed MSI verified and committed. No service started.");
             return 0;
+        } catch (AbsentSchemaUnconfirmed refused) {
+            err.println("Interrupted MSI family absent; prior schema compatibility is unconfirmed. Preserve the journal and independently review retained per-user database backups.");
+            return 2;
         } catch (Exception refused) {
             err.println("MSI maintenance not confirmed. Inspect Windows Installer, protected state and recovery marker.");
             return 2;
@@ -99,6 +103,9 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
                     + "\",\"activationPerformed\":false}");
             else out.println("MSI recovery observation: " + step + ". No package or state changed.");
             return out.checkError() ? 2 : 0;
+        } catch (AbsentSchemaUnconfirmed refused) {
+            err.println("MSI recovery inspection refused: absent family is not proof of unchanged per-user database schema. Preserve the journal for manual review.");
+            return 2;
         } catch (Exception refused) {
             err.println("MSI recovery inspection refused. Keep both packages and protected state; review manually.");
             return 2;
@@ -119,7 +126,7 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
             return NativeRecoveryStep.CONFIRM_COMMITTED;
         if (phase == RecoveryPhase.RESTORE_PREVIOUS) {
             if (next == Presence.OTHER && prior == Presence.EXACT) return NativeRecoveryStep.CONFIRM_PREVIOUS;
-            if (next == Presence.ABSENT && prior == Presence.ABSENT) return NativeRecoveryStep.REINSTALL_PREVIOUS;
+            if (next == Presence.ABSENT && prior == Presence.ABSENT) throw new AbsentSchemaUnconfirmed();
         }
         throw new SecurityException("Uncertain installed product");
     }
@@ -135,7 +142,10 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         installer.requireNoKnownTargetProcess();
     }
 
+    private static final class AbsentSchemaUnconfirmed extends SecurityException {}
+
     @Override public void preflight() throws IOException {
+        completedFatalAttempt = false;
         requireQuiescentDirect();
         nextCode = installer.productCode(candidate, true);
         String previousCode = installer.productCode(previous, false);
@@ -145,12 +155,16 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     }
 
     @Override public boolean applyAndCheck() throws IOException {
+        completedFatalAttempt = false;
         if (nextCode == null) throw new SecurityException("Missing MSI preflight");
         requireQuiescentDirect();
         int code = installer.install(candidate);
         requireQuiescentDirect();
         // 1603: completed fatal error. Native rollback must still be independently confirmed.
-        if (code == 1603) return false;
+        if (code == 1603) {
+            completedFatalAttempt = true;
+            return false;
+        }
         if (code != 0) throw new IOException("Installer outcome requires operator review");
         boolean exact = installer.presence(candidate, nextCode) == Presence.EXACT;
         requireQuiescentDirect();
@@ -158,6 +172,17 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
     }
 
     @Override public boolean restoreAndCheck() throws IOException {
+        return restorePrevious(false);
+    }
+
+    @Override public boolean restoreAndCheck(PersistentAntiRollbackStore.RecoveryCandidateCheck candidateCheck,
+                                            boolean interruptedRecovery) throws IOException {
+        return restorePrevious(!interruptedRecovery);
+    }
+
+    private boolean restorePrevious(boolean sameInvocation) throws IOException {
+        boolean mayReinstallAfterFatal = sameInvocation && completedFatalAttempt;
+        completedFatalAttempt = false;
         // The store authenticates only the previous package before this recovery branch.
         // Never open candidate MSI metadata here, uninstall a product or bypass a downgrade guard.
         requireQuiescentDirect();
@@ -167,6 +192,14 @@ final class MsiUpdateCommand implements PersistentAntiRollbackStore.OfflineInsta
         boolean restored = switch (presence) {
             case EXACT -> true;
             case ABSENT -> {
+                // An absent machine product says nothing about schema retained
+                // in another account's LocalAppData. Only a completed fatal
+                // attempt in this same signed activation may replay the prior
+                // package under the original exclusive maintenance conditions.
+                if (!mayReinstallAfterFatal) throw new AbsentSchemaUnconfirmed();
+                requireQuiescentDirect();
+                if (installer.presence(previous, previousCode) != Presence.ABSENT)
+                    throw new IOException("Installed MSI family changed before rollback");
                 requireQuiescentDirect();
                 int result = installer.install(previous);
                 requireQuiescentDirect();
