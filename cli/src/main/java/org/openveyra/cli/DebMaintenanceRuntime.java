@@ -53,6 +53,12 @@ final class DebMaintenanceRuntime {
     }
 
     private static void requireOutside(Path target, Path path, boolean optional) throws IOException {
+        // Some filesystem providers collapse '..' before resolving links.
+        // Refuse the ambiguity before either lexical or physical resolution.
+        for (Path component : path) {
+            if (component.toString().equals(".."))
+                throw new IOException("Parent traversal in a maintenance path");
+        }
         Path absolute = path.toAbsolutePath();
         // Check the lexical path even when the package has already been removed.
         if (absolute.normalize().startsWith(target) || physicalPath(absolute, optional).startsWith(target))
@@ -68,8 +74,6 @@ final class DebMaintenanceRuntime {
         Path current = absolute;
         for (;;) {
             try {
-                // Do not normalize away a symbolic-link/.. combination before
-                // checking where the JVM would actually resolve the path.
                 Path resolved = current.toRealPath();
                 for (Path name : missingNames) resolved = resolved.resolve(name);
                 return resolved.normalize();

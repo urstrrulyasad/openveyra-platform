@@ -98,6 +98,22 @@ class DebMaintenanceRuntimeTest {
                 List.of(siblingJava,external),siblingJava.toString(),List.of(state)));
     }
 
+    @Test void parentSegmentsAreRefusedEvenWithoutLinkCreationPrivileges() throws Exception {
+        Path root = temp.toRealPath();
+        Path target = Files.createDirectory(root.resolve("jdk-21"));
+        Path external = Files.createDirectory(root.resolve("maintenance"));
+        Path retained = Files.writeString(root.resolve("package.bin"),"fixture");
+        Path ambiguous = external.resolve("..").resolve("package.bin");
+        DebMaintenanceRuntime.requireOutside(target,List.of(external),external.toString(),List.of(retained));
+        assertThrows(IOException.class, () -> DebMaintenanceRuntime.requireOutside(target,
+                List.of(external),ambiguous.toString(),List.of(retained)));
+        assertThrows(IOException.class, () -> DebMaintenanceRuntime.requireOutside(target,
+                List.of(ambiguous),external.toString(),List.of(retained)));
+        assertThrows(IOException.class, () -> DebMaintenanceRuntime.requireOutside(target,
+                List.of(external),external.toString(),List.of(ambiguous)));
+        assertEquals("fixture",Files.readString(retained));
+    }
+
     @Test void excessivelyDeepMissingClasspathIsRefusedWithoutAnUnboundedWalk() throws Exception {
         Path root = temp.toRealPath();
         Path target = Files.createDirectories(root.resolve("opt/openveyra/jdk-21"));
