@@ -85,6 +85,21 @@ class H2UpgradeCopyTest {
                         () -> H2BackupService.requireExactStagingContents(stage, db)).getMessage());
     }
 
+    @Test void eachClosedPhaseRefusesTraceWithFixedPhaseAndNoPrivateData() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("private-stage"));
+        Path db = Files.writeString(stage.resolve("private-db.mv.db"), "private-data");
+        for (var phase : H2BackupService.StagingPhase.values())
+            H2BackupService.requireExactStagingContents(stage, db, phase);
+        Path trace = Files.writeString(stage.resolve("private-db.trace.db"), "private-secret");
+        for (var phase : H2BackupService.StagingPhase.values()) {
+            var refusal = assertThrows(H2BackupService.UnexpectedStagingContents.class,
+                    () -> H2BackupService.requireExactStagingContents(stage, db, phase));
+            assertEquals("Unexpected staging contents: [TRACE]; phase=" + phase, refusal.getMessage());
+            assertEquals("private-secret", Files.readString(trace));
+            assertEquals("private-data", Files.readString(db));
+        }
+    }
+
     @Test void refusesDirectoryOrEmptyFileUnderTheExpectedName() throws Exception {
         Path stage = Files.createDirectory(root.resolve("isolated"));
         Path db = Files.createDirectory(stage.resolve("private.mv.db"));

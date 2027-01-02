@@ -142,7 +142,7 @@ final class LocalH2RecoveryCommand {
                 return 0;
             }
         } catch (Exception e) {
-            // This final exception class constructs its message solely from fixed issue enums.
+            // This final exception class constructs its message solely from fixed issue and phase enums.
             if (e instanceof H2BackupService.UnexpectedStagingContents staging)
                 err.println(staging.getMessage());
             // Other database errors can include URL parameters or filesystem information.
