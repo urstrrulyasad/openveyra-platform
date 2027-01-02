@@ -45,6 +45,7 @@ class MsiUpdateCommandTest {
         int exit;
         int observations, bundleOnObservation, mutateOnObservation;
         Path mutatePayload;
+        Process nativeWait;
         long installed = 1;
         boolean sameCode, transactionChecked, bundled, running, runningAfterInstall;
         @Override public void requireNoKnownTargetProcess() throws IOException {
@@ -62,13 +63,116 @@ class MsiUpdateCommandTest {
             return installed == 0 ? Presence.ABSENT : installed == item.manifest().versionSequence()
                     ? Presence.EXACT : Presence.OTHER;
         }
-        @Override public int install(SignedPackage item) {
+        @Override public int install(SignedPackage item) throws IOException {
             long seq = item.manifest().versionSequence();
             attempts.add(seq);
-            if (exit == 0) installed = seq;
+            int status = nativeWait == null ? exit : WindowsMsi.awaitNativeInstall(nativeWait);
+            if (status == 0) installed = seq;
             if (runningAfterInstall) running = true;
+            return status;
+        }
+    }
+
+    private static final class NativeWaitFixture extends Process {
+        boolean alive = true, timeout, interrupted, pipeFailure;
+        boolean stdinClosed, waited;
+        int exit;
+
+        @Override public java.io.OutputStream getOutputStream() {
+            return new ByteArrayOutputStream() {
+                @Override public void close() throws IOException {
+                    stdinClosed = true;
+                    if (pipeFailure) throw new IOException("Synthetic stdin close failure");
+                }
+            };
+        }
+        @Override public java.io.InputStream getInputStream() { return java.io.InputStream.nullInputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return java.io.InputStream.nullInputStream(); }
+        @Override public int waitFor() { throw new AssertionError("Unbounded native wait"); }
+        @Override public boolean waitFor(long wait, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+            assertEquals(900, unit.toSeconds(wait));
+            waited = true;
+            if (timeout) return false;
+            if (interrupted) throw new InterruptedException("Synthetic interruption");
+            alive = false;
+            return true;
+        }
+        @Override public int exitValue() {
+            if (alive) throw new AssertionError("Exit not established");
             return exit;
         }
+        @Override public boolean isAlive() { return alive; }
+        @Override public void destroy() { throw new AssertionError("Never terminate live MSI"); }
+        @Override public Process destroyForcibly() { throw new AssertionError("Never force terminate live MSI"); }
+    }
+
+    @Test void nativeMsiWaitKeepsExactExitStatusWhenCompletionIsConfirmed() throws Exception {
+        for (int status : List.of(0, 1603, 3010, 1641)) {
+            var process = new NativeWaitFixture();
+            process.exit = status;
+            assertEquals(status, WindowsMsi.awaitNativeInstall(process));
+            assertTrue(process.stdinClosed);
+            assertTrue(process.waited);
+            assertFalse(process.alive);
+        }
+    }
+
+    @Test void uncertainMsiWaitPreservesSelectedAndIndependentSiblingRecoveryState() throws Exception {
+        var prior = item(1,"1.0.0");
+        var next = item(2,"1.0.1");
+
+        // Separate per-major state directories and retained input fixtures; the
+        // actual Windows maintenance path is never accessed by this test.
+        var siblingPrior = item(8,"1.0.0");
+        var siblingNext = item(9,"1.0.1");
+        Path siblingDir = Files.createDirectory(root.resolve("jdk-8"));
+        var sibling = PersistentAntiRollbackStore.initialize(siblingDir.resolve("state"), 8);
+        var siblingInstaller = new Fixture();
+        siblingInstaller.installed = 8;
+        var siblingWait = new NativeWaitFixture();
+        siblingWait.timeout = true;
+        siblingInstaller.nativeWait = siblingWait;
+        assertThrows(IOException.class, () -> sibling.installSignedPair(siblingNext, siblingPrior, key.getPublic(), clock,
+                new MsiUpdateCommand(siblingInstaller, siblingNext, siblingPrior), false));
+        byte[] siblingFloor = Files.readAllBytes(siblingDir.resolve("state"));
+        byte[] siblingJournal = Files.readAllBytes(siblingDir.resolve(".state.pending"));
+
+        for (int mode = 0; mode < 3; mode++) {
+            Path selected = Files.createDirectory(root.resolve("jdk-21-attempt-" + mode));
+            var store = PersistentAntiRollbackStore.initialize(selected.resolve("state"), 1);
+            byte[] floor = Files.readAllBytes(selected.resolve("state"));
+            var installer = new Fixture();
+            var process = new NativeWaitFixture();
+            process.timeout = mode == 0;
+            process.interrupted = mode == 1;
+            process.pipeFailure = mode == 2;
+            installer.nativeWait = process;
+            try {
+                assertThrows(IOException.class, () -> store.installSignedPair(next, prior, key.getPublic(), clock,
+                        new MsiUpdateCommand(installer, next, prior), false));
+                assertEquals(process.interrupted, Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+            assertTrue(process.alive);
+            assertTrue(process.stdinClosed);
+            assertEquals(!process.pipeFailure, process.waited);
+            assertEquals(List.of(2L), installer.attempts, "No automatic prior install while outcome is unknown");
+            assertEquals(1, store.currentSequence());
+            assertArrayEquals(floor, Files.readAllBytes(selected.resolve("state")));
+            assertTrue(store.recoveryRequired());
+            Path pending = selected.resolve(".state.pending");
+            byte[] journal = Files.readAllBytes(pending);
+            assertThrows(SecurityException.class, () -> store.installSignedPair(next, prior, key.getPublic(), clock,
+                    new MsiUpdateCommand(installer, next, prior), false));
+            assertEquals(List.of(2L), installer.attempts);
+            assertArrayEquals(journal, Files.readAllBytes(pending));
+            assertEquals(8, sibling.currentSequence());
+            assertTrue(sibling.recoveryRequired());
+            assertArrayEquals(siblingFloor, Files.readAllBytes(siblingDir.resolve("state")));
+            assertArrayEquals(siblingJournal, Files.readAllBytes(siblingDir.resolve(".state.pending")));
+        }
+        assertEquals(List.of(9L), siblingInstaller.attempts);
     }
 
     @Test void signedMsiBytesAreRecheckedAfterPackageMetadataAndInstalledObservation() throws Exception {
