@@ -27,7 +27,9 @@ an existing database across service identities. Configuration checks both the
 database and agent workspace directories before provisioning the account or
 changing storage ownership. Existing non-directory objects, symbolic links
 (including dangling links), and directories belonging to another service
-account are refused. Recover the original physical directories and migrate
+account are refused. The per-JDK service root must also resolve to its
+expected physical package path; a physical leaf reached through a symbolic-link
+ancestor is refused before account or ownership changes. Recover the original physical directories and migrate
 ownership in an exclusive, backed-up maintenance window before retrying.
 These checks do not provide protection against concurrent directory writers.
 
