@@ -1,5 +1,5 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
-import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand} from './local-ai';
+import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand,profileRestoreCommand} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal,CheckSource} from './local-ai';
@@ -76,6 +76,11 @@ import type {OfflineSignal,CheckSource} from './local-ai';
  <div class="command-preview" role="region" aria-label="Profile backup command"><code>{{command}}</code></div>
  <p>Run only in your local terminal after profile changes have stopped. Replace NEW_BACKUP_ROOT_ABSOLUTE_PATH with a new absolute directory outside the active profile tree, under an existing private parent. Quote paths with spaces. It saves a verified encrypted pair without overwriting or activating a profile. Never enter paths or passphrases here. Select Backup below to review its success JSON.</p>
  }
+ <h4>Restore a wholly missing profile</h4>
+ @if(restoreCommand();as command){
+ <div class="command-preview" role="region" aria-label="Profile restore command"><code>{{command}}</code></div>
+ <p>Use only if the active provider directory is entirely missing, after excluding other profile writers. An ABSENT status report alone does not establish this. Substitute the absolute private backup root in your local terminal; never enter paths or passphrases here. The CLI refuses existing directories, even empty or interrupted ones, and authenticates the copied encrypted pair. No provider is contacted. Select Active below to review its success JSON.</p>
+ }
  <h4>Review a local verification report</h4>
  <label for="ai-check-source">Profile check source</label>
  <select id="ai-check-source" [value]="checkSource()" (change)="chooseSource($any($event.target).value)">
@@ -107,6 +112,7 @@ export class LocalAiReview implements OnDestroy{
  readonly provider=computed(()=>providerChoice(this.providerId()));
  readonly profile=computed(()=>profileCommand(this.providerId()));
  readonly backupCommand=computed(()=>profileBackupCommand(this.providerId()));
+ readonly restoreCommand=computed(()=>profileRestoreCommand(this.providerId()));
  toggle(id:OfflineSignal){
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);

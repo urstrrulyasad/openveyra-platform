@@ -4,6 +4,8 @@ import org.openveyra.security.AuditLedger;
 import org.openveyra.security.FileVaultStore;
 import org.openveyra.security.HeadlessKeyFileProtector;
 import org.openveyra.security.LocalVault;
+import org.openveyra.security.PrivateStateFile;
+import java.io.IOException;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -27,14 +29,23 @@ public final class AiProfileStore {
 
     /** Best-effort snapshot; never use this to authorize a read or remove a lock. */
     public State status(String provider) throws java.io.IOException {
-        Path directory = root.resolve(ProviderCatalog.get(provider).id());
+        String id = ProviderCatalog.get(provider).id();
+        Path directory = root.resolve(id);
         Path marker = directory.resolve("configuring");
-        if (FileVaultStore.privateFilePresent(marker)) return State.BUSY_OR_INTERRUPTED;
+        if (FileVaultStore.privateFilePresent(marker) || publicationPending(id)) return State.BUSY_OR_INTERRUPTED;
         boolean key = FileVaultStore.privateFilePresent(directory.resolve("master.key"));
         boolean vault = FileVaultStore.privateFilePresent(directory.resolve("profile.vault"));
-        if (FileVaultStore.privateFilePresent(marker)) return State.BUSY_OR_INTERRUPTED;
+        if (FileVaultStore.privateFilePresent(marker) || publicationPending(id)) return State.BUSY_OR_INTERRUPTED;
         if (key != vault) return State.INCOMPLETE;
         return key ? State.PRESENT_UNVERIFIED : State.ABSENT;
+    }
+
+    private boolean publicationPending(String provider) throws IOException {
+        Path marker = root.resolve("." + provider + ".openveyra-publishing");
+        if (Files.notExists(marker,LinkOption.NOFOLLOW_LINKS)) return false;
+        if (!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))
+            throw new SecurityException("Uncertain profile publication state");
+        return true;
     }
 
     public static AiGateway.ProviderConfig config(String provider, String model) {
@@ -62,9 +73,33 @@ public final class AiProfileStore {
         var config = config(provider, model, host);
         if (config.localOnly() ? apiKey != null : !validKey(apiKey))
             throw new IllegalArgumentException("Invalid provider credential");
+        writerLock(root,provider).exclusive(session -> {
+            try {
+                configureLocked(provider,model,passphrase,apiKey,audit,config);
+                return null;
+            } catch (IOException | RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IOException("Profile configuration refused",e);
+            }
+        });
+    }
+
+    /** Stable per-provider OS lock shared by configuration and create-only restore.
+     * The lock file is not a profile or a stale-operation marker; never delete it. */
+    public static PrivateStateFile writerLock(Path root, String provider) {
+        return new PrivateStateFile(root.resolve("." + ProviderCatalog.get(provider).id() + "-profile-write"),1);
+    }
+
+    private void configureLocked(String provider, String model, char[] passphrase, char[] apiKey,
+                                 AuditLedger audit, AiGateway.ProviderConfig config) throws Exception {
+        if (publicationPending(provider)) throw new SecurityException("Unresolved profile publication");
         Path directory = root.resolve(provider);
         Path keyFile = directory.resolve("master.key");
         Path vaultFile = directory.resolve("profile.vault");
+        if (FileVaultStore.privateFilePresent(directory.resolve("configuring"))
+                || FileVaultStore.privateFilePresent(directory.resolve("master.key.creating")))
+            throw new SecurityException("Profile writer already pending");
         if (Files.exists(vaultFile, LinkOption.NOFOLLOW_LINKS) && !Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS))
             throw new SecurityException("Profile master key unavailable");
         try (var protector = new HeadlessKeyFileProtector(keyFile, passphrase)) {
@@ -100,7 +135,8 @@ public final class AiProfileStore {
         config(provider, "validate", host);
         Path directory = root.resolve(provider);
         Path marker = directory.resolve("configuring");
-        if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException("Profile is busy");
+        if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS) || publicationPending(provider))
+            throw new SecurityException("Profile is busy");
         try (var protector = new HeadlessKeyFileProtector(directory.resolve("master.key"), passphrase)) {
             var key = protector.unlock();
             if (!Files.exists(directory.resolve("profile.vault"), LinkOption.NOFOLLOW_LINKS))
@@ -108,7 +144,8 @@ public final class AiProfileStore {
             LocalVault vault = verifiedVault(new FileVaultStore(directory.resolve("profile.vault")), key, spec.id(), audit);
             var config = config(provider, vault.getScopedInternal(provider, MODEL), host);
             if (host != null) vault.exportScopedSealed(provider, config.vaultSecretName()); // presence only; loadInto authenticated all entries
-            if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException("Profile is busy");
+            if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS) || publicationPending(provider))
+                throw new SecurityException("Profile is busy");
             return new Profile(config, vault);
         }
     }

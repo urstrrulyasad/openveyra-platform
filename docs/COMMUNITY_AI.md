@@ -142,6 +142,32 @@ interrupted marker is untouched. No restore, changes, network call,
 or freshness/availability guarantee is provided. Use a stable backup
 with no concurrent writer.
 
+To restore a selected backup only when the entire active provider directory
+is missing, use an interactive terminal in the original OS account:
+
+    openveyra manage ai restore ollama --backup-root /absolute/private/backup --confirm-offline --json
+
+Use the original resource `--host` after the confirmation flag and before
+`--json` when required. Stop configuration and passphrase changes first.
+The explicit confirmation flag authorizes only the create-only local
+restore of the selected encrypted pair. The CLI refuses any existing
+provider directory, even an empty, corrupt or partially configured one,
+and refuses an unresolved publication marker. It never replaces or removes
+such evidence: investigate and preserve it separately. An ABSENT status
+alone is not permission to restore. A separate private backup is required.
+Before publication, the CLI authenticates the exact copied pair and
+endpoint binding in private staging, checks that source bytes and marker
+state have not changed, and checks destination absence again under the
+same per-provider OS writer lock used by configuration. Current
+cooperating writers cannot create or replace that provider during
+publication. The stable lock file is not profile data or a stale marker;
+do not delete it. Older CLI versions, same-account manual filesystem
+changes, and administrator actions must be excluded throughout. Nothing
+is activated or invoked automatically. The backup remains unchanged; no
+provider is contacted or usage attempt reserved. The optional redacted
+success report has source ACTIVE, for Studio's Active verification review.
+The restore does not validate live provider connectivity or credentials.
+
 Append `--json` after all other check options for a redacted success report.
 It contains only schema version, kind, catalog provider, source
 (`ACTIVE` or `BACKUP`) and `LOCAL_VERIFIED` state. A refusal emits no

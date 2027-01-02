@@ -655,3 +655,10 @@ test('profile backup command contains only literal provider and local substituti
  assert.equal(profileBackupCommand('azure-openai'),'openveyra manage ai backup azure-openai --to NEW_BACKUP_ROOT_ABSOLUTE_PATH --host CONFIGURED_DNS_HOST --json');
  for(const bad of ['',null,'ollama; echo private','../profile'])assert.equal(profileBackupCommand(bad),null);
 });
+
+import {profileRestoreCommand} from '../src/local-ai.ts';
+test('profile restore command contains only fixed provider, confirmation and terminal path placeholders',()=>{
+ assert.equal(profileRestoreCommand('ollama'),'openveyra manage ai restore ollama --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --json');
+ assert.equal(profileRestoreCommand('azure-openai'),'openveyra manage ai restore azure-openai --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline --host CONFIGURED_DNS_HOST --json');
+ for(const bad of ['',null,'ollama; echo private','../profile'])assert.equal(profileRestoreCommand(bad),null);
+});
