@@ -459,3 +459,27 @@ invalidates any prior in-flight file read. Changing the local provider
 changes only the command preview, not the provenance of an imported
 comparison. Clear local AI selection, tab exit and disconnect reset
 both the preview and comparison.
+
+### Guided recovery of a missing local profile in Studio
+
+For Ollama, llama.cpp and LM Studio, select the provider in **Local AI
+review**. Import a local ABSENT status report and an independent BACKUP
+verification report, then choose **Prepare offline recovery handoff**.
+The guide repeats the checked CLI steps; it does not activate a restore,
+prove the intended backup or authorize a model call. Recheck both locally
+in the same exclusive maintenance window and verify the entire provider
+directory is missing before using the explicit create-only restore.
+An existing empty directory can report ABSENT but is still refused by
+the restore command. Never remove a directory or interrupted marker to
+make this guide proceed.
+
+After an independent terminal restore, choose **Review fresh
+post-recovery reports**. The guide clears both prior observations and
+selects the ACTIVE verification scope. Import a new status observation and
+a new ACTIVE local check report. Interrupted/incomplete metadata or an
+absence/active-verification conflict requires local investigation; a
+present-status and local authentication pair only reports those two
+observations. It cannot prove that restore occurred, the intended backup
+was used or a model is available. Provider/source changes, clearing the
+review or leaving/disconnecting discard the handoff. No profile files,
+paths, passphrases, credentials or model output are accepted.

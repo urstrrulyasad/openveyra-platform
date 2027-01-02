@@ -158,3 +158,32 @@ export function decodeTriageReport(text:string):AiTriageReport{
  }
  return {mode:data.mode,orderedSignals:[...orderedSignals]};
 }
+
+type Status=ReturnType<typeof decodeProfileStatus>|null;
+type Check=ReturnType<typeof decodeProfileCheck>|null;
+export function recoveryHandoff(provider:unknown,status:Status,check:Check):readonly string[]|null{
+ const choice=providerChoice(provider);
+ // Guided workflow is restricted to loopback profiles.
+ if(!choice?.local||status?.state!=='ABSENT'||check?.source!=='BACKUP'||check.state!=='LOCAL_VERIFIED')return null;
+ return [
+  'openveyra manage ai status '+choice.id+' --json',
+  profileReportCommand(choice.id,'BACKUP')!,
+  profileRestoreCommand(choice.id)!,
+  'openveyra manage ai status '+choice.id+' --json',
+  profileReportCommand(choice.id,'ACTIVE')!
+ ];
+}
+export const recoveryReviewLabels={
+ MISSING:'Fresh status and active verification reports are required.',
+ PRESERVE:'Interrupted or incomplete profile reported. Preserve the existing files and investigate locally.',
+ STILL_ABSENT:'The active profile is still reported absent. Do not assume a restore occurred.',
+ CONFLICT:'The active verification and absence status disagree. Recheck both locally.',
+ REPORTED:'Reported present and locally verified'
+} as const;
+export function reviewRecovery(status:Status,check:Check):keyof typeof recoveryReviewLabels{
+ const active=check?.source==='ACTIVE'&&check.state==='LOCAL_VERIFIED';
+ if(status?.state==='BUSY_OR_INTERRUPTED'||status?.state==='INCOMPLETE')return 'PRESERVE';
+ if(status?.state==='ABSENT')return active?'CONFLICT':'STILL_ABSENT';
+ if(status?.state==='PRESENT_UNVERIFIED'&&active)return 'REPORTED';
+ return 'MISSING';
+}
