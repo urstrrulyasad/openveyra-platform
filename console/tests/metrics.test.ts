@@ -335,6 +335,38 @@ test('offline AI instructions use all nine unique fixed signals in stable catalo
   assert.equal(offlineCommand(bad),null);
  }
 });
+import {decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,MAX_TRIAGE_SIGNALS,reviewSteps,selectedReview,triageModes} from '../src/local-ai.ts';
+test('triage JSON recognizes distinct fixed offline priority and preserves repeated model/fallback observations',()=>{
+ const ordered=reviewSteps.map(step=>step.id);
+ assert.equal(new Set(ordered).size,9);
+ assert.deepEqual(new Set(ordered),new Set(offlineSignals.map(([id])=>id)));
+ for(const mode of triageModes){
+  const signals=mode==='OFFLINE_RULES'?ordered:['high_gc','heap_pressure','deadlock','heap_pressure'];
+  const report={schemaVersion:1,kind:'openveyra-ai-triage',mode,orderedSignals:signals};
+  assert.deepEqual(decodeTriageReport(JSON.stringify(report)),{mode,orderedSignals:signals});
+ }
+ const repeat=Array(MAX_TRIAGE_SIGNALS).fill('vulnerability_review');
+ const bounded=JSON.stringify({schemaVersion:1,kind:'openveyra-ai-triage',mode:'PROVIDER_FALLBACK',orderedSignals:repeat});
+ assert(new TextEncoder().encode(bounded).length<MAX_TRIAGE_REPORT_BYTES);
+ assert.equal(decodeTriageReport(bounded).orderedSignals.length,MAX_TRIAGE_SIGNALS);
+ assert.deepEqual(selectedReview(['high_gc','heap_pressure','deadlock','heap_pressure']).map(step=>step.id),['deadlock','heap_pressure','high_gc']);
+});
+test('triage report rejects unknown fields, invalid types, oversize, and impossible offline ordering',()=>{
+ const valid={schemaVersion:1,kind:'openveyra-ai-triage',mode:'OFFLINE_RULES',orderedSignals:['deadlock','high_gc']};
+ const text=JSON.stringify(valid);
+ for(const invalid of [null,[],{...valid,schemaVersion:'1'},{...valid,mode:'EXECUTE'},
+  {...valid,mode:['OFFLINE_RULES']},{...valid,orderedSignals:'deadlock'}, {...valid,orderedSignals:null},
+  {...valid,orderedSignals:[]},{...valid,orderedSignals:['high_gc','deadlock']},
+  {...valid,orderedSignals:['deadlock','deadlock']},{...valid,orderedSignals:['deadlock',{}]},
+  {...valid,orderedSignals:['deadlock',null]},{...valid,orderedSignals:['deadlock',0]},
+  {...valid,orderedSignals:['deadlock','private-secret']},{...valid,secret:'private-secret'},
+  {...valid,mode:'MODEL_ORDERED',orderedSignals:Array(MAX_TRIAGE_SIGNALS+1).fill('high_gc')}])
+  assert.throws(()=>decodeTriageReport(JSON.stringify(invalid)));
+ for(const invalid of [text.replace('{','{\"mode\":\"BUDGET_DENIED\",'),text.replace('"schemaVersion":1','"schemaVersion":1.0'),
+  text.replace('deadlock','dead\\u006cock'),text+' '.repeat(MAX_TRIAGE_REPORT_BYTES)])
+  assert.throws(()=>decodeTriageReport(invalid));
+});
+
 test('local AI profile check instructions permit only catalog provider IDs and static host placeholder',()=>{
  assert.equal(localAiProviders.length,14);
  assert.equal(new Set(localAiProviders.map(p=>p.id)).size,14);

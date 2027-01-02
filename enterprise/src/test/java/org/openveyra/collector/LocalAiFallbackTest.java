@@ -97,6 +97,58 @@ class LocalAiFallbackTest {
         assertEquals(LocalAiUsage.Outcome.COMPLETED,state().status().recent().get(0).outcome());
     }
 
+    @Test void triageJsonIsRedactedBoundedAndRetainsRepeatedSignalsWithoutAnotherCall() throws Exception {
+        new AiProfileStore(temp).configure("ollama",MODEL,PASSWORD.toCharArray(),null,new AuditLedger());
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var calls = new AtomicInteger();
+        var expectedInput = List.of("high_gc","heap_pressure","deadlock","heap_pressure");
+        assertEquals(0,run(Map.of(),label -> PASSWORD.toCharArray(),() -> (cfg,key,obs) -> {
+            calls.incrementAndGet();
+            assertNull(key);
+            return "{\"orderedObservationIds\":[3,1,2,4]}".getBytes(StandardCharsets.UTF_8);
+        },"triage","ollama",SIGNALS,"--json"));
+        assertEquals(mapper.valueToTree(Map.of("schemaVersion",1,"kind","openveyra-ai-triage","mode","MODEL_ORDERED",
+                "orderedSignals",List.of("deadlock","high_gc","heap_pressure","heap_pressure"))),mapper.readTree(stdout.toString()));
+        assertEquals(2,run(Map.of(),label -> PASSWORD.toCharArray(),() -> (cfg,key,obs) -> {
+            calls.incrementAndGet();
+            throw new IOException("private-provider-reply");
+        },"triage","ollama",SIGNALS,"--json"));
+        assertEquals(mapper.valueToTree(Map.of("schemaVersion",1,"kind","openveyra-ai-triage","mode","PROVIDER_FALLBACK",
+                "orderedSignals",expectedInput)),mapper.readTree(stdout.toString()));
+        String repeated = String.join(",",java.util.Collections.nCopies(AiGateway.MAX_OBSERVATIONS,"vulnerability_review"));
+        assertEquals(2,run(Map.of(),label -> PASSWORD.toCharArray(),() -> (cfg,key,obs) -> {
+            calls.incrementAndGet();
+            return new byte[0];
+        },"triage","ollama",repeated,"--json"));
+        assertEquals(AiGateway.MAX_OBSERVATIONS,mapper.readTree(stdout.toString()).path("orderedSignals").size());
+        assertTrue(stdout.size() <= 4096);
+        assertEquals(3,calls.get());
+        assertEquals(2,run(Map.of(),label -> fail("Unexpected prompt"),() -> fail("Unexpected transport"),
+                "triage","ollama",repeated+",high_gc","--json"));
+        assertEquals("",stdout.toString());
+        assertEquals(2,run(Map.of(),label -> fail("Unexpected prompt"),() -> fail("Unexpected transport"),
+                "triage","ollama",SIGNALS,"--json","--json"));
+        assertEquals("",stdout.toString());
+        assertEquals(3,state().status().localCalls());
+    }
+
+    @Test void budgetJsonIsSeparateFromPolicyAndAuthenticationRefusal() throws Exception {
+        new AiProfileStore(temp).configure("openai",MODEL,PASSWORD.toCharArray(),"synthetic-provider-key".toCharArray(),new AuditLedger());
+        state().setLimit(0);
+        Supplier<AiGateway.ProviderTransport> none = () -> fail("Unexpected transport");
+        assertEquals(2,run(EXTERNAL,label -> PASSWORD.toCharArray(),none,"triage","openai",SIGNALS,"--allow-external","--json"));
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(mapper.valueToTree(Map.of("schemaVersion",1,"kind","openveyra-ai-triage","mode","BUDGET_DENIED",
+                "orderedSignals",List.of("high_gc","heap_pressure","deadlock","heap_pressure"))),mapper.readTree(stdout.toString()));
+        assertTrue(stderr.toString().contains("No call made"));
+        assertEquals(0,state().status().externalCalls());
+        assertEquals(2,run(Map.of(),label -> fail("No prompt"),none,"triage","openai",SIGNALS,"--allow-external","--json"));
+        assertEquals("",stdout.toString());
+        assertEquals(2,run(EXTERNAL,label -> "incorrect-synthetic-passphrase".toCharArray(),none,"triage","openai",SIGNALS,"--allow-external","--json"));
+        assertEquals("",stdout.toString());
+        assertEquals(2,state().status().recent().size());
+    }
+
     @Test void interruptedProviderDoesNotReturnAReportOrRetry() throws Exception {
         new AiProfileStore(temp).configure("ollama",MODEL,PASSWORD.toCharArray(),null,new AuditLedger());
         var calls = new AtomicInteger();
@@ -105,7 +157,7 @@ class LocalAiFallbackTest {
             assertEquals(2,run(Map.of(),label -> entered,() -> (cfg,key,obs) -> {
                 calls.incrementAndGet();
                 throw new InterruptedException("private-provider-reply");
-            },"triage","ollama",SIGNALS));
+            },"triage","ollama",SIGNALS,"--json"));
             assertEquals("",stdout.toString());
             assertTrue(Thread.currentThread().isInterrupted());
             assertEquals(1,calls.get());

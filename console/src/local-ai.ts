@@ -104,3 +104,52 @@ export function profileRestoreCommand(id:unknown):string|null{
  return 'openveyra manage ai restore '+p.id+' --backup-root BACKUP_ROOT_ABSOLUTE_PATH --confirm-offline'+
   (p.host?' --host CONFIGURED_DNS_HOST':'')+' --json';
 }
+
+// Fixed local review text mirrors the CLI playbook, not report-provided guidance.
+export const reviewSteps=[
+ {id:'deadlock',guidance:'Inspect blocked thread cycles and lock acquisition order first.'},
+ {id:'vulnerability_review',guidance:'Match exact dependency versions against a trusted offline advisory feed.'},
+ {id:'latency_regression',guidance:'Compare p99 and error rates with a matched known-good run.'},
+ {id:'pool_pressure',guidance:'Compare active connections, queue time and acquisition timeouts.'},
+ {id:'cpu_saturation',guidance:'Compare process CPU against its quota and the busiest thread groups.'},
+ {id:'thread_pressure',guidance:'Check thread counts, executor queues and blocked versus runnable states.'},
+ {id:'heap_pressure',guidance:'Compare post-collection live set with the heap limit and native memory budget.'},
+ {id:'high_gc',guidance:'Compare collection time deltas and pause logs, not just lifetime totals.'},
+ {id:'allocation_pressure',guidance:'Compare allocation rates by workload and object lifetime.'}
+] as const satisfies readonly {id:OfflineSignal;guidance:string}[];
+export const MAX_TRIAGE_REPORT_BYTES=4096;
+export const MAX_TRIAGE_SIGNALS=128;
+export const triageModes=['OFFLINE_RULES','MODEL_ORDERED','PROVIDER_FALLBACK','BUDGET_DENIED'] as const;
+export type TriageMode=typeof triageModes[number];
+export interface AiTriageReport {mode:TriageMode;orderedSignals:OfflineSignal[]}
+export const triageGuidance:Record<TriageMode,{title:string;explanation:string;orderLabel:string}>={
+ OFFLINE_RULES:{title:'Reported offline rules review',explanation:'The report describes a deterministic local checklist, not a model response or live diagnosis.',orderLabel:'Reported fixed-priority order'},
+ MODEL_ORDERED:{title:'Reported model ordering',explanation:'The report describes a model-ranked ordering, not an independent diagnosis or permission to act.',orderLabel:'Reported model order'},
+ PROVIDER_FALLBACK:{title:'Reported provider fallback',explanation:'The report indicates that no usable model result was returned. The input order is preserved; the fixed checklist below is separate from the reported order.',orderLabel:'Reported input order (fallback)'},
+ BUDGET_DENIED:{title:'Reported external budget denial',explanation:'The report indicates the local attempt limit prevented a provider call. The selected input order is shown; the fixed checklist below does not authorize a retry.',orderLabel:'Reported input order (budget denial)'}
+};
+export function signalLabel(value:OfflineSignal):string{
+ return offlineSignals.find(([id])=>id===value)?.[1]??'';
+}
+export function selectedReview(signals:readonly OfflineSignal[]){
+ return reviewSteps.filter(step=>signals.includes(step.id));
+}
+export function decodeTriageReport(text:string):AiTriageReport{
+ // Exact four fields, unescaped ASCII enums, canonical integer version. Check raw
+ // key count before parsing because JSON.parse silently collapses duplicate keys.
+ if(new TextEncoder().encode(text).length>MAX_TRIAGE_REPORT_BYTES||text.includes('\\')||text.split(':').length!==5||
+    !/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))throw Error('Invalid triage report');
+ const data=JSON.parse(text);
+ if(!data||typeof data!=='object'||Array.isArray(data)||
+    Object.keys(data).sort().join(',')!=='kind,mode,orderedSignals,schemaVersion'||
+    data.kind!=='openveyra-ai-triage'||data.schemaVersion!==1||!triageModes.some(mode=>mode===data.mode)||
+    !Array.isArray(data.orderedSignals)||data.orderedSignals.length<1||data.orderedSignals.length>MAX_TRIAGE_SIGNALS||
+    !data.orderedSignals.every((item:unknown)=>offlineSignals.some(([id])=>id===item)))throw Error('Invalid triage report');
+ const orderedSignals:OfflineSignal[]=data.orderedSignals;
+ // An actual offline command cannot contain duplicates or reorder fixed priorities.
+ if(data.mode==='OFFLINE_RULES'){
+  const fixed=selectedReview(orderedSignals).map(step=>step.id);
+  if(fixed.length!==orderedSignals.length||fixed.some((id,i)=>id!==orderedSignals[i]))throw Error('Invalid offline order');
+ }
+ return {mode:data.mode,orderedSignals:[...orderedSignals]};
+}

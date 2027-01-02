@@ -33,13 +33,28 @@ final class LocalAiCommand {
     private static final Set<String> SIGNALS = PLAYBOOK.stream().map(Step::signal)
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-    private static void offline(String input, PrintStream out) {
+    private static void offline(String input, boolean json, PrintStream out) throws java.io.IOException {
         if (input.length() > 256) throw new IllegalArgumentException("Invalid signals");
         var selected = Set.of(input.split(",", -1)); // duplicates are ambiguous
         if (selected.isEmpty() || !SIGNALS.containsAll(selected)) throw new IllegalArgumentException("Invalid signals");
-        out.println("Mode: offline rules. Fixed review order, not a diagnosis. No provider contacted.");
-        checklist(selected, out);
-        out.println("Advisory only; no changes applied.");
+        if (json) {
+            out.println(triageReport(TriageMode.OFFLINE_RULES,
+                    PLAYBOOK.stream().map(Step::signal).filter(selected::contains).toList()));
+        } else {
+            out.println("Mode: offline rules. Fixed review order, not a diagnosis. No provider contacted.");
+            checklist(selected, out);
+            out.println("Advisory only; no changes applied.");
+        }
+    }
+
+    private enum TriageMode { OFFLINE_RULES, MODEL_ORDERED, PROVIDER_FALLBACK, BUDGET_DENIED }
+
+    /** Redacted local handoff: no provider, model, raw reason, profile, metrics or credentials. */
+    private static String triageReport(TriageMode mode, List<String> order) throws java.io.IOException {
+        if (order.isEmpty() || order.size() > AiGateway.MAX_OBSERVATIONS || !SIGNALS.containsAll(order))
+            throw new java.io.IOException("Invalid triage report");
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                "schemaVersion", 1, "kind", "openveyra-ai-triage", "mode", mode.name(), "orderedSignals", order));
     }
 
     private static void checklist(Set<String> selected, PrintStream out) {
@@ -78,8 +93,8 @@ final class LocalAiCommand {
         try {
             if (args.length == 0 || (args.length == 1 && "--help".equals(args[0]))) {
                 out.println("openveyra manage ai usage [--json] | limit <external-attempts-per-UTC-day>");
-                out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
-                out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
+                out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>] [--json]");
+                out.println("openveyra manage ai offline <signal[,signal...]> [--json] | check <provider> [--backup-root <absolute-directory>] [--host <dns>] [--json]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
                 out.println("openveyra manage ai restore <provider> --backup-root <absolute-directory> --confirm-offline [--host <dns>] [--json]");
                 out.println("openveyra manage ai backup <provider> --to <absolute-new-root> [--host <dns>] [--json]");
@@ -123,13 +138,13 @@ final class LocalAiCommand {
                 return 0;
             }
             boolean disabled = !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"));
-            if (args.length == 2 && "offline".equals(args[0])) {
+            if ((args.length == 2 || args.length == 3 && "--json".equals(args[2])) && "offline".equals(args[0])) {
                 if (disabled) {
                     err.println("Offline review blocked by local policy.");
                     return 2;
                 }
-                offline(args[1], out);
-                return 0;
+                offline(args[1], args.length == 3, out);
+                return out.checkError() ? 2 : 0;
             }
             var usage = new LocalAiUsage(profiles, java.time.Clock.systemUTC());
             if (args.length == 2 && "usage".equals(args[0]) && "--json".equals(args[1])) {
@@ -148,7 +163,7 @@ final class LocalAiCommand {
                         Instant.ofEpochMilli(row.at()), row.provider(), row.outcome(), row.amount());
                 return 0;
             }
-            boolean reportJson = ("check".equals(args[0]) || "backup".equals(args[0]) || "restore".equals(args[0])) && args.length >= 3 && "--json".equals(args[args.length-1]);
+            boolean reportJson = ("check".equals(args[0]) || "backup".equals(args[0]) || "restore".equals(args[0]) || "triage".equals(args[0])) && args.length >= 3 && "--json".equals(args[args.length-1]);
             if (reportJson) args = Arrays.copyOf(args, args.length-1);
             String host = null;
             if (args.length >= 4 && "--host".equals(args[args.length-2])) {
@@ -253,16 +268,27 @@ final class LocalAiCommand {
             } catch (LocalAiUsage.Exhausted exhausted) {
                 if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
                 err.println("External AI daily attempt limit reached. No call made. See manage ai usage.");
-                fallbackChecklist(observations, out);
-                out.println("Advisory only; no changes applied.");
+                if (reportJson) out.println(triageReport(TriageMode.BUDGET_DENIED,
+                        observations.stream().map(AiGateway.Observation::signal).toList()));
+                else {
+                    fallbackChecklist(observations, out);
+                    out.println("Advisory only; no changes applied.");
+                }
                 return 2;
             }
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-            out.println("Mode: " + result.mode());
-            out.println("Order: " + result.orderedIds().stream().map(id -> observations.get(id - 1).signal()).toList());
-            out.println("Reason: " + result.reason());
-            if (result.usedFallback()) fallbackChecklist(observations, out);
-            out.println("Advisory only; no changes applied.");
+            var order = result.orderedIds().stream().map(id -> observations.get(id - 1).signal()).toList();
+            if (reportJson) {
+                if (!result.usedFallback() && !"ai-ordered".equals(result.mode()))
+                    throw new IllegalStateException("Unexpected triage report mode");
+                out.println(triageReport(result.usedFallback() ? TriageMode.PROVIDER_FALLBACK : TriageMode.MODEL_ORDERED, order));
+            } else {
+                out.println("Mode: " + result.mode());
+                out.println("Order: " + order);
+                out.println("Reason: " + result.reason());
+                if (result.usedFallback()) fallbackChecklist(observations, out);
+                out.println("Advisory only; no changes applied.");
+            }
             return result.usedFallback() || out.checkError() ? 2 : 0;
         } catch (java.util.concurrent.CancellationException cancelled) {
             err.println("AI triage interrupted. No advisory returned.");

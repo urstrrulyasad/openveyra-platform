@@ -46,6 +46,22 @@ class OfflineAiCommandTest {
         try (var contents=Files.list(temp)) { assertEquals(0,contents.count()); }
     }
 
+    @Test void offlineJsonContainsOnlyFixedPriorityCodesAndNeverTouchesProfiles() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var text = run(0,Map.of(),DENY_PROMPT,"offline","high_gc,heap_pressure,deadlock","--json");
+        var expected = mapper.readTree("""
+                {"schemaVersion":1,"kind":"openveyra-ai-triage","mode":"OFFLINE_RULES",
+                 "orderedSignals":["deadlock","heap_pressure","high_gc"]}
+                """);
+        assertEquals(expected,mapper.readTree(text));
+        assertEquals(expected,mapper.readTree(run(0,EXTERNAL,DENY_PROMPT,"offline","deadlock,high_gc,heap_pressure","--json")));
+        for (String invalid : List.of("deadlock,deadlock","deadlock,private-value","", "x".repeat(257)))
+            assertFalse(run(2,Map.of(),DENY_PROMPT,"offline",invalid,"--json").contains("openveyra-ai-triage"));
+        assertFalse(run(2,Map.of("OPENVEYRA_AI_KILL_SWITCH","true"),DENY_PROMPT,"offline","deadlock","--json").contains("openveyra-ai-triage"));
+        assertFalse(run(2,Map.of(),DENY_PROMPT,"offline","deadlock","--json","--json").contains("openveyra-ai-triage"));
+        try (var contents = Files.list(temp)) { assertEquals(0,contents.count()); }
+    }
+
     @Test void malformedInputAndPolicyRefusalsNeverPrompt() {
         for (String input : List.of("", "deadlock,", "high_gc,high_gc", "high_gc,private-value",
                 "private-value", "x".repeat(257), "heap_pressure, deadlock"))

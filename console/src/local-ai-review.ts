@@ -3,13 +3,15 @@ import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerCh
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
 import type {OfflineSignal,CheckSource} from './local-ai';
+import {decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
+import type {AiTriageReport} from './local-ai';
 
 @Component({
  selector:'ov-local-ai-review',
  template:`
  <section class="detail local-ai-review">
  <div class="section-head"><h2>Local AI review</h2><button type="button" class="secondary" (click)="clear()">Clear local AI selection</button></div>
- <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage, profile status and check reports; it cannot launch a terminal, read profiles or contact a model.</p>
+ <p>Use the installed management CLI on the machine and OS user that owns the AI profile. This panel shows instructions and reads optional local usage, triage, profile status and check reports; it cannot launch a terminal, read profiles or contact a model.</p>
  <p class="muted">CLI policy is local to its process and may differ from the collector. The AI kill switch blocks offline signal review and profile checks. Banking Mode permits deterministic offline review but blocks external-provider profile checks.</p>
  <h3>Local usage snapshot</h3>
  <p>Run <code>openveyra manage ai usage --json</code> in your terminal. Choose only its redacted UTF-8 JSON output, not a profile or ledger. The file stays in this tab and is cleared on disconnect.</p>
@@ -47,6 +49,31 @@ import type {OfflineSignal,CheckSource} from './local-ai';
  <div class="command-preview" role="region" aria-label="Offline review command"><code>{{command}}</code></div>
  <p>Run this command yourself in the local CLI to get a deterministic advisory order. It requires no provider profile or model server and makes no model call.</p>
  } @else {<p class="muted">Select at least one signal to see the offline review command.</p>}
+ <h4>Review a redacted triage report</h4>
+ @if(offline();as command){
+ <div class="command-preview" role="region" aria-label="Offline JSON report command"><code>{{command}} --json</code></div>
+ }
+ <p>For offline review, save the JSON stdout from the command above. If you have separately run an authorized provider-backed triage in your local terminal with <code>--json</code> as its last option, you can also review its result here. Exit 0 reports a result; exit 2 may report fallback or budget denial, or no report. Keep terminal errors separate. Do not retry a provider from a report.</p>
+ <p class="muted">Import only the redacted CLI JSON, never a profile, key, model response, terminal log or telemetry. This report has no provider, host, model, timestamp or profile identity. It is unauthenticated and may be stale or fabricated; Studio does not verify current CLI policy, authorization or availability. Nothing runs automatically.</p>
+ <label for="ai-triage-file">AI triage JSON (up to 4 KiB)</label>
+ <input id="ai-triage-file" type="file" accept=".json,application/json" (change)="loadTriage($any($event.target))">
+ @if(triageMessage()){<p role="status">{{triageMessage()}}</p>}
+ @if(triageReport();as report){
+ <div class="section-head"><h5>{{triageCopy[report.mode].title}}</h5><button type="button" class="secondary" (click)="clearTriage()">Clear triage report</button></div>
+ <p>{{triageCopy[report.mode].explanation}}</p>
+ <p>{{report.orderedSignals.length}} reported observations; repeated signal codes are shown as separate entries.</p>
+ @if(selection().length){
+ <p role="status">{{triageMatchesSelection()?'Distinct signal codes match your current selection.':'Distinct signal codes differ from your current selection.'}} This compares codes only, not individual measurements, authorization or report origin.</p>
+ } @else {<p class="muted">No current signal selection to compare. The imported report remains separate.</p>}
+ <h5>{{triageCopy[report.mode].orderLabel}}</h5>
+ <ol aria-label="Reported signal order">@for(id of report.orderedSignals;track $index){<li>{{signalName(id)}} ({{id}})</li>}</ol>
+ @if(report.mode!=='MODEL_ORDERED'){
+ <h5>Fixed offline review checklist</h5>
+ <ol aria-label="Fixed offline review checklist">@for(step of reviewChecklist(report.orderedSignals);track step.id){<li><strong>{{signalName(step.id)}}:</strong> {{step.guidance}}</li>}</ol>
+ <p class="muted">Each distinct signal appears once in this fixed local priority list. Guidance is built into Studio, not taken from the report. Check the observations on the maintenance host; do not treat this as a diagnosis.</p>
+ }
+ <p class="warning">No runtime action, provider call or retry is authorized by this report.</p>
+ } @else {<p class="muted">No valid triage report loaded.</p>}
  <h3>Check an encrypted local provider profile</h3>
  <label for="local-ai-provider">Local CLI profile provider</label>
  <select id="local-ai-provider" [value]="providerId()" (change)="choose($any($event.target).value)">
@@ -117,6 +144,30 @@ export class LocalAiReview implements OnDestroy{
   if(!this.signals.some(([known])=>known===id))return;
   this.selection.update(items=>items.includes(id)?items.filter(x=>x!==id):[...items,id]);
  }
+ readonly triageReport=signal<AiTriageReport|null>(null);readonly triageMessage=signal('');
+ readonly triageCopy=triageGuidance;readonly signalName=signalLabel;readonly reviewChecklist=selectedReview;
+ readonly triageMatchesSelection=computed(()=>{
+  const report=this.triageReport(),selected=this.selection();
+  if(!report||!selected.length)return false;
+  const distinct=new Set(report.orderedSignals);
+  return distinct.size===selected.length&&selected.every(id=>distinct.has(id));
+ });
+ private triageRequest=0;
+ clearTriage(){this.triageRequest++;this.triageReport.set(null);this.triageMessage.set('');}
+ async loadTriage(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearTriage();const id=this.triageRequest;this.triageMessage.set('Reading triage report…');
+  try{
+   if(file.size>MAX_TRIAGE_REPORT_BYTES)throw Error('Too large');
+   const bytes=await file.arrayBuffer();
+   if(id!==this.triageRequest)return;
+   if(bytes.byteLength>MAX_TRIAGE_REPORT_BYTES)throw Error('Too large');
+   this.triageReport.set(decodeTriageReport(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)));
+   this.triageMessage.set('Local triage report loaded.');
+  }catch{
+   if(id===this.triageRequest)this.triageMessage.set('Triage report refused. Choose the redacted UTF-8 JSON from the local offline or triage command.');
+  }
+ }
  readonly snapshot=signal<ReturnType<typeof decodeProfileStatus>|null>(null);
  readonly statusMessage=signal('');
  private statusRequest=0;
@@ -178,6 +229,6 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.request)this.usageMessage.set('Usage report refused. Choose the redacted JSON from the CLI usage command.');
   }
  }
- clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.selection.set([]);this.choose('');}
+ clear(){this.request++;this.usage.set(null);this.usageMessage.set('');this.clearTriage();this.selection.set([]);this.choose('');}
  ngOnDestroy(){this.clear();}
 }
