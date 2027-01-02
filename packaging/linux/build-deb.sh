@@ -174,14 +174,24 @@ case "\$1" in
     ;;
   *) exit 0 ;;
 esac
+if [ ! -d "${DATA_DIR}" ] || [ -L "${DATA_DIR}" ]; then
+  echo "Unsafe or missing OpenVeyra service directory; restore the package directory before configuring this package." >&2
+  exit 1
+fi
+# Never follow redirected or malformed state during package configuration.
+# Both database and agent workspace ownership require explicit migration.
+for child in "${DATA_DIR}/data" "${DATA_DIR}/agent-workspaces"; do
+  if [ -L "\$child" ] || { [ -e "\$child" ] && [ ! -d "\$child" ]; }; then
+    echo "Unsafe existing OpenVeyra service storage; restore a physical directory before configuring this package." >&2
+    exit 1
+  fi
+  if [ -d "\$child" ] && [ "\$(stat -c %U "\$child")" != "${SERVICE_USER}" ]; then
+    echo "Existing data needs a backed-up service-account migration before configuring this package." >&2
+    exit 1
+  fi
+done
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
-fi
-test -d "${DATA_DIR}" && test ! -L "${DATA_DIR}"
-# Old shared-account development fixtures require explicit, backed-up migration.
-if [ -d "${DATA_DIR}/data" ] && [ "\$(stat -c %U "${DATA_DIR}/data")" != "${SERVICE_USER}" ]; then
-  echo "Existing data needs a backed-up service-account migration before configuring this package." >&2
-  exit 1
 fi
 chown --no-dereference "${SERVICE_USER}:${SERVICE_USER}" "${DATA_DIR}"
 chmod 0750 "${DATA_DIR}"

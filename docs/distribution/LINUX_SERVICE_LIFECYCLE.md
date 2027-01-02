@@ -23,7 +23,13 @@ account are deliberately retained, including on purge. Deleting those assets is
 a separate operator decision. Existing old development fixtures using the shared
 `openveyra` account need a stopped-service backup and explicit owner migration
 before installing the new package; the installer refuses to recursively reassign
-an existing database across service identities.
+an existing database across service identities. Configuration checks both the
+database and agent workspace directories before provisioning the account or
+changing storage ownership. Existing non-directory objects, symbolic links
+(including dangling links), and directories belonging to another service
+account are refused. Recover the original physical directories and migrate
+ownership in an exclusive, backed-up maintenance window before retrying.
+These checks do not provide protection against concurrent directory writers.
 
 The CI integration job installs 8, 17 and 21 together, checks actual service
 users, distinct ports, read-token rejection across services and H2 file access

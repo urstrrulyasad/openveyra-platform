@@ -161,6 +161,86 @@ class MaintainerRemovalPhaseTest(unittest.TestCase):
             self.assertEqual(call("postrm", "remove"), [
                 f"update-alternatives --remove openveyra-java {root}/jdk-17/app-jdk/bin/java"])
 
+    def test_configure_refuses_legacy_or_redirected_service_storage_before_mutation(self):
+        builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
+        blocks = re.findall(r'''(?m)^cat (?:>|>>) "\$STAGE/DEBIAN/postinst" <<(?:EOF|'EOF')\n.*?^EOF''',
+                            builder, re.DOTALL)
+        self.assertEqual(len(blocks), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "DEBIAN").mkdir()
+            data = root / "var/lib/openveyra/jdk-17"
+            data.mkdir(parents=True)
+            sibling = data.with_name("jdk-21")
+            sibling.mkdir()
+            evidence = sibling / "untouched"
+            evidence.write_text("sibling data")
+            config = root / "etc/openveyra"
+            config.mkdir(parents=True)
+            credentials = config / "jdk-17.env"
+            credentials.write_text("synthetic credentials")
+            sibling_credentials = config / "jdk-21.env"
+            sibling_credentials.write_text("sibling credentials")
+            for tool in ("java", "javac"):
+                executable = root / "jdk-17/app-jdk/bin" / tool
+                executable.parent.mkdir(parents=True, exist_ok=True)
+                executable.touch(mode=0o755)
+            env = dict(os.environ, STAGE=tmp, INSTALL_DIR=str(root / "jdk-17"), JDK_MAJOR="17",
+                       DATA_DIR=str(data), SERVICE_USER="openveyra-17", LABEL="DEV-FIXTURE-NOT-FOR-RELEASE")
+            fragment = "\n".join(blocks).replace("/etc/openveyra", str(config)).replace(
+                "/run/systemd/system", str(root / "run/systemd/system"))
+            subprocess.run(["bash", "-e", "-c", fragment], env=env, check=True)
+            shim = root / "shim"
+            shim.mkdir()
+            log = root / "calls"
+            for command in ("id", "useradd", "chown", "chmod", "install", "systemctl", "update-alternatives"):
+                path = shim / command
+                body = 'exit 0\n' if command == "id" else 'printf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n'
+                path.write_text('#!/bin/bash\n' + body)
+                path.chmod(0o755)
+            stat = shim / "stat"
+            stat.write_text('#!/bin/bash\ncase "$2" in\n'
+                            ' %U) if [[ "$3" == "$LEGACY" ]]; then echo openveyra; else echo openveyra-17; fi;;\n'
+                            ' %u) echo 0;;\n %a) echo 750;;\n %u:%a:%h) echo 0:600:1;;\n *) exit 99;;\nesac\n')
+            stat.chmod(0o755)
+            env.update(PATH=str(shim), CALLS=str(log), LEGACY="")
+            def configure(legacy=""):
+                log.write_text("")
+                result = subprocess.run(["/bin/bash", str(root / "DEBIAN/postinst"), "configure"],
+                                        env=dict(env, LEGACY=legacy), capture_output=True)
+                self.assertEqual(evidence.read_text(), "sibling data")
+                self.assertEqual(credentials.read_text(), "synthetic credentials")
+                self.assertEqual(sibling_credentials.read_text(), "sibling credentials")
+                return result.returncode, log.read_text().splitlines()
+
+            # Missing service root must fail even though a failed left hand
+            # test in an AND list does not trigger shell errexit.
+            data.rmdir()
+            self.assertEqual(configure(), (1, []))
+            data.symlink_to(sibling)
+            self.assertEqual(configure(), (1, []))
+            self.assertEqual(data.readlink(), sibling)
+            data.unlink()
+            data.mkdir()
+            for name in ("data", "agent-workspaces"):
+                path = data / name
+                for target in (sibling, sibling / "missing"):
+                    path.symlink_to(target)
+                    self.assertEqual(configure(), (1, []), f"linked {name}")
+                    self.assertEqual(path.readlink(), target)
+                    path.unlink()
+                path.write_text("non-directory")
+                self.assertEqual(configure(), (1, []), f"file blocking {name}")
+                self.assertEqual(path.read_text(), "non-directory")
+                path.unlink()
+                path.mkdir()
+                self.assertEqual(configure(str(path)), (1, []), f"legacy owner of {name}")
+                # Correct physical ownership can be configured in place.
+                status, calls = configure()
+                self.assertEqual(status, 0)
+                self.assertTrue(any(call.startswith("update-alternatives --install") for call in calls))
+                path.rmdir()
+
     def fixture_postrm(self, root):
         builder = (ROOT / "packaging/linux/build-deb.sh").read_text()
         blocks = re.findall(r'''(?m)^cat (?:>|>>) "\$STAGE/DEBIAN/postrm" <<(?:EOF|'EOF')\n.*?^EOF$''',
