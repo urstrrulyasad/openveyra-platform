@@ -167,6 +167,38 @@ An expired or revoked recovery key needs independent operator intervention.
 Never use this to reset the floor. Recovery is not protection from disk
 failure or a hostile root user.
 
+#### Read-only inspection of interrupted DEB maintenance
+
+After confirming no package manager or maintainer scripts are running,
+use the original signed pair and trusted key from the original root
+maintenance session:
+
+    openveyra update inspect-deb 21 /root/ov/next /root/ov/prior /root/ov/release.der release-key-1 /root/ov/state --json
+
+Inspection requires the exact pending native journal, both authenticated
+payloads, matching selected DEB architecture, name and version ordering,
+and a confirmed offline service before and after read-only package
+queries. Both packages must carry the signed collector digest field.
+The installed collector/runtime must match the selected retained package
+and pass the existing dpkg and layout checks. There is no install, repair,
+service-control, journal cleanup or floor change.
+
+- REINSTALL_PREVIOUS: the prior signed package is still verified installed,
+  and its prior floor remains. A later **explicit** recover-deb reinstalls
+  the prior package even in this case; inspection itself does not.
+- CONFIRM_COMMITTED: the signed candidate is verified installed and its
+  sequence has already been committed. Downgrade is not eligible.
+
+If the candidate appears installed but the previous floor remains, or the
+installation is absent, partially configured, ambiguous or the service
+state cannot be confirmed, inspection refuses (exit 2). Preserve evidence
+and review manually. This deliberately conservative read-only check does
+not change the explicit recovery contract. Exit 0 is a point-in-time
+observation with activationPerformed=false, never permission to change
+the package. The command does not lock dpkg or systemd, inspect customer
+data or establish schema downgrade safety. Keep the independent backup
+and recovery plan; native lifecycle and power-loss checks remain separate.
+
 #### Collector identity and embedded database history
 
 Use packages built with the X-OpenVeyra-Collector-SHA256 DEB control field.
