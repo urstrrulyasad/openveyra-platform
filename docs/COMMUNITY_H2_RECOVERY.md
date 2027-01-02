@@ -119,6 +119,14 @@ does not open the original database or publish any database, and cleans
 the temporary private workspaces even when verification fails. An abnormal
 termination or filesystem cleanup failure can leave private staging data;
 inspect and remove the abandoned workspace only after the process is stopped.
+
+An upgrade refuses to publish if its staging directory contains anything
+other than the expected database file. If that check fails, the CLI reports
+fixed categories: TRACE, TEMP, LOCK, UNKNOWN or MISSING_DATABASE. The
+categories describe observed entries, not the underlying cause or proof of
+an active writer. No sidecar contents, paths or database credentials are
+reported. Retain the original snapshot and investigate the failed upgrade;
+do not delete sidecars to force publication.
 No arbitrary SQL or JDBC URL is accepted. Do not open snapshots from
 untrusted database sources, even if authenticated locally. Successful
 checks do not certify every stored record, application readiness, or
