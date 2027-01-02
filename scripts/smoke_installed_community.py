@@ -235,6 +235,18 @@ def smoke_burn_cache(install, major):
         result = subprocess.run([str(wix), "burn", "detach", str(source), "-engine", str(engine)],
                                 cwd=root, env=env, capture_output=True, timeout=120, check=False)
         require(result.returncode == 0 and engine.is_file(), "WiX Burn engine detachment failed")
+        # Only extract this checkout's trusted build. The XML never selects paths.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("burn_inventory", root / "tools" / "burn_inventory.py")
+        inventory = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inventory)
+        ux = Path(temporary) / "ux"
+        result = subprocess.run([str(wix), "burn", "extract", str(source), "-oba", str(ux)],
+                                cwd=root, env=env, capture_output=True, timeout=120, check=False)
+        require(result.returncode == 0, "WiX manifest extraction failed")
+        inventory.verify_chain(ux / "manifest.xml", source.with_suffix(".msi"), major, version,
+                               bundles[0], products[0])
+        print("Burn manifest matched the installed identities and original MSI payload.")
         digest = hashlib.sha256()
         with engine.open("rb") as payload:
             for block in iter(lambda: payload.read(65536), b""):
@@ -242,11 +254,15 @@ def smoke_burn_cache(install, major):
         result = subprocess.run([str(external_java), "-cp", os.pathsep.join(map(str, classes)),
                                  "org.openveyra.cli.BurnCacheFixture", str(major), bundles[0], products[0],
                                  version, digest.hexdigest()], cwd=root, env=env, capture_output=True,
-                                timeout=120, check=False)
+                                timeout=360, check=False)
         if result.returncode:
             # Keep paths and system metadata off CI logs. Only Java source locations are useful here.
             frames = re.findall(rb"(?:WindowsMsi|BundleEvidence|BurnCacheFixture)\.java:[0-9]+", result.stderr)
-            raise RuntimeError("Burn cache check failed at " + ", ".join(f.decode("ascii") for f in frames[:5]))
+            code = re.search(rb"MSI query refused: ([0-9]{1,5})\b", result.stderr)
+            reason = " (query exit " + code[1].decode("ascii") + ")" if code else ""
+            raise RuntimeError("Burn cache check failed" + reason + " at " +
+                               ", ".join(f.decode("ascii") for f in frames[:5]))
+        print("Original MSI product and transactional rollback metadata verified.")
         print("Native Burn cache fixture: original detached engine verified, incorrect digest refused.")
 
 

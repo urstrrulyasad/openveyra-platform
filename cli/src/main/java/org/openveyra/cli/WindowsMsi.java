@@ -218,7 +218,11 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         pb.environment().putAll(data);
         Process p = pb.start();
         try (var stdout = p.getInputStream()) {
-            if (await(p, 30) != 0) throw new IOException("MSI query refused");
+            // Windows Installer COM can take longer than 30 s to activate just
+            // after a bundle finishes. Bound this read, never retry a transaction.
+            int deadline = source.equals(PRESENT) || source.equals(INSPECT) ? 90 : 30;
+            int exit = await(p, deadline);
+            if (exit != 0) throw new IOException("MSI query refused: " + exit);
             byte[] value = stdout.readNBytes(513);
             if (value.length > 512) throw new IOException("Unexpected MSI metadata");
             return new String(value, StandardCharsets.US_ASCII).stripTrailing();
@@ -290,10 +294,6 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
             [Console]::WriteLine('EXACT')
             """;
 
-    private Map<String,String> environment(SignedPackage item) {
-        return environment(item.manifest().versionLabel());
-    }
-
     private Map<String,String> environment(String version) {
         var data = new java.util.HashMap<String,String>();
         data.put("OV_NAME", "OpenVeyra JDK " + major + " Community (DEV preview)");
@@ -304,8 +304,15 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
 
     @Override public String productCode(SignedPackage item, boolean requireRollback) throws IOException {
         protect(item.payload(), false);
-        var data = environment(item);
-        data.put("OV_FILE", item.payload().toString());
+        return inspectDatabase(item.payload(), item.manifest().versionLabel(), requireRollback);
+    }
+
+    // Read-only Windows Installer database query. The caller admits the file:
+    // protected authenticated bytes in production, original WiX output in CI.
+    String inspectDatabase(Path file, String version, boolean requireRollback) throws IOException {
+        MsiUpdateCommand.version(version);
+        var data = environment(version);
+        data.put("OV_FILE", file.toString());
         data.put("OV_TRANSACTION", requireRollback ? "1" : "0");
         String code = query(INSPECT, data).toUpperCase(Locale.ROOT);
         if (!code.matches(GUID)) throw new SecurityException("Invalid MSI ProductCode");
@@ -396,6 +403,30 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
         if (!major.matches("8|11|17|21|25")) throw new IllegalArgumentException();
         MsiUpdateCommand.version(version);
         return "DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-" + version + "-jdk" + major + "-windows-x64.exe";
+    }
+
+    @FunctionalInterface
+    interface DatabaseCheck {
+        String product(String stage, BundleEvidence.Identity identity, boolean requireRollback) throws IOException;
+    }
+
+    static void matchDatabases(BundleEvidence.Pair pair, DatabaseCheck database) throws IOException {
+        if (!pair.previous().product().equals(database.product("previous", pair.previous(), false))
+                || !pair.candidate().product().equals(database.product("candidate", pair.candidate(), true)))
+            throw new SecurityException("Retained MSI product mismatch");
+    }
+
+    void checkBundle(BundleEvidence.Pair pair, boolean candidate) throws Exception {
+        matchDatabases(pair, (stage, identity, requireRollback) -> {
+            Path file = root.resolve(stage).resolve("embedded.msi");
+            protect(file, false);
+            BundleEvidence.verify(file, identity.msi());
+            String code = inspectDatabase(file, identity.version(), requireRollback);
+            BundleEvidence.verify(file, identity.msi());
+            return code;
+        });
+        var expected = candidate ? pair.candidate() : pair.previous();
+        checkBurnCache(expected.bundle(), expected.product(), expected.version(), expected.engine());
     }
 
     void checkBurnCache(String id, String product, String version, String digest) throws Exception {

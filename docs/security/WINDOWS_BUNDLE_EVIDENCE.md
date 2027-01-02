@@ -23,7 +23,18 @@ hashes those files and writes a new unsigned payload.bin without overwrite:
 
     python3 tools/burn_inventory.py STAGE 21 1.2.3 BUNDLE_ID PRODUCT_CODE
 
-The helper is a formatter, not a binary parser. Use only for a reviewed,
+For WiX 5 DEV outputs, add **--manifest PATH_TO_MANIFEST_XML** to the
+command above. Before creating payload.bin, this cross-checks the registration,
+both families, the sole vital machine MSI, its attached container and the
+embedded payload's size and SHA-512 digest against embedded.msi. A disabled
+rollback chain, external payload or certificate-only payload is refused.
+Use the original [WiX build's extracted manifest](https://github.com/wixtoolset/wix/blob/v5.0.2/src/wix/WixToolset.Core.Burn/Bundles/CreateBurnManifestCommand.cs)
+from a private build workspace. Only use the pinned build tool on a trusted
+output, never on a third-party executable. This XML comparison cannot prove
+the manifest came from a particular executable, authenticate a publisher or
+authorize running the installer.
+
+Without the option the helper only formats the record. Use only for a reviewed,
 single-MSI chain. Inspect its ASCII output, set owner-only permissions and
 obtain a separate authorized manifest.txt following the
 [offline update format](OFFLINE_UPDATE_STAGING.md). Its payload digest must
@@ -66,6 +77,15 @@ replace pending evidence. Protect the complete directories and ancestors.
 The verifier never accepts a cache path, command or installer option.
 
 Before looking up the installed version, the verifier checks both inventories.
+The native check also opens both authenticated embedded.msi files using
+[read-only Windows Installer database access](https://learn.microsoft.com/en-us/windows/win32/msi/installer-opendatabase).
+It checks the product codes against the respective inventories, package
+version, family, manufacturer, x64 machine scope and embedded cabinets.
+The candidate must also satisfy the [rollback sequence and launch guard](WINDOWS_MSI_MAINTENANCE.md).
+This is not a check of the link between the full EXE and the extracted MSI:
+the signing authority must still attest the extraction. The portable
+verify-bundle-pair command does not parse Windows Installer databases.
+
 It then requires a unique, fully installed machine registration for the prior
 BundleId, version and JDK family, with normal ARP resume state. It inspects
 both registry views for this machine and account. It requires the matching
@@ -101,7 +121,8 @@ state commands, not Windows Installer or other administrators.
 
        openveyra update prepare-bundle 21 release-key-1 --confirm-offline
 
-   This checks both signed inventories and all six files, the previous
+   This checks both signed inventories and all six files, both MSI
+   databases (also checked at each confirmation), the previous
    registration, product, engine and protected sequence. It writes an
    owner-only intent binding both signed statements and the trusted key.
    The sequence stays unchanged. A second preparation or a different

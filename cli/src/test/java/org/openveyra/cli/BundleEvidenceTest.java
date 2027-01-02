@@ -119,16 +119,18 @@ class BundleEvidenceTest {
     @Test void onlyTheAuthenticatedPriorRecordSelectsTheInstalledState() throws Exception {
         var before = store.snapshot();
         var calls = new ArrayList<String>();
-        installed((id,product,version,digest) -> {
-            calls.add(id);
-            assertEquals("{BBBBBBBB-1111-2222-3333-000000000001}",product);
-            assertEquals("1.0.0",version);
-            assertEquals(hash(original.resolve("engine.exe")),digest);
+        installed((pair,candidate) -> {
+            assertFalse(candidate);
+            var prior = pair.previous();
+            calls.add(prior.bundle());
+            assertEquals("{BBBBBBBB-1111-2222-3333-000000000001}",prior.product());
+            assertEquals("1.0.0",prior.version());
+            assertEquals(hash(original.resolve("engine.exe")),prior.engine());
         });
         assertEquals(List.of("{AAAAAAAA-1111-2222-3333-000000000001}"),calls);
         assertEquals(before,store.snapshot());
-        assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> {throw new SecurityException();}));
-        assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> store.revokeKey("fixture")));
+        assertThrows(SecurityException.class,() -> installed((pair,candidate) -> {throw new SecurityException();}));
+        assertThrows(SecurityException.class,() -> installed((pair,candidate) -> store.revokeKey("fixture")));
         assertFalse(store.recoveryRequired());
     }
 
@@ -137,7 +139,7 @@ class BundleEvidenceTest {
             Path file = dir.resolve("engine.exe");
             byte[] saved = Files.readAllBytes(file);
             Files.writeString(file,"wrong");
-            assertThrows(SecurityException.class,() -> installed((a,b,c,d) -> fail("unexpected system query")));
+            assertThrows(SecurityException.class,() -> installed((pair,candidate) -> fail("unexpected system query")));
             Files.write(file,saved);
         }
     }
@@ -161,13 +163,45 @@ class BundleEvidenceTest {
     }
 
     private BundleEvidence.InstalledCheck installedVersion(int sequence) {
-        return (bundle,product,version,digest) -> {
-            if (!bundle.equals("{AAAAAAAA-1111-2222-3333-00000000000" + sequence + "}")
-                    || !product.equals("{BBBBBBBB-1111-2222-3333-00000000000" + sequence + "}")
-                    || !version.equals(sequence == 1 ? "1.0.0" : "1.1.0")
-                    || !digest.equals(hash((sequence == 1 ? original : replacement).resolve("engine.exe"))))
+        return (pair,candidate) -> {
+            var expected = candidate ? pair.candidate() : pair.previous();
+            if (!expected.bundle().equals("{AAAAAAAA-1111-2222-3333-00000000000" + sequence + "}")
+                    || !expected.product().equals("{BBBBBBBB-1111-2222-3333-00000000000" + sequence + "}")
+                    || !expected.version().equals(sequence == 1 ? "1.0.0" : "1.1.0")
+                    || !expected.engine().equals(hash((sequence == 1 ? original : replacement).resolve("engine.exe"))))
                 throw new IOException("Not the expected installed product");
         };
+    }
+
+    @Test void bindBothDatabaseQueriesToTheSignedPairBeforeCheckingTheInstalledCopy() throws Exception {
+        installed((pair,candidate) -> {
+            var calls = new ArrayList<String>();
+            String oldHash = hash(original.resolve("embedded.msi"));
+            String newHash = hash(replacement.resolve("embedded.msi"));
+            WindowsMsi.matchDatabases(pair, (stage, identity, rollback) -> {
+                calls.add(stage + ":" + identity.version() + ":" + rollback);
+                assertEquals(stage.equals("previous") ? oldHash : newHash, identity.msi());
+                return identity.product();
+            });
+            assertEquals(List.of("previous:1.0.0:false","candidate:1.1.0:true"), calls);
+        });
+    }
+
+    @Test void wrongMsiInEitherRoleOrFailedTransactionCheckCannotAdvanceTheJournal() throws Exception {
+        for (String stage : List.of("previous","candidate")) {
+            assertThrows(IOException.class, () -> reconcile(PREPARE, (pair,candidate) ->
+                    WindowsMsi.matchDatabases(pair, (name, identity, rollback) ->
+                            name.equals(stage) ? "{AAAAAAAA-1111-2222-3333-000000000009}" : identity.product())));
+            assertFalse(store.recoveryRequired());
+        }
+        reconcile(PREPARE,installedVersion(1));
+        assertThrows(IOException.class, () -> reconcile(CONFIRM_CANDIDATE, (pair,candidate) ->
+                WindowsMsi.matchDatabases(pair, (name,identity,rollback) -> {
+                    if (rollback) throw new IOException("unsafe upgrade sequence");
+                    return identity.product();
+                })));
+        assertEquals(BUNDLE_PENDING,store.recoveryStatus().phase());
+        assertEquals(1,store.currentSequence());
     }
 
     @Test void onlyAdvanceAfterExactCandidateAndRecoverInterruptedCleanup() throws Exception {
@@ -208,7 +242,7 @@ class BundleEvidenceTest {
 
     @Test void keepJournalOnExpirySubstitutionChangedArtifactOrRevocation() throws Exception {
         reconcile(PREPARE,installedVersion(1));
-        var never = (BundleEvidence.InstalledCheck)(a,b,c,d) -> fail("must not probe");
+        var never = (BundleEvidence.InstalledCheck)(pair,candidate) -> fail("must not probe");
         Path state = root.resolve("state"), marker = root.resolve(".state.pending");
         byte[] saved = Files.readAllBytes(marker);
         assertThrows(SecurityException.class,() -> BundleEvidence.reconcile(CONFIRM_CANDIDATE,"21",replacement,
@@ -234,7 +268,7 @@ class BundleEvidenceTest {
         Path marker = root.resolve(".state.pending");
         byte[] bytes = Files.readAllBytes(replacement.resolve("payload.bin"));
         assertThrows(SecurityException.class,() -> reconcile(PREPARE,
-                (a,b,c,d) -> Files.writeString(replacement.resolve("payload.bin"),"changed")));
+                (pair,candidate) -> Files.writeString(replacement.resolve("payload.bin"),"changed")));
         assertFalse(Files.exists(marker));
         Files.write(replacement.resolve("payload.bin"),bytes);
         FileVaultStore.restrictOwnerOnly(Files.writeString(marker,"1:"+hash+"\n2:"+hash+"\nfixture\n"));
