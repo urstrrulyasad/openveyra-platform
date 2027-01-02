@@ -49,3 +49,35 @@ A successful check does not verify the installed registry, actual cached
 engine, Authenticode or rollback transaction. It cannot authenticate the
 relationship of the three files beyond the signing authority's attestation.
 Do not use the result to run a bundle or to authorize direct MSI recovery.
+
+## Check the installed Windows copy (engineering preview)
+
+From a separate trusted maintenance installation, in an already elevated
+x64 Windows session with other installers and writers stopped, run:
+
+    openveyra update verify-installed-bundle 21 release-key-1 --json
+
+This check uses the same protected maintenance root, administrator identity,
+key and current sequence as [MSI maintenance](WINDOWS_MSI_MAINTENANCE.md).
+Put NEXT_DIR and PRIOR_DIR above at the fixed subdirectories candidate and
+previous respectively. Each must contain the complete signed bundle inventory
+and its three artifacts, not a direct-MSI package. Do not reset state or
+replace pending evidence. Protect the complete directories and ancestors.
+The verifier never accepts a cache path, command or installer option.
+
+Before looking up the installed version, the verifier checks both inventories.
+It then requires a unique, fully installed machine registration for the prior
+BundleId, version and JDK family, with normal ARP resume state. It inspects
+both registry views for this machine and account. It requires the matching
+Windows Installer product, version, runtime metadata and expected files.
+The cache is limited to the original x64 DEV naming convention on local NTFS
+at C:\ProgramData\Package Cache\{BundleId}. A redirected or writable cache
+is not supported. WiX [registers the cached engine](https://github.com/wixtoolset/wix/blob/v5.0.2/src/burn/engine/registration.cpp),
+so its bytes must match the retained **engine** digest, not the full EXE
+digest. Retain the exact final [detached engine](https://docs.firegiant.com/wix/tools/signing/).
+The signed state and both manifests are checked again after the probe.
+
+Exit 0 and installedBundleMatched=true are a read-only snapshot, not proof
+of every installed file, Authenticode trust or safe activation. On refusal
+(exit 2), keep the evidence unchanged and inspect locally. No installer,
+uninstall, recovery or other change to the installed product is performed.

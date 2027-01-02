@@ -91,6 +91,7 @@ public final class OpenVeyraCli {
         out.println("  inventory correlate --snapshot <json> --archive <jar> [--archive <jar>] [--json]");
         out.println("  optimize [--self | --instance <uuid> --port <loopback-port>] [--json]   Read-only advice");
         out.println("  optimize --compare <experiment.json> [--json]   Review paired measurements; no changes");
+        out.println("  update verify-installed-bundle <major> <key-id> [--json]  Windows admin, read only");
         out.println("  update verify-bundle-pair <major> <candidate> <previous> <public-key> <key-id> <state> [--json]");
         out.println("  update --verify <file> --sha256 <hex>  Check integrity only (not a signature)");
         out.println("  update --verify-signed --manifest <file> --payload <file> --public-key <file>");
@@ -516,6 +517,8 @@ public final class OpenVeyraCli {
     }
 
     private static int handleUpdate(String[] args, boolean json, java.io.PrintStream out, java.io.PrintStream err) throws Exception {
+        if (args.length > 1 && "verify-installed-bundle".equals(args[1]))
+            return BundleEvidence.installed(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && "verify-bundle-pair".equals(args[1]))
             return BundleEvidence.run(args, out, err, java.time.Clock.systemUTC());
         if (args.length > 1 && "verify-pair".equals(args[1]))

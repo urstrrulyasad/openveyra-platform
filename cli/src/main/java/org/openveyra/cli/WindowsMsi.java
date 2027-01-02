@@ -123,6 +123,25 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
     }
 
     Path protectedRoot() throws Exception {
+        return protectedRoot(List.of("manifest.txt", "package.msi"));
+    }
+
+    Path protectedBundleRoot() throws Exception {
+        return protectedRoot(List.of("manifest.txt", "payload.bin", "bundle.exe", "embedded.msi", "engine.exe"));
+    }
+
+    private Path protectedRoot(List<String> artifacts) throws Exception {
+        requireMaintenanceHost();
+        protect(root, true);
+        for (String file : List.of("release.der", "state", ".state.lock")) protect(root.resolve(file), false);
+        for (String stage : List.of("candidate", "previous"))
+            for (String file : artifacts) protect(root.resolve(stage).resolve(file), false);
+        Path pending = root.resolve(".state.pending");
+        if (!Files.notExists(pending, NOFOLLOW)) protect(pending, false);
+        return root;
+    }
+
+    private void requireMaintenanceHost() throws Exception {
         if (!"C:\\Windows".equalsIgnoreCase(System.getenv("SystemRoot"))
                 || !"amd64".equalsIgnoreCase(System.getProperty("os.arch"))
                 || !SYSTEM.isAbsolute() || !SYSTEM.toRealPath().equals(SYSTEM))
@@ -138,23 +157,20 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
                 lookup.lookupPrincipalByName("BUILTIN\\Administrators"),
                 lookup.lookupPrincipalByName("NT AUTHORITY\\SYSTEM"),
                 lookup.lookupPrincipalByName("NT SERVICE\\TrustedInstaller")));
-        protect(root, true);
-        for (String file : List.of("release.der", "state", ".state.lock",
-                "candidate/manifest.txt", "candidate/package.msi", "previous/manifest.txt", "previous/package.msi"))
-            protect(root.resolve(file), false);
-        Path pending = root.resolve(".state.pending");
-        if (!Files.notExists(pending, NOFOLLOW)) protect(pending, false);
-        return root;
     }
 
     /** Require protected ancestors and no directory junctions, links or non-administrator writes. */
     private void protect(Path file, boolean directory) throws IOException {
-        if (!file.startsWith(PROGRAMS) || !file.normalize().equals(file)) throw new SecurityException();
-        for (Path p = file; p != null && p.startsWith(PROGRAMS); p = p.getParent()) {
+        protectUnder(PROGRAMS, file, directory);
+    }
+
+    private void protectUnder(Path anchor, Path file, boolean directory) throws IOException {
+        if (!file.startsWith(anchor) || !file.normalize().equals(file)) throw new SecurityException();
+        for (Path p = file; p != null && p.startsWith(anchor); p = p.getParent()) {
             if ((directory || !p.equals(file) ? !Files.isDirectory(p, NOFOLLOW) : !Files.isRegularFile(p, NOFOLLOW))
                     || !p.toRealPath().equals(p) || Files.isSymbolicLink(p)) throw new SecurityException();
             var view = Files.getFileAttributeView(p, AclFileAttributeView.class, NOFOLLOW);
-            if (view == null || !trusted.contains(view.getOwner())) throw new SecurityException();
+            if (view == null || view.getAcl().isEmpty() || !trusted.contains(view.getOwner())) throw new SecurityException();
             for (var entry : view.getAcl())
                 if (entry.type() == AclEntryType.ALLOW && !entry.flags().contains(AclEntryFlag.INHERIT_ONLY)
                         && !trusted.contains(entry.principal())
@@ -275,9 +291,13 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
             """;
 
     private Map<String,String> environment(SignedPackage item) {
+        return environment(item.manifest().versionLabel());
+    }
+
+    private Map<String,String> environment(String version) {
         var data = new java.util.HashMap<String,String>();
         data.put("OV_NAME", "OpenVeyra JDK " + major + " Community (DEV preview)");
-        data.put("OV_VERSION", item.manifest().versionLabel());
+        data.put("OV_VERSION", version);
         data.put("OV_UPGRADE", "{D4B2C9A0-5A18-4F6D-9B72-3C8C4E12" + "0".repeat(4 - major.length()) + major + "}");
         return data;
     }
@@ -293,7 +313,11 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
     }
 
     @Override public MsiUpdateCommand.Presence presence(SignedPackage item, String code) throws IOException {
-        var data = environment(item);
+        return presence(item.manifest().versionLabel(), code);
+    }
+
+    private MsiUpdateCommand.Presence presence(String version, String code) throws IOException {
+        var data = environment(version);
         data.put("OV_CODE", code);
         var state = MsiUpdateCommand.Presence.valueOf(query(PRESENT, data));
         if (state == MsiUpdateCommand.Presence.ABSENT && !Files.notExists(target, NOFOLLOW))
@@ -310,8 +334,88 @@ final class WindowsMsi implements MsiUpdateCommand.Installer {
             props.load(in);
         }
         return major.equals(props.getProperty("selectedJdkMajor"))
-                && item.manifest().versionLabel().equals(props.getProperty("packageVersion"))
+                && version.equals(props.getProperty("packageVersion"))
                 ? state : MsiUpdateCommand.Presence.OTHER;
+    }
+
+    // WiX v5: the registered cache file is the engine, NOT the full bundle.
+    // A registry value is never used as a filename, a command or an argument.
+    private static final String REGISTERED = ADMIN + """
+            $expected=[Guid]::ParseExact($env:OV_FAMILY,'B')
+            $path='SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+            $matchesFound=0
+            foreach ($hive in @('LocalMachine','CurrentUser')) {
+              foreach ($view in @('Registry32','Registry64')) {
+                $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
+                try {
+                  $uninstall=$base.OpenSubKey($path,$false)
+                  if ($null -eq $uninstall) {
+                    if ($hive -eq 'LocalMachine') {exit 3}
+                    continue
+                  }
+                  try {
+                    $keys=$uninstall.GetSubKeyNames()
+                    if ($keys.Length -gt 8192) {exit 4}
+                    foreach ($name in $keys) {
+                      $entry=$uninstall.OpenSubKey($name,$false)
+                      if ($null -eq $entry) {exit 5}
+                      try {
+                        $related=$false
+                        foreach ($field in @('BundleUpgradeCode','BundleDetectCode','BundleAddonCode','BundlePatchCode')) {
+                          $raw=$entry.GetValue($field,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                          if ($null -eq $raw) {continue}
+                          if ($raw -isnot [string] -and $raw -isnot [string[]]) {exit 6}
+                          foreach ($value in @($raw)) {
+                            $family=[Guid]::Empty
+                            if ([Guid]::TryParse($value,[ref]$family) -and $family -eq $expected) {
+                              if ($related -or $field -ne 'BundleUpgradeCode' -or @($raw).Count -ne 1) {exit 7}
+                              $related=$true
+                            }
+                          }
+                        }
+                        if (!$related -and $name -ne $env:OV_ID) {continue}
+                        if (!$related -or $name -ne $env:OV_ID -or $hive -ne 'LocalMachine' -or
+                            $entry.GetValueKind('Installed') -ne 'DWord' -or $entry.GetValue('Installed') -ne 1 -or
+                            $entry.GetValueKind('Resume') -ne 'DWord' -or $entry.GetValue('Resume') -ne 3 -or
+                            $entry.GetValueKind('BundleVersion') -ne 'String' -or
+                            $entry.GetValue('BundleVersion') -notin @($env:OV_VERSION,($env:OV_VERSION+'.0')) -or
+                            $entry.GetValueKind('BundleCachePath') -ne 'String' -or
+                            ![string]::Equals($entry.GetValue('BundleCachePath'),$env:OV_CACHE,[StringComparison]::OrdinalIgnoreCase)) {exit 8}
+                        $matchesFound++
+                      } finally { $entry.Dispose() }
+                    }
+                  } finally { $uninstall.Dispose() }
+                } finally { $base.Dispose() }
+              }
+            }
+            if ($matchesFound -ne 1) {exit 9}
+            [Console]::WriteLine('EXACT')
+            """;
+
+    static String cacheLeaf(String major, String version) {
+        if (!major.matches("8|11|17|21|25")) throw new IllegalArgumentException();
+        MsiUpdateCommand.version(version);
+        return "DEV-BUNDLED-NOT-FOR-RELEASE-openveyra-" + version + "-jdk" + major + "-windows-x64.exe";
+    }
+
+    void checkBurnCache(String id, String product, String version, String digest) throws Exception {
+        if (!id.matches(GUID) || !product.matches(GUID) || id.equals(product) || !digest.matches("[0-9a-f]{64}"))
+            throw new SecurityException();
+        String leaf = cacheLeaf(major, version);
+        requireMaintenanceHost();
+        Path cache = Path.of("C:\\ProgramData\\Package Cache");
+        Path engine = cache.resolve(id).resolve(leaf);
+        var data = environment(version);
+        data.put("OV_FAMILY", data.get("OV_UPGRADE").replace("{D4B2C9A0-", "{D4B2C9A1-"));
+        data.put("OV_ID", id);
+        data.put("OV_CACHE", engine.toString());
+        if (!"EXACT".equals(query(REGISTERED, data))) throw new SecurityException("Bundle registration mismatch");
+        if (!cache.getParent().toRealPath().equals(cache.getParent())
+                || !Files.getFileStore(cache).type().equalsIgnoreCase("NTFS")) throw new SecurityException();
+        protectUnder(cache, engine, false);
+        BundleEvidence.verify(engine, digest);
+        if (presence(version, product) != MsiUpdateCommand.Presence.EXACT)
+            throw new SecurityException("Installed MSI mismatch");
     }
 
     @Override public int install(SignedPackage item) throws IOException {

@@ -20,7 +20,12 @@ import java.util.Set;
 final class BundleEvidence {
     private static final String GUID = "\\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\\}";
     private static final String ZERO = "{00000000-0000-0000-0000-000000000000}";
-    private record Identity(String bundle, String product, String executable, String msi) {}
+    private record Identity(String bundle, String product, String executable, String msi, String engine) {}
+
+    @FunctionalInterface
+    interface InstalledCheck {
+        void verify(String bundle, String product, String version, String engine) throws Exception;
+    }
 
     private BundleEvidence() {}
 
@@ -31,20 +36,7 @@ final class BundleEvidence {
                     || !args[6].matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException();
             for (int i = 3; i <= 7; i++)
                 if (args[i].isBlank() || args[i].startsWith("--")) throw new IllegalArgumentException();
-            var next = stage(Path.of(args[3]), args[6]);
-            var prior = stage(Path.of(args[4]), args[6]);
-            if (MsiUpdateCommand.version(next.manifest().versionLabel())
-                    <= MsiUpdateCommand.version(prior.manifest().versionLabel())) throw new SecurityException();
-            var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(Path.of(args[5]), 4096));
-            var store = new PersistentAntiRollbackStore(Path.of(args[7]));
-            store.verifySignedPair(next, prior, key, clock);
-            var before = inspect(prior, args[2]);
-            var after = inspect(next, args[2]);
-            if (Set.of(before.bundle, before.product, after.bundle, after.product).size() != 4
-                    || before.executable.equals(after.executable) || before.msi.equals(after.msi))
-                throw new SecurityException();
-            // Recheck both signatures, expiry, revocation, pending work and floor after long reads.
-            store.verifySignedPair(next, prior, key, clock);
+            verifyPair(args[2], Path.of(args[3]), Path.of(args[4]), Path.of(args[5]), args[6], Path.of(args[7]), clock, null);
             if (json) out.println("{\"bundleEvidenceVerified\":true,\"installedStateChecked\":false,\"activated\":false}");
             else out.println("Both signed inventories match the staged files. Installed state not checked. Nothing executed.");
             return 0;
@@ -53,6 +45,46 @@ final class BundleEvidence {
             else err.println("Bundle evidence refused. Check the signed records, retained files and protected state.");
             return 2;
         }
+    }
+
+    static int installed(String[] args, PrintStream out, PrintStream err, Clock clock) {
+        boolean json = args.length == 5 && "--json".equals(args[4]);
+        try {
+            if (!LocalWindowsStudio.windows() || (args.length != 4 && !json)
+                    || !args[2].matches("8|11|17|21|25") || !args[3].matches("[A-Za-z0-9_.-]{1,64}"))
+                throw new IllegalArgumentException();
+            var windows = new WindowsMsi(args[2]);
+            Path root = windows.protectedBundleRoot();
+            verifyPair(args[2], root.resolve("candidate"), root.resolve("previous"), root.resolve("release.der"),
+                    args[3], root.resolve("state"), clock, windows::checkBurnCache);
+            if (json) out.println("{\"installedBundleMatched\":true,\"activated\":false}");
+            else out.println("Installed registration, MSI identity and cached engine match the signed prior inventory. No activation.");
+            return 0;
+        } catch (Exception refused) {
+            if (json) out.println("{\"installedBundleMatched\":false,\"activated\":false}");
+            else err.println("Installed bundle not confirmed. Check the signed pair, maintenance permissions and Windows state.");
+            return 2;
+        }
+    }
+
+    static void verifyPair(String major, Path nextDir, Path priorDir, Path keyFile, String keyId, Path state,
+                           Clock clock, InstalledCheck check) throws Exception {
+        var next = stage(nextDir, keyId);
+        var prior = stage(priorDir, keyId);
+        if (MsiUpdateCommand.version(next.manifest().versionLabel())
+                <= MsiUpdateCommand.version(prior.manifest().versionLabel())) throw new SecurityException();
+        var key = OfflineUpdateCommand.key(OfflineUpdateCommand.readBounded(keyFile, 4096));
+        var store = new PersistentAntiRollbackStore(state);
+        store.verifySignedPair(next, prior, key, clock);
+        var before = inspect(prior, major);
+        var after = inspect(next, major);
+        if (Set.of(before.bundle, before.product, after.bundle, after.product).size() != 4
+                || before.executable.equals(after.executable) || before.msi.equals(after.msi))
+            throw new SecurityException();
+        if (check != null)
+            check.verify(before.bundle, before.product, prior.manifest().versionLabel(), before.engine);
+        // Recheck both signatures, expiry, revocation, pending work and floor after long reads.
+        store.verifySignedPair(next, prior, key, clock);
     }
 
     private static SignedPackage stage(Path dir, String expected) throws IOException {
@@ -86,7 +118,7 @@ final class BundleEvidence {
         verify(stage.payload().resolveSibling("bundle.exe"),exe);
         verify(stage.payload().resolveSibling("engine.exe"),engine);
         verify(stage.payload().resolveSibling("embedded.msi"),msi);
-        return new Identity(bundle,product,exe,msi);
+        return new Identity(bundle,product,exe,msi,engine);
     }
 
     private static String field(String line, String key, String pattern) {
@@ -94,7 +126,7 @@ final class BundleEvidence {
         return line.substring(key.length());
     }
 
-    private static void verify(Path path, String expected) throws IOException {
+    static void verify(Path path, String expected) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new SecurityException();
         var digest = sha256();
         long total = 0;
@@ -105,7 +137,7 @@ final class BundleEvidence {
                 digest.update(buffer,0,n);
             }
         }
-        if (total == 0 || !hex(digest.digest()).equals(expected)) throw new SecurityException();
+        if (total == 0 || !hex(digest.digest()).equals(expected)) throw new SecurityException("Artifact digest mismatch");
     }
 
     private static MessageDigest sha256() {
