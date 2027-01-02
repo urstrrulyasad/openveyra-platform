@@ -55,3 +55,22 @@ its content passed authentication.
 The internal H2 service uses native `BACKUP TO` on the local file-based OpenVeyra database and requires a MAC key. Each invocation creates a private random backup workspace. The resulting single-database ZIP is placed in an authenticated snapshot. Restore refuses existing target directories, invalid database names, unsigned/wrong-key snapshots and non-MVStore archive shapes; only one bounded MVStore entry is extracted to a fixed filename. The staged database must open with `IFEXISTS=TRUE` and satisfy the telemetry and audit schema health queries before it is published. The source database is never overwritten. The local stopped-H2 CLI supports a custom database username and password via hidden prompts. Encrypted H2 databases, PostgreSQL HA and broader recovery scenarios remain outside this service's scope. See [local authenticated recovery](../COMMUNITY_H2_RECOVERY.md).
 
 **Confidentiality:** owner-only filesystem permissions protect local backup data, but HMAC is not encryption. Use a secure volume, access-controlled storage, and an independent protected authentication key. Do not upload sensitive banking backups to public services. Secure admin provisioning, authenticated online management endpoints for H2, crash qualification, backup-at-rest encryption policy and cutover to restored data remain separate tasks. No remote restore action is exposed to read/ingest users.
+
+### Linux accounts without a writable home
+
+Append **--key-dir /absolute/private/path** as the final two arguments on
+each of the four config commands above. This selects a dedicated
+`openveyra-config.key` instead of the home-directory key. It does **not**
+move existing keys, reuse the H2 key, or fall back to another location.
+
+    openveyra manage recovery config-backup backups/before site.ini --key-dir /srv/service/keys
+    openveyra manage recovery config-verify backups/before SAVED_ID --key-dir /srv/service/keys
+    openveyra manage recovery config-restore backups/before SAVED_ID review/previous --key-dir /srv/service/keys
+    openveyra manage recovery config-change-passphrase --key-dir /srv/service/keys
+
+Use the same non-root service account and a pre-created, locally owned
+0700 directory under trusted parents, with no symlinks. Keep configuration
+inputs, snapshots and restore destinations outside it. Existing keys must
+be singly linked, account-owned regular files with mode 0600. Only backup
+can initialize the key. Keep a separate protected copy of the key and keep
+the passphrase out of scripts, command arguments and snapshot contents.

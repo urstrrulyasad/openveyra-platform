@@ -39,6 +39,62 @@ class H2KeyDirectoryTest {
         },out,out);
     }
 
+    @Test void configSnapshotUsesSeparateSlotWithoutHomeOrFallback() throws Exception {
+        assumeTrue((int)Files.getAttribute(Path.of("/proc/self"),"unix:uid") != 0);
+        Path noHome = Files.writeString(tmp.resolve("not-home"),"unchanged");
+        Path defaultKey = noHome.resolve("recovery/master.key");
+        Path keys = privateDir("shared private directory");
+        String dir = keys.toString();
+        Path h2Key = Files.writeString(keys.resolve("openveyra-h2.key"), "unrelated");
+        Path source = Files.writeString(tmp.resolve("site.conf"),"original");
+        String snap = tmp.resolve("before").toString();
+        String[] backup = {"config-backup",snap,source.toString(),"--key-dir",dir};
+        assertEquals(0,run(defaultKey,backup,FIRST,FIRST),messages.toString());
+        Path key = keys.resolve("openveyra-config.key");
+        assertEquals("rw-------",PosixFilePermissions.toString(Files.getPosixFilePermissions(key)));
+        String id = messages.toString().lines().filter(s -> s.startsWith("Snapshot ID: "))
+                .findFirst().orElseThrow().substring("Snapshot ID: ".length());
+        String[] verify = {"config-verify",snap,id,"--key-dir",dir};
+        assertEquals(0,run(defaultKey,verify,FIRST));
+        Path missing = privateDir("missing");
+        assertEquals(2,run(key,new String[]{"config-verify",snap,id,"--key-dir",missing.toString()}));
+        assertFalse(Files.exists(missing.resolve("openveyra-config.key")));
+        assertEquals(0,run(defaultKey,new String[]{"config-change-passphrase","--key-dir",dir},FIRST,SECOND,SECOND));
+        assertEquals(2,run(defaultKey,verify,FIRST));
+        assertEquals(0,run(defaultKey,verify,SECOND));
+        Files.writeString(source,"new");
+        Path target = tmp.resolve("review");
+        assertEquals(2,run(defaultKey,new String[]{"config-restore",snap,"0".repeat(64),target.toString(),"--key-dir",dir},SECOND));
+        assertFalse(Files.exists(target));
+        assertEquals(0,run(defaultKey,new String[]{"config-restore",snap,id,target.toString(),"--key-dir",dir},SECOND));
+        assertEquals("original",Files.readString(target.resolve("site.conf")));
+        assertEquals("new",Files.readString(source));
+        assertEquals("unrelated",Files.readString(h2Key));
+        assertEquals("unchanged",Files.readString(noHome));
+        assertFalse(messages.toString().contains(dir));
+        assertFalse(messages.toString().contains(FIRST));
+        assertFalse(messages.toString().contains(SECOND));
+    }
+
+    @Test void configSlotRejectsOverlapAndAmbiguityBeforePrompt() throws Exception {
+        Path keys = privateDir("keys");
+        String dir = keys.toString(), snap = tmp.resolve("snapshot").toString();
+        String source = Files.writeString(tmp.resolve("site.ini"),"fixture").toString();
+        String inside = Files.writeString(keys.resolve("site.ini"),"fixture").toString();
+        Path defaultKey = tmp.resolve("master.key");
+        for (var args : List.of(
+                new String[]{"config-backup",keys.resolve("nested").toString(),source,"--key-dir",dir},
+                new String[]{"config-backup",snap,inside,"--key-dir",dir},
+                new String[]{"config-backup",snap,source,"--key-dir",dir,"--key-dir",dir},
+                new String[]{"config-backup",snap,source,"--key-dir","relative"},
+                new String[]{"config-backup",snap,source,"--key-dir"},
+                new String[]{"config-change-passphrase","--key-dir",dir}))
+            assertEquals(2,run(defaultKey,args));
+        assertFalse(Files.exists(keys.resolve("openveyra-config.key")));
+        assertFalse(Files.exists(tmp.resolve("config.key")));
+        assertFalse(Files.exists(Path.of(snap)));
+    }
+
     @Test void stoppedDbNeedsNoHomeAndNoImplicitKeyFallback() throws Exception {
         assumeTrue((int)Files.getAttribute(Path.of("/proc/self"),"unix:uid") != 0);
         Path noHome = Files.writeString(tmp.resolve("not-a-directory"), "sentinel");

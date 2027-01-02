@@ -23,6 +23,7 @@ final class LocalConfigRecovery {
         out.println("openveyra manage recovery config-verify <snapshot-dir> <saved-id>");
         out.println("openveyra manage recovery config-restore <snapshot-dir> <saved-id> <new-directory>");
         out.println("openveyra manage recovery config-change-passphrase");
+        out.println("Linux config commands: optionally append --key-dir <absolute-private-directory>");
     }
 
     static int run(String[] args, Path keyFile, LocalH2RecoveryCommand.SecretPrompt prompt,
@@ -30,8 +31,15 @@ final class LocalConfigRecovery {
         char[] secret = null, confirm = null;
         byte[] key = null;
         try {
-            if (args.length == 1 && "config-change-passphrase".equals(args[0]))
+            String keyDir = null;
+            if (args.length >= 3 && "--key-dir".equals(args[args.length - 2])) {
+                keyDir = args[args.length - 1];
+                args = Arrays.copyOf(args, args.length - 2);
+            }
+            if (args.length == 1 && "config-change-passphrase".equals(args[0])) {
+                if (keyDir != null) keyFile = H2KeyDirectory.selectConfig(keyDir, false);
                 return ChangePassphrase.run(keyFile,prompt == null ? null : prompt::read,out,err);
+            }
             if (args.length < 3 || args.length > 130 || prompt == null) throw new IllegalArgumentException();
             boolean create = args[0].equals("config-backup");
             boolean restore = args[0].equals("config-restore");
@@ -63,6 +71,14 @@ final class LocalConfigRecovery {
                     if (target.getParent().toRealPath().startsWith(snapshot.toRealPath()))
                         throw new SecurityException();
                 }
+            }
+            if (keyDir != null) {
+                if (!create && !snapshot.toRealPath().equals(snapshot.toRealPath(NOFOLLOW_LINKS)))
+                    throw new SecurityException();
+                var separate = new ArrayList<>(sources);
+                separate.add(snapshot);
+                if (target != null) separate.add(target);
+                keyFile = H2KeyDirectory.selectConfig(keyDir, create, separate.toArray(Path[]::new));
             }
             boolean initialize = create && Files.notExists(keyFile,NOFOLLOW_LINKS);
             secret = prompt.read("Configuration backup key passphrase (12+ characters): ");
