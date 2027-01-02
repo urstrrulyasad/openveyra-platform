@@ -21,7 +21,7 @@ export const actionDetails:Record<RecoveryAction,{label:string;description:strin
 export function decodeRecoveryReceipt(text:string,expected:'backup'|'result'):RecoveryReceipt{
  // CLI emits five flat fields and unescaped ASCII enum/hex values. Reject duplicate
  // keys and noncanonical version before JSON.parse can normalize them.
- if((expected!=='backup'&&expected!=='result')||new TextEncoder().encode(text).length>MAX_RECOVERY_RECEIPT_BYTES||text.includes('\\')||text.split(':').length!==6||
+ if(typeof text!=='string'||(expected!=='backup'&&expected!=='result')||text.length>MAX_RECOVERY_RECEIPT_BYTES||new TextEncoder().encode(text).length>MAX_RECOVERY_RECEIPT_BYTES||text.includes('\\')||text.split(':').length!==6||
     !/"schemaVersion"\s*:\s*1\s*[,}]/.test(text))throw Error('Invalid recovery receipt');
  const data=JSON.parse(text);
  if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!=='action,kind,schemaVersion,selection,snapshotId'||
@@ -33,6 +33,12 @@ export function decodeRecoveryReceipt(text:string,expected:'backup'|'result'):Re
     !((data.selection==='PINNED'&&identifier)||(details.family==='H2'&&data.selection==='UNPINNED'&&data.snapshotId===null)))
   throw Error('Invalid snapshot selection');
  return {action,family:details.family,selection:data.selection,snapshotId:data.snapshotId};
+}
+// Terminal paste accepts exactly one redacted line, not a pretty-printed
+// document or pasted terminal transcript. File import remains compatible.
+export function decodePastedRecoveryReceipt(text:string,expected:'backup'|'result'):RecoveryReceipt{
+ if(typeof text!=='string'||text.length>MAX_RECOVERY_RECEIPT_BYTES||/[\r\n]/.test(text))throw Error('Invalid recovery receipt');
+ return decodeRecoveryReceipt(text,expected);
 }
 export type RecoveryComparison='INCOMPLETE'|'DIFFERENT_FAMILY'|'UNPINNED'|'DIFFERENT_ID'|'SAME_ID';
 export function compareRecovery(backup:RecoveryReceipt|null,result:RecoveryReceipt|null):RecoveryComparison{
@@ -46,7 +52,7 @@ export const comparisonGuidance:Record<RecoveryComparison,{title:string;descript
  DIFFERENT_FAMILY:{title:'Different recovery families',description:'The receipts describe different database/configuration families. Do not associate them.'},
  UNPINNED:{title:'No independently selected H2 ID reported',description:'The result reports integrity or copy success without a selected snapshot ID; these receipts cannot establish the same snapshot content. Recheck the independently retained ID locally.'},
  DIFFERENT_ID:{title:'Different reported snapshot IDs',description:'The imported receipts do not identify the same snapshot contents. Preserve evidence and recheck using the independently retained ID.'},
- SAME_ID:{title:'Same reported snapshot ID and family',description:'The two files report the same exact identifier. This compares data only; it does not authenticate either receipt, establish independent origin or freshness, verify the backup in this browser, or authorize cutover.'}
+ SAME_ID:{title:'Same reported snapshot ID and family',description:'The two receipts report the same exact identifier. This compares data only; it does not authenticate either receipt, establish independent origin or freshness, verify the backup in this browser, or authorize cutover.'}
 };
 // Inert literal placeholders: H2 rejects semicolons, configuration rejects values
 // beginning with --. Never derive a command from receipt fields, paths or secrets.
