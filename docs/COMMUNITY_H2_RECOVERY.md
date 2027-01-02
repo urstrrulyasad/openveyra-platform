@@ -248,6 +248,19 @@ SQL text or credentials are inspected or printed by these observations.
 A trace detected only by the existing final staging boundary still fails.
 The underlying intermittent H2 trace cause remains unconfirmed.
 
+After the writable migration step, Flyway validation and final history inspection
+open only that same authenticated private copy using H2's physical read-only
+access. The actual embedded database and file store must report read-only;
+each additional scoped Flyway connection must belong to the same staged keeper
+database. A refused connection is closed and cannot be retried. There is no
+read-write fallback, change to checksum or history validation, or reduction in
+the final index, closure and unexpected sidecar checks. Carrying a nonzero
+close-delay observation from the writable migration into those read-only
+phases uses the existing administrator-authorized normal shutdown, without
+altering the persisted setting or granting rights. This avoids H2's normal
+write/compaction work on the two validation-stage closes; it does not establish
+the cause of all traces or guarantee that a read-only close cannot fail.
+
 ## Authenticated staged database closure
 
 The recovery check, restore and upgrade-copy paths use an exclusively owned,

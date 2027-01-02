@@ -3,6 +3,7 @@ package org.openveyra.collector;
 import org.springframework.jdbc.datasource.AbstractDataSource;
 
 import javax.sql.DataSource;
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collections;
@@ -16,27 +17,46 @@ import java.util.Set;
  * its operation has otherwise returned.
  */
 final class H2MigrationConnections extends AbstractDataSource implements AutoCloseable {
+    @FunctionalInterface interface ConnectionCheck { void verify(Connection conn) throws IOException, SQLException; }
+
     private final DataSource source;
+    private final ConnectionCheck check;
     private final Set<Connection> opened = Collections.newSetFromMap(new IdentityHashMap<>());
-    private boolean closed;
+    private boolean closed, rejected;
 
     H2MigrationConnections(DataSource source) {
+        this(source, connection -> {});
+    }
+
+    H2MigrationConnections(DataSource source, ConnectionCheck check) {
         this.source = java.util.Objects.requireNonNull(source);
+        this.check = java.util.Objects.requireNonNull(check);
     }
 
     @Override public synchronized Connection getConnection() throws SQLException {
-        if (closed) throw new SQLException("H2 migration connection scope closed");
+        if (closed || rejected) throw new SQLException("H2 migration connection scope unavailable");
         return track(source.getConnection());
     }
 
     @Override public synchronized Connection getConnection(String username, String password) throws SQLException {
-        if (closed) throw new SQLException("H2 migration connection scope closed");
+        if (closed || rejected) throw new SQLException("H2 migration connection scope unavailable");
         return track(source.getConnection(username, password));
     }
 
     private Connection track(Connection connection) throws SQLException {
         if (connection == null) throw new SQLException("Missing H2 migration connection");
         opened.add(connection);
+        // Keep failed validation handles in the scope so close still attempts
+        // all acquired connections, without returning one to Flyway.
+        try {
+            check.verify(connection);
+        } catch (IOException unavailable) {
+            rejected = true;
+            throw new SQLException("Staged H2 validation connection identity unavailable");
+        } catch (SQLException | RuntimeException refused) {
+            rejected = true;
+            throw refused;
+        }
         return connection;
     }
 
@@ -60,5 +80,8 @@ final class H2MigrationConnections extends AbstractDataSource implements AutoClo
             opened.clear();
         }
         if (failed) throw new SQLException("H2 migration connection cleanup failed");
+        // A caller must not turn a refused handle into eventual success by
+        // catching its exception and asking the data source for another.
+        if (rejected) throw new SQLException("H2 migration connection validation failed");
     }
 }
