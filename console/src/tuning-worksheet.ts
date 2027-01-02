@@ -1,6 +1,8 @@
 import {Component,computed,signal,OnDestroy} from '@angular/core';
-import {blankExperiment,blankPair,bounds,changes,encodeExperiment,fields,integer,jdks,MAX_PAIRS,MIN_PAIRS,sides,workloadValid} from './tuning';
+import {blankExperiment,blankPair,bounds,changes,encodeExperiment,decodeExperiment,fields,integer,jdks,MAX_EXPERIMENT_BYTES,MAX_PAIRS,MIN_PAIRS,sides,workloadValid} from './tuning';
 import type {ExperimentDraft,MeasurementDraft,Side} from './tuning';
+import {decodeTuningReview,MAX_TUNING_REVIEW_BYTES,reasonLabels,reviewDecisions,rollbackText} from './tuning-review';
+import type {TuningReview} from './tuning-review';
 
 @Component({
  selector:'ov-tuning-worksheet',
@@ -9,6 +11,16 @@ import type {ExperimentDraft,MeasurementDraft,Side} from './tuning';
  <div class="section-head"><h2>Local tuning experiment worksheet</h2><button type="button" class="secondary" (click)="clear()">Clear tuning worksheet</button></div>
  <p>Enter repeated baseline and candidate measurements for a single change. Use the same workload, JDK, environment and measurement window within each paired run. Three to twenty ordered pairs are required.</p>
  <p class="muted">This worksheet does not benchmark, change JVM settings, recommend approval or upload data. Enter measured results or clearly identified synthetic examples; the CLI cannot establish the provenance of entered values.</p>
+ <h3>Reopen a saved experiment</h3>
+ <label for="tune-import">Experiment JSON (up to 64 KiB)</label>
+ <input id="tune-import" type="file" accept=".json,application/json" (change)="importExperiment($any($event.target))">
+ <p>Opening a file does not replace your current measurements. Review the import first, then explicitly replace the worksheet or cancel.</p>
+ @if(importMessage()){<p role="status">{{importMessage()}}</p>}
+ @if(pending();as next){
+ <div class="warning"><p>Ready to reopen {{next.workload}} · JDK {{next.jdk}} · {{next.pairs.length}} pairs. Replacing discards the current worksheet, including unsaved changes.</p>
+ <div class="tuning-actions"><button type="button" (click)="replaceExperiment()">Replace worksheet with imported experiment</button>
+ <button type="button" class="secondary" (click)="cancelExperiment()">Cancel experiment import</button></div></div>
+ }
  <div class="tuning-settings">
  <div><label for="tune-workload">Workload label</label><input id="tune-workload" type="text" maxlength="48" autocomplete="off" [value]="draft().workload" [attr.aria-invalid]="draft().workload!==''&&!workloadValid(draft().workload)" (input)="set('workload',$any($event.target).value)" aria-describedby="tune-name-help">
  <small id="tune-name-help">1–48 ASCII letters, digits, underscores, dots or hyphens; starts with a letter or digit. No secrets.</small></div>
@@ -41,11 +53,66 @@ import type {ExperimentDraft,MeasurementDraft,Side} from './tuning';
  <p>{{validation().error||'All worksheet fields satisfy the export format. Measurement quality and safety still require independent review.'}}</p>
  @if(message()){<p role="status">{{message()}}</p>}
  <p>Compare the downloaded file locally using <code>openveyra optimize --compare experiment.json --json</code>. This worksheet produces data only, not a deployment decision.</p>
- <p class="muted">The draft is cleared when you leave Performance or disconnect. An explicitly downloaded file stays on your device.</p>
+ <section aria-labelledby="tuning-review-heading">
+ <h3 id="tuning-review-heading">Offline CLI tuning review</h3>
+ <p>Save the comparison command's JSON output to a private local file and open it here. This independent report cannot identify which worksheet produced it; it is not authenticated, verified or authorization to deploy.</p>
+ <label for="tune-review">Tuning review JSON (up to 2 KiB)</label>
+ <input id="tune-review" type="file" accept=".json,application/json" (change)="importReview($any($event.target))">
+ @if(reviewMessage()){<p role="status">{{reviewMessage()}}</p>}
+ @if(review();as report){
+ <h4>{{reviewDecisions[report.decision]}}</h4>
+ <p>Advisory only. No approval or automatic mutation.</p>
+ <dl><div><dt>JDK</dt><dd>{{report.jdk}}</dd></div>
+ <div><dt>Change</dt><dd>{{changeLabels[report.change]}}</dd></div>
+ <div><dt>Paired runs</dt><dd>{{report.pairs}}</dd></div>
+ <div><dt>Throughput wins</dt><dd>{{report.throughputWins}}</dd></div>
+ <div><dt>p99 latency wins</dt><dd>{{report.latencyWins}}</dd></div></dl>
+ <p>{{report.activation==='RESTART_REQUIRED'?'Restart required':'Dynamic only if the actual JVM and policy support it'}}</p>
+ <ul>@for(reason of report.reasons;track reason){<li>{{reasonLabels[reason]}}</li>}</ul>
+ <p>{{rollbackText}}</p><button type="button" class="secondary" (click)="clearReview()">Clear tuning review</button>
+ }
+ </section>
+ <p class="muted">The draft and imported files are cleared when you leave Performance or disconnect. An explicitly downloaded file stays on your device.</p>
  </section>`
 })
 export class TuningWorksheet implements OnDestroy{
  readonly draft=signal(blankExperiment());readonly message=signal('');
+ readonly pending=signal<ExperimentDraft|null>(null);readonly importMessage=signal('');
+ readonly review=signal<TuningReview|null>(null);readonly reviewMessage=signal('');
+ readonly reviewDecisions=reviewDecisions;readonly reasonLabels=reasonLabels;readonly rollbackText=rollbackText;
+ private importGeneration=0;private reviewGeneration=0;
+ private async readFile(file:File,max:number):Promise<string>{
+  if(file.size>max)throw Error('File too large');
+  const bytes=await file.arrayBuffer();
+  if(bytes.byteLength>max)throw Error('File too large');
+  return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+ }
+ async importExperiment(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  const generation=++this.importGeneration;this.pending.set(null);this.importMessage.set('Reading local experiment...');
+  try{
+   const draft=decodeExperiment(await this.readFile(file,MAX_EXPERIMENT_BYTES));
+   if(generation!==this.importGeneration)return;
+   this.pending.set(draft);this.importMessage.set('Experiment validated. Your worksheet is unchanged.');
+  }catch{if(generation===this.importGeneration)this.importMessage.set('Experiment refused. Your worksheet is unchanged.');}
+ }
+ cancelExperiment(){this.importGeneration++;this.pending.set(null);this.importMessage.set('');}
+ replaceExperiment(){
+  const next=this.pending();if(!next)return;
+  this.cancelExperiment();this.draft.set(next);this.message.set('');this.importMessage.set('Imported experiment reopened for editing.');
+ }
+ clearReview(){this.reviewGeneration++;this.review.set(null);this.reviewMessage.set('');}
+ async importReview(input:HTMLInputElement){
+  const file=input.files?.[0];input.value='';if(!file)return;
+  this.clearReview();const generation=this.reviewGeneration;
+  this.reviewMessage.set('Reading local tuning review...');
+  try{
+   const report=decodeTuningReview(await this.readFile(file,MAX_TUNING_REVIEW_BYTES));
+   if(generation!==this.reviewGeneration)return;
+   this.review.set(report);this.reviewMessage.set('Local review opened. The worksheet is unchanged.');
+  }catch{if(generation===this.reviewGeneration)this.reviewMessage.set('Review refused. Select a valid CLI tuning review JSON file.');}
+ }
+
  readonly changeLabels={HEAP_LIMIT:'Heap limit',COLLECTOR:'Garbage collector',UNIFIED_LOGGING:'Unified logging'};
  readonly changes=changes;readonly jdks=jdks;readonly bounds=bounds;readonly fields=fields;readonly sides=sides;
  readonly integer=integer;readonly workloadValid=workloadValid;
@@ -57,8 +124,8 @@ export class TuningWorksheet implements OnDestroy{
  ] as const;
  readonly validation=computed(()=>{try{return {text:encodeExperiment(this.draft()),error:''};}
   catch(e){return {text:null,error:e instanceof Error?e.message:'Invalid worksheet'};}});
- clear(){this.draft.set(blankExperiment());this.message.set('');}
- ngOnDestroy(){this.clear();}
+ clear(){this.cancelExperiment();this.draft.set(blankExperiment());this.message.set('');}
+ ngOnDestroy(){this.clear();this.clearReview();}
  set<K extends Exclude<keyof ExperimentDraft,'pairs'>>(key:K,value:ExperimentDraft[K]){
   this.message.set('');this.draft.update(d=>({...d,[key]:value}));
  }
