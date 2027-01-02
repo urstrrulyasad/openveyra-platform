@@ -2,13 +2,28 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import axe from 'axe-core';
 
 const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
 const read='synthetic-console-reader-token',ingest='synthetic-console-ingest-token';
 const root='http://127.0.0.1:'+port;
+// Discover content-hashed Angular chunks from this exact built console.
+// An eagerly compiled panel (including one moved only into main.js) fails
+// this gate, as does requesting its actual chunk on initial Fleet load.
+const built=resolve('dist/browser');
+const chunks=(await readdir(built)).filter(name=>/^chunk-.*\.js$/.test(name));
+const lazyChunk=async marker=>{
+ const matches=[];
+ for(const name of chunks)if((await readFile(resolve(built,name),'utf8')).includes(marker))matches.push(name);
+ assert.equal(matches.length,1,'Expected unique deferred chunk for '+marker);
+ return matches[0];
+};
+const observeChunk=await lazyChunk('Compare running JVMs');
+const trendsChunk=await lazyChunk('JVM interval trends');
+const archiveChunk=await lazyChunk('Offline archive reports');
+assert.equal(new Set([observeChunk,trendsChunk,archiveChunk]).size,3,'Independent deferred panels');
 const child=spawn('java',['-jar',resolve('../enterprise/target/openveyra-enterprise-0.1.0-SNAPSHOT.jar')],{env:{...process.env,OPENVEYRA_PORT:String(port),OPENVEYRA_READ_TOKEN:read,OPENVEYRA_INGEST_TOKEN:ingest},stdio:['ignore','inherit','inherit']});
 let browser;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -21,14 +36,22 @@ try{
   assert.equal(result.status,204);
  }
  browser=await chromium.launch({headless:true});const page=await browser.newPage();
+ const loadedAssets=new Set();
+ page.on('request',req=>{
+  if(req.url().startsWith(root+'/console/'))loadedAssets.add(new URL(req.url()).pathname.split('/').pop());
+ });
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
- await page.goto(root+'/console/index.html');
+ const indexResponse=await page.goto(root+'/console/index.html');
+ assert.equal(indexResponse?.headers()['content-security-policy'],
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  'Studio CSP must not change for deferred chunks');
  await page.getByLabel('Read token').fill('bad-token-length-long');
  await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('alert').getByText('Invalid read token').waitFor();
  await page.getByLabel('Read token').fill(read);
  await page.getByRole('button',{name:'Connect',exact:true}).click();
  await page.getByRole('heading',{name:'Instance details'}).waitFor();
+ assert([observeChunk,trendsChunk,archiveChunk].every(chunk=>!loadedAssets.has(chunk)),'Fleet must not fetch deferred panels');
  await page.getByText(id,{exact:true}).first().waitFor();
  await page.getByText('Heap pressure',{exact:true}).waitFor();
  await page.getByText('High GC collection time',{exact:true}).waitFor();
@@ -129,6 +152,7 @@ try{
  // The same live samples drive every Observe lens; no extra instance requests.
  await page.getByRole('tab',{name:'Observe',exact:true}).click();
  await page.getByRole('cell',{name:'15.00%',exact:true}).waitFor();
+ assert(loadedAssets.has(observeChunk)&&!loadedAssets.has(trendsChunk)&&!loadedAssets.has(archiveChunk),'Observe loads without unrelated panels');
  await page.getByRole('button',{name:'Memory',exact:true}).click();
  await page.getByRole('cell',{name:'10.0 MiB',exact:true}).waitFor();
  await page.getByRole('button',{name:'Threads',exact:true}).click();
@@ -141,6 +165,10 @@ try{
  assert.deepEqual(observeAxe.violations.map(x=>x.id),[]);
  await page.getByRole('button',{name:id,exact:true}).click();
  await page.getByRole('heading',{name:'Instance details'}).waitFor();
+ await page.getByRole('tab',{name:'Observe',exact:true}).click();
+ await page.getByRole('heading',{name:'Compare running JVMs'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Garbage collection',exact:true}).getAttribute('aria-pressed'),'true');
+ assert.equal(await page.getByLabel('Find a JVM').inputValue(),'');
  await page.getByRole('tab',{name:'Settings',exact:true}).click();
  await page.getByLabel('Automatic refresh',{exact:true}).selectOption('0');
  await page.getByText(/Automatic refresh paused/).waitFor();
@@ -151,6 +179,7 @@ try{
  // Derive performance from the two actual retained telemetry samples.
  await page.getByRole('tab',{name:'Performance',exact:true}).click();
  await page.getByRole('heading',{name:'JVM interval trends'}).waitFor();
+ assert(loadedAssets.has(trendsChunk)&&!loadedAssets.has(archiveChunk),'Performance loads independently');
  assert.equal(await page.locator('table').filter({hasText:'Adjacent retained samples'}).locator('tbody tr').count(),1);
  await page.getByRole('cell',{name:'15.00',exact:true}).waitFor();
  const trendDownload=page.waitForEvent('download');
@@ -593,6 +622,7 @@ try{
  const archiveInput=page.getByLabel('Scan report JSON (up to 8 MiB)');
  await archiveInput.setInputFiles(resolve('tests/fixtures/archive-scan.json'));
  await page.getByText('Local report imported.',{exact:true}).waitFor();
+ assert(loadedAssets.has(archiveChunk),'Archive loads only upon opening');
  await page.getByText('Inventory only. No advisory dataset was evaluated; vulnerability status is unknown.',{exact:true}).waitFor();
  await page.getByRole('cell',{name:'demo',exact:true}).waitFor();
  await page.getByText('base-class-headers-within-target. Class headers do not establish API, linkage or execution compatibility.',{exact:true}).waitFor();
@@ -603,6 +633,32 @@ try{
  await archiveInput.setInputFiles({name:'bad-report.json',mimeType:'application/json',buffer:Buffer.from('{}')});
  await page.getByText(/Report refused/).waitFor();
  assert.equal(await page.getByRole('cell',{name:'demo',exact:true}).count(),0);
+ const archivePanel=page.locator('ov-archive-review');
+ await archiveInput.setInputFiles(resolve('tests/fixtures/archive-scan.json'));
+ await archivePanel.getByText('Local report imported.',{exact:true}).waitFor();
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();
+ await archivePanel.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
+ await archiveInput.waitFor();
+ assert.equal(await archivePanel.getByText('Local report imported.',{exact:true}).count(),0);
+ // A delayed file read from a destroyed view must not populate the new one.
+ const archiveBody=await readFile(resolve('tests/fixtures/archive-scan.json'),'utf8');
+ await archiveInput.evaluate(async(input,body)=>{
+  const file=new File([body],'slow-archive.json');
+  const bytes=await file.arrayBuffer();
+  file.arrayBuffer=()=>new Promise(resolve=>{window.finishArchiveRead=()=>resolve(bytes);});
+  Object.defineProperty(input,'files',{value:[file],configurable:true});
+  try{input.dispatchEvent(new Event('change',{bubbles:true}));}finally{delete input.files;}
+ },archiveBody);
+ await page.getByRole('tab',{name:'Fleet',exact:true}).click();
+ await archivePanel.waitFor({state:'detached'});
+ await page.getByRole('tab',{name:'Archive reports',exact:true}).click();
+ await archiveInput.waitFor();
+ await page.evaluate(async()=>{window.finishArchiveRead();delete window.finishArchiveRead;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await archivePanel.getByText('Local report imported.',{exact:true}).count(),0);
+ assert.equal(await archivePanel.getByText(/Report refused/).count(),0);
+ await archiveInput.setInputFiles({name:'invalid-utf8.json',mimeType:'application/json',buffer:Buffer.from([0xff,0xfe])});
+ await archivePanel.getByText(/Report refused/).waitFor();
  await page.getByRole('tab',{name:/Agents/}).click();
  // Custom draft import, validation and export stay separate from the executable editor.
  const custom=page.locator('ov-custom-agent-studio');
@@ -853,5 +909,18 @@ try{
  await page.getByRole('button',{name:'Disconnect'}).click();await page.getByLabel('Read token').waitFor();
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
  assert.deepEqual(errors,[]);
+ // An unavailable deferred asset fails closed with an accessible message,
+ // not a partial component or a fallback to a remote script.
+ const unavailablePage=await browser.newPage();
+ try{
+  await unavailablePage.route('**/'+archiveChunk,route=>route.abort());
+  await unavailablePage.goto(root+'/console/index.html');
+  await unavailablePage.getByLabel('Read token').fill(read);
+  await unavailablePage.getByRole('button',{name:'Connect',exact:true}).click();
+  await unavailablePage.getByRole('heading',{name:'Instance details'}).waitFor();
+  await unavailablePage.getByRole('tab',{name:'Archive reports',exact:true}).click();
+  await unavailablePage.getByRole('alert').getByText(/Archive review could not load/).waitFor();
+  assert.equal(await unavailablePage.locator('ov-archive-review').count(),0);
+ }finally{await unavailablePage.close();}
  console.log('Angular browser acceptance: auth, API, trends, advisories, filtering, WCAG automated checks, mobile and disconnect passed.');
 }finally{await browser?.close();child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('exit',r)),wait(5000)]);if(child.exitCode===null)child.kill('SIGKILL')}

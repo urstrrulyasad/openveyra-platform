@@ -15,14 +15,12 @@ import type {AgentRow,WorkflowMode} from './workflow';
 import {diagnosticInstances,diagnosticAgentAvailable,diagnosticReadiness} from './diagnostic-readiness';
 import {shieldStatus,sentinelStatus,licenseStatus,exchangeStatus} from './platform-status';
 import type {ShieldStatus,SentinelStatus,LicenseStatus,ExchangeStatus} from './platform-status';
-import {intervalTrends,signedMib,signedCount,observed,trendCsv} from './trends';
-import {decodeArchiveReport,MAX_SCAN_REPORT_BYTES} from './archive-report';
-import type {ArchiveReport} from './archive-report';
+import {ArchiveReview} from './archive-review';
+import {ObserveReview} from './observe-review';
+import {PerformanceTrends} from './performance-trends';
 
-import {compareFleet,lenses} from './observe';
 import {HeapHandoffPanel} from './heap-handoff-panel';
 import {ScheduleMaintenancePanel} from './schedule-maintenance-panel';
-import type {Lens} from './observe';
 
 import {auditEvents,filterEvents,exportAudit,review} from './policy-review';
 import type {AuditRow} from './policy-review';
@@ -35,7 +33,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
 
 @Component({
  selector:'ov-console',
- imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview,HeapHandoffPanel,ScheduleMaintenancePanel],
+ imports:[DatePipe,JdkReview,CustomAgentStudio,TuningWorksheet,LocalAiReview,UpdateRecoveryReview,HeapHandoffPanel,ScheduleMaintenancePanel,ArchiveReview,ObserveReview,PerformanceTrends],
  template:`
  <header class="top"><a class="brand" href="/console/index.html">OpenVeyra <span>Studio</span></a><span class="connection" role="status">{{status()}}</span></header>
  <main>
@@ -79,38 +77,10 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  <p role="status">Last successful fleet refresh: {{lastRefresh() ? (lastRefresh() | date:'medium') : 'Unavailable'}}</p>
  </section>}
  @if(tab()==='observe'){
- <section class="detail"><h2>Compare running JVMs</h2>
- <div class="lens-picker" role="group" aria-label="Measurement">
- @for(key of lensKeys;track key){
- <button type="button" [class.secondary]="lens()!==key" [attr.aria-pressed]="lens()===key" (click)="lens.set(key)">{{lenses[key]}}</button>}
- </div>
- <label for="observe-search">Find a JVM</label>
- <input id="observe-search" type="search" [value]="observeFilter()" (input)="observeFilter.set($any($event.target).value)">
- <p class="muted">Each window ends at the latest received sample and stops at a restart or gap in ordering.
- @switch(lens()){
- @case('gc'){Sorted by aggregate GC time / elapsed uptime. This is not a pause percentile and may exceed 100%.}
- @case('memory'){Sorted by current heap use. Headroom is relative to the reported heap maximum.}
- @case('threads'){Sorted by current live thread count. Peaks are observed samples, not lifetime maxima.}}</p>
- <div class="scroll" tabindex="0" role="region" aria-label="JVM comparison">
- <table><caption>{{lenses[lens()]}} · {{comparisons().length}} {{comparisons().length===1?'JVM':'JVMs'}}</caption>
- <thead><tr><th scope="col">Instance</th><th scope="col">Received</th><th scope="col">Samples</th><th scope="col">Window</th>
- @switch(lens()){
- @case('gc'){<th scope="col">Collections</th><th scope="col">GC time</th><th scope="col">Time ratio</th>}
- @case('memory'){<th scope="col">Used</th><th scope="col">Peak</th><th scope="col">Change</th><th scope="col">Headroom</th>}
- @case('threads'){<th scope="col">Live</th><th scope="col">Peak</th><th scope="col">Change</th>}}</tr></thead>
- <tbody>@for(row of comparisons();track row.id){
- <tr><td><button type="button" class="secondary" (click)="inspectInstance(row.id)">{{row.id}}</button></td>
- <td>{{row.latest.receivedAtEpochMs | date:'medium'}}</td><td>{{row.samples}}</td>
- <td>{{row.elapsed ? row.elapsed/1000+' s' : 'Unavailable'}}</td>
- @switch(lens()){
- @case('gc'){<td>{{row.collections??'Unavailable'}}</td><td>{{row.gcMs===null?'Unavailable':row.gcMs+' ms'}}</td>
- <td>{{row.gcPercent===null?'Unavailable':observed(row.gcPercent)+'%'}}</td>}
- @case('memory'){<td>{{mib(row.latest.heapUsedBytes)}}</td><td>{{mib(row.peakHeap??-1)}}</td>
- <td>{{row.heapDelta===null?'Unavailable':signedMib(row.heapDelta)}}</td><td>{{mib(row.headroom??-1)}}</td>}
- @case('threads'){<td>{{row.latest.liveThreads}}</td><td>{{row.peakThreads??'Unavailable'}}</td>
- <td>{{row.threadDelta===null?'Unavailable':signedCount(row.threadDelta)}}</td>}}
- </tr>} @empty {<tr><td [attr.colspan]="lens()==='memory'?8:7">No matching JVMs.</td></tr>}
- </tbody></table></div></section>}
+ @defer (on immediate){<ov-observe-review [fleet]="fleet()" (inspect)="inspectInstance($event)"/>}
+ @placeholder {<p role="status">Loading JVM comparison…</p>}
+ @error {<p role="alert">JVM comparison could not load. Refresh Studio to try again.</p>}
+ }
  @if(tab()==='fleet'){
  <section class="stats" aria-label="Fleet summary">
  <article><span>Active JVMs</span><strong>{{fleet().length}}</strong></article>
@@ -168,23 +138,9 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }
 
  @if(tab()==='performance'){
- <section class="detail"><div class="section-head"><h2>JVM interval trends</h2>
- <button type="button" class="secondary" (click)="exportTrends()" [disabled]="!trends().length">Export CSV</button></div>
- <label for="performance-instance">JVM instance</label>
- <select id="performance-instance" [value]="performanceInstance()" (change)="performanceSelection.set($any($event.target).value)">
- @for(vm of fleet();track vm.latest.instanceId){<option [value]="vm.latest.instanceId">{{vm.latest.instanceId}}</option>}
- </select>
- @if(trends().length){
- <div class="scroll"><table>
- <caption>Adjacent retained samples. CPU is average logical cores consumed; GC time is aggregate collection time divided by JVM elapsed time, not pause latency. Missing/reset counters remain unavailable.</caption>
- <thead><tr><th scope="col">Received</th><th scope="col">Interval (s)</th><th scope="col">Heap change</th><th scope="col">Live threads</th><th scope="col">Thread change</th><th scope="col">GC collections</th><th scope="col">GC time (%)</th><th scope="col">CPU (cores)</th></tr></thead>
- <tbody>@for(row of trends();track $index){
- <tr><td>{{row.receivedAtEpochMs | date:'mediumTime'}}</td><td>{{observed(row.elapsedMs/1000)}}</td><td>{{signedMib(row.heapDeltaBytes)}}</td>
- <td>{{row.liveThreads}}</td><td>{{signedCount(row.threadDelta)}}</td><td>{{row.gcCollections ?? 'Unavailable'}}</td>
- <td>{{observed(row.gcTimePercent)}}</td><td>{{observed(row.cpuCores)}}</td></tr>
- }</tbody></table></div>
- } @else {<p class="muted">No valid adjacent telemetry samples yet. Two samples in the same JVM uptime sequence are required.</p>}
- </section>
+ @defer (on immediate){<ov-performance-trends [fleet]="fleet()" [initialInstance]="selectedId()"/>}
+ @placeholder {<p role="status">Loading interval trends…</p>}
+ @error {<p role="alert">Interval trends could not load. Refresh Studio to try again.</p>}
  @defer (on immediate){<ov-tuning-worksheet/>}
  @error {<p role="alert">Tuning worksheet could not load. Refresh Studio to try again.</p>}
  }
@@ -329,42 +285,9 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  }
 
  @if(tab()==='archive'){
- <section class="detail"><div class="section-head"><h2>Offline archive reports</h2>
- @if(archiveReport()){<button class="secondary" type="button" (click)="clearArchiveReport()">Clear report</button>}</div>
- <p>Import JSON produced locally by <code>openveyra scan --file application.jar --json</code>. For vulnerability matching add an offline advisory file with <code>--osv-db</code>; for class-header screening add <code>--target-jdk</code>.</p>
- <p class="muted">The selected report stays in this browser session; it is not uploaded, executed, or authenticated. Findings are limited to the supplied advisory data.</p>
- <label for="archive-report">Scan report JSON (up to 8 MiB)</label>
- <input id="archive-report" type="file" accept=".json,application/json" (change)="importArchiveReport($any($event.target))">
- @if(archiveMessage()){<p role="status">{{archiveMessage()}}</p>}
- @if(archiveReport();as ar){
- <dl><div><dt>Inventoried components</dt><dd>{{ar.componentCount}}</dd></div><div><dt>Unidentified components</dt><dd>{{ar.unidentified}}</dd></div>
- <div><dt>Known coordinates</dt><dd>{{ar.known}}</dd></div><div><dt>Inventory warnings</dt><dd>{{ar.warnings}}</dd></div></dl>
- <h3>Vulnerability matching</h3>
- @if(ar.evaluated){
- <dl><div><dt>Advisories in supplied dataset</dt><dd>{{ar.advisoryCount}}</dd></div><div><dt>Matched findings</dt><dd>{{ar.findingsCount}}</dd></div>
- <div><dt>Requires review</dt><dd>{{ar.reviewCount}}</dd></div><div><dt>Coverage of supplied data</dt><dd>{{ar.coverageComplete?'Reported complete':'Incomplete'}}</dd></div></dl>
- <p>No matches in a supplied dataset do not establish that an application is safe.</p>
- @for(f of ar.findings;track $index){<p class="instance-id">{{f}}</p>}
- @if(ar.findingsCount>ar.findings.length){<p>Showing {{ar.findings.length}} of {{ar.findingsCount}} findings. See the original report for the rest.</p>}
- @for(r of ar.reviews;track $index){<p class="warning">{{r}}</p>}
- @if(ar.reviewCount>ar.reviews.length){<p>Showing {{ar.reviews.length}} of {{ar.reviewCount}} review items.</p>}
- } @else {<p class="warning">Inventory only. No advisory dataset was evaluated; vulnerability status is unknown.</p>}
- <h3>Dependency version review</h3><p>{{ar.conflicts}} coordinates with version conflicts.</p>
- @for(c of ar.conflictCoordinates;track $index){<p class="instance-id">{{c}}</p>}
- @if(ar.conflicts>ar.conflictCoordinates.length){<p>Only {{ar.conflictCoordinates.length}} conflict coordinates are present in this view.</p>}
- <h3>Migration screening</h3>
- @if(ar.migration;as m){
- <dl><div><dt>Target JDK</dt><dd>{{m.target}}</dd></div><div><dt>Base headers</dt><dd>{{m.base}}</dd></div>
- <div><dt>Newer base headers</dt><dd>{{m.newer}}</dd></div><div><dt>Preview headers</dt><dd>{{m.preview}}</dd></div>
- <div><dt>Versioned or module headers</dt><dd>{{m.versioned}}</dd></div><div><dt>Invalid headers</dt><dd>{{m.invalid}}</dd></div></dl>
- <p>{{m.outcome}}. Class headers do not establish API, linkage or execution compatibility.</p>
- } @else {<p>Migration analysis was not requested.</p>}
- <h3>Component inventory</h3>
- <div class="scroll"><table><caption>Showing {{ar.components.length}} of {{ar.componentCount}} components; static inventory is not runtime reachability.</caption><thead>
- <tr><th scope="col">Group</th><th scope="col">Name</th><th scope="col">Version</th></tr></thead>
- <tbody>@for(c of ar.components;track $index){<tr><td>{{c.group||'Unknown'}}</td><td>{{c.name}}</td><td>{{c.version||'Unknown'}}</td></tr>}</tbody></table></div>
- }
- </section>
+ @defer (on immediate){<ov-archive-review/>}
+ @placeholder {<p role="status">Loading offline archive review…</p>}
+ @error {<p role="alert">Archive review could not load. Refresh Studio to try again.</p>}
  }
 
  @if(tab()==='license'){
@@ -445,10 +368,7 @@ interface Overview {product:string;storageEngine:string;bankingMode:boolean;disc
  </main><footer>OpenVeyra · Local-first monitoring · Advisory thresholds are not automated tuning.</footer>`
 })
 class ConsoleApp implements OnDestroy {
- readonly lensKeys:Lens[]=['gc','memory','threads'];readonly lenses=lenses;
- readonly lens=signal<Lens>('gc');readonly observeFilter=signal('');
  readonly pollSeconds=signal(5);readonly lastRefresh=signal<number|null>(null);
- readonly comparisons=computed(()=>compareFleet(this.fleet(),this.lens(),this.observeFilter()));
  readonly tab=signal<StudioTab>('fleet');
  readonly fleet=signal<Instance[]>([]);readonly filter=signal('');readonly selection=signal('');
  readonly jdks=signal<JdkRow[]>([]);readonly agents=signal<AgentRow[]>([]);
@@ -483,13 +403,6 @@ class ConsoleApp implements OnDestroy {
  readonly workflowName=signal('My diagnostics');readonly workflowMessage=signal('');
  readonly diagnosticResult=signal<DiagnosticResult|null>(null);readonly diagnosticBusy=signal(false);readonly diagnosticError=signal('');
  private diagnosticController:AbortController|undefined;
- readonly archiveReport=signal<ArchiveReport|null>(null);readonly archiveMessage=signal('');
- private archiveRequest=0;
- readonly performanceSelection=signal('');
- readonly performanceVm=computed(()=>this.fleet().find(x=>x.latest.instanceId===this.performanceSelection())??this.fleet()[0]??null);
- readonly performanceInstance=computed(()=>this.performanceVm()?.latest.instanceId??'');
- readonly trends=computed(()=>{const vm=this.performanceVm();return vm?intervalTrends(vm):[]});
- readonly signedMib=signedMib;readonly signedCount=signedCount;readonly observed=observed;
  readonly reportMetrics=(report:AgentReport)=>Object.entries(report.metrics);
  readonly overview=signal<Overview|null>(null);
  readonly shield=signal<ShieldStatus|null>(null);readonly sentinel=signal<SentinelStatus|null>(null);
@@ -529,7 +442,7 @@ class ConsoleApp implements OnDestroy {
 
  heapLabel(vm:Instance){const pct=heapPct(vm.latest);return pct===null?'Unavailable':pct.toFixed(1)+'%'}
  connect(event:Event,token:string){event.preventDefault();if(this.busy())return;this.token=token;void this.refresh();}
- selectTab(next:StudioTab){if(next==='performance'&&this.selectedId())this.performanceSelection.set(this.selectedId());this.tab.set(next);}
+ selectTab(next:StudioTab){this.tab.set(next);}
  inspectInstance(id:string){this.filter.set('');this.selection.set(id);this.tab.set('fleet');}
 
  private async fetchJson<T>(path:string,signal:AbortSignal):Promise<T>{
@@ -578,30 +491,6 @@ class ConsoleApp implements OnDestroy {
   }
  }
 
- clearArchiveReport(){
-  this.archiveRequest++;this.archiveReport.set(null);this.archiveMessage.set('');
- }
- async importArchiveReport(input:HTMLInputElement){
-  const file=input.files?.[0];input.value='';
-  if(!file||!this.connected())return;
-  this.clearArchiveReport();
-  const request=this.archiveRequest,gen=this.generation;
-  try{
-   if(file.size>MAX_SCAN_REPORT_BYTES)throw Error('Report too large');
-   const report=decodeArchiveReport(await file.text());
-   if(gen!==this.generation||request!==this.archiveRequest||!this.connected())return;
-   this.archiveReport.set(report);this.archiveMessage.set('Local report imported.');
-  }catch{
-   if(gen===this.generation&&request===this.archiveRequest)this.archiveMessage.set('Report refused. Select a valid OpenVeyra scan JSON file.');
-  }
- }
- exportTrends(){
-  if(!this.connected()||!this.trends().length)return;
-  const url=URL.createObjectURL(new Blob([trendCsv(this.trends())],{type:'text/csv;charset=utf-8'}));
-  try{
-   const link=document.createElement('a');link.href=url;link.download='openveyra-jvm-trends.csv';link.click();
-  }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
- }
  private cancelDiagnostics(){
   const old=this.diagnosticController;this.diagnosticController=undefined;old?.abort();
   this.diagnosticBusy.set(false);this.diagnosticResult.set(null);this.diagnosticError.set('');
@@ -722,12 +611,12 @@ class ConsoleApp implements OnDestroy {
  }
 
  logout(){
-  this.generation++;this.clearArchiveReport();this.controller?.abort();this.cancelDiagnostics();this.diagnosticFleetReady.set(false);this.diagnosticCatalogReady.set(false);this.platformController?.abort();this.platformController=undefined;this.platformBusy.set(false);if(this.timer)clearInterval(this.timer);
-  this.pollSeconds.set(5);this.lastRefresh.set(null);this.lens.set('gc');this.observeFilter.set('');
+  this.generation++;this.controller?.abort();this.cancelDiagnostics();this.diagnosticFleetReady.set(false);this.diagnosticCatalogReady.set(false);this.platformController?.abort();this.platformController=undefined;this.platformBusy.set(false);if(this.timer)clearInterval(this.timer);
+  this.pollSeconds.set(5);this.lastRefresh.set(null);
   this.timer=undefined;this.token='';this.fleet.set([]);this.jdks.set([]);this.agents.set([]);
   this.resetAudit();this.reviewTime.set(null);this.policyRows.set([]);this.providers.set([]);this.auditRows.set([]);this.overview.set(null);
   this.shield.set(null);this.sentinel.set(null);this.license.set(null);this.exchange.set(null);this.platformErrors.set([]);
-  this.selection.set('');this.filter.set('');this.performanceSelection.set('');this.tab.set('fleet');
+  this.selection.set('');this.filter.set('');this.tab.set('fleet');
   this.diagnosticInstance.set('');this.diagnosticPlan.set([]);this.diagnosticMode.set('sequential');this.diagnosticResult.set(null);this.diagnosticBusy.set(false);this.diagnosticError.set('');
   this.changeCondition('NEVER');this.minutes.set(15);
   this.workflowName.set('My diagnostics');this.workflowMessage.set('');
