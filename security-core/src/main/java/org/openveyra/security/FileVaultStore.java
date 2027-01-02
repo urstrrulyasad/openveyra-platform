@@ -183,6 +183,15 @@ public final class FileVaultStore {
         }
     }
 
+    /** Metadata only. Unknown accessibility must never be reported as absence. */
+    public static boolean privateFilePresent(Path file) throws IOException {
+        Path path = file.toAbsolutePath().normalize();
+        checkPath(path.getParent(), false);
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return false;
+        requirePrivateRegular(path);
+        return true;
+    }
+
     static void requirePrivateRegular(Path file) throws IOException {
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
             throw new SecurityException("Protected file must be a regular non-symlink");

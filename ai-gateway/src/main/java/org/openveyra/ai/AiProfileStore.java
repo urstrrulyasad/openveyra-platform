@@ -23,6 +23,20 @@ public final class AiProfileStore {
         this.root = root.toAbsolutePath().normalize();
     }
 
+    public enum State { ABSENT, BUSY_OR_INTERRUPTED, INCOMPLETE, PRESENT_UNVERIFIED }
+
+    /** Best-effort snapshot; never use this to authorize a read or remove a lock. */
+    public State status(String provider) throws java.io.IOException {
+        Path directory = root.resolve(ProviderCatalog.get(provider).id());
+        Path marker = directory.resolve("configuring");
+        if (FileVaultStore.privateFilePresent(marker)) return State.BUSY_OR_INTERRUPTED;
+        boolean key = FileVaultStore.privateFilePresent(directory.resolve("master.key"));
+        boolean vault = FileVaultStore.privateFilePresent(directory.resolve("profile.vault"));
+        if (FileVaultStore.privateFilePresent(marker)) return State.BUSY_OR_INTERRUPTED;
+        if (key != vault) return State.INCOMPLETE;
+        return key ? State.PRESENT_UNVERIFIED : State.ABSENT;
+    }
+
     public static AiGateway.ProviderConfig config(String provider, String model) {
         return config(provider, model, null);
     }

@@ -60,16 +60,35 @@ final class LocalAiCommand {
                 out.println("openveyra manage ai providers | configure <provider> <model> [--host <dns>] | triage <provider> <signal[,signal...]> [--allow-external] [--host <dns>]");
                 out.println("openveyra manage ai offline <signal[,signal...]> | check <provider> [--host <dns>]");
                 out.println("Offline signals: " + PLAYBOOK.stream().map(Step::signal).toList());
-                out.println("openveyra manage ai change-passphrase <provider>");
+                out.println("openveyra manage ai change-passphrase <provider> | status <provider> [--json]");
                 return 0;
             }
-            if (args.length == 2 && "change-passphrase".equals(args[0])) {
+            boolean status = "status".equals(args[0])
+                    && (args.length == 2 || args.length == 3 && "--json".equals(args[2]));
+            if (status || args.length == 2 && "change-passphrase".equals(args[0])) {
                 var id = ProviderCatalog.get(args[1]).id();
                 if (!"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_AI_KILL_SWITCH", "false"))
                         || !ProviderCatalog.get(id).localOnly()
                         && !"false".equalsIgnoreCase(env.getOrDefault("OPENVEYRA_BANKING_MODE", "true"))) {
                     err.println("Profile operation blocked by local policy.");
                     return 2;
+                }
+                if (status) {
+                    var state = new AiProfileStore(profiles).status(id);
+                    String guidance = switch (state) {
+                        case ABSENT -> "No profile files found. Use manage ai configure for a new profile.";
+                        case BUSY_OR_INTERRUPTED -> "Preserve the directory. Check for a running writer before local recovery.";
+                        case INCOMPLETE -> "Preserve the directory. Review a matching key and vault backup.";
+                        case PRESENT_UNVERIFIED -> "Metadata only. Use manage ai check for local verification.";
+                    };
+                    if (args.length == 3) {
+                        out.println(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                "schemaVersion", 1, "kind", "openveyra-ai-status", "provider", id,
+                                "state", state.name(), "guidance", guidance)));
+                    } else {
+                        out.printf("%s: %s. %s%n", id, state, guidance);
+                    }
+                    return out.checkError() ? 2 : 0;
                 }
                 return ChangePassphrase.run(profiles.resolve(id).resolve("master.key"),
                         prompt == null ? null : prompt::read, out, err);

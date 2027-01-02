@@ -186,3 +186,27 @@ The export does not prompt, invoke a provider, reserve quota, or include
 individual timestamps, names of providers, models or credentials. The
 snapshot is not authenticated, live, or proof of billing, policy or
 permission to call a provider. Treat usage totals as private information.
+
+### Inspect a profile after interrupted setup
+
+    openveyra manage ai status ollama
+    openveyra manage ai status ollama --json
+
+Inspect one catalog provider under the current OS account. No terminal,
+passphrase, resource host or network is needed. Status checks file metadata
+only; it does not list credentials, read file contents, modify files or
+remove a marker. The AI kill switch and Banking Mode still apply.
+
+- `ABSENT`: neither file was found.
+- `INCOMPLETE`: only one file was found. Preserve it and review a matching backup.
+- `BUSY_OR_INTERRUPTED`: a configuration marker was observed. Wait for any
+  writer to finish, then retry. If it persists, preserve the directory for
+  local recovery. A marker alone cannot establish that a writer has stopped.
+- `PRESENT_UNVERIFIED`: both files were found. Use `manage ai check` to
+  authenticate the profile locally. Status cannot detect corrupt contents.
+
+This is a point-in-time observation, not a lock. Exit 0 means the observation
+succeeded, not that the profile is usable. JSON includes schemaVersion (1),
+kind (openveyra-ai-status), provider, state and guidance. Branch on state,
+not guidance. Policy denial, invalid arguments, symbolic links encountered
+during inspection and permission errors return 2, not an absence report.
