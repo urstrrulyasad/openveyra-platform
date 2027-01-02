@@ -44,3 +44,23 @@ export function decodeEvaluationComparison(text:string):EvaluationComparison{
  return {sameDeclaredProvider:data.sameDeclaredProvider,sameDeclaredRuntime:data.sameDeclaredRuntime,
   sameDeclaredSettings:data.sameDeclaredSettings,left:score(data.left),right:score(data.right)};
 }
+
+/** Public synthetic v1 case order mirrors LocalAiEvaluation.evaluation-template. */
+const scenarios=[
+ ['high_gc','heap_pressure','deadlock','heap_pressure'],
+ ['thread_pressure','latency_regression','pool_pressure'],
+ ['allocation_pressure','cpu_saturation','vulnerability_review']
+] as const;
+export const evaluationProviders=['ollama','llama-cpp','lm-studio'] as const;
+export function evaluationCommands(provider:unknown):string[]{
+ if(!evaluationProviders.some(id=>id===provider))return [];
+ return scenarios.map(input=>'openveyra manage ai triage '+provider+' '+input.join(',')+' --json');
+}
+
+/** One redacted stdout line, optionally with its terminal line ending. */
+export function decodePastedEvaluationComparison(text:string):EvaluationComparison{
+ if(text.endsWith('\r\n'))text=text.slice(0,-2);
+ else if(text.endsWith('\n'))text=text.slice(0,-1);
+ if(/[\r\n]/.test(text))throw Error('Invalid comparison line');
+ return decodeEvaluationComparison(text);
+}

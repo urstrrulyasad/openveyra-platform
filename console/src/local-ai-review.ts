@@ -2,7 +2,7 @@ import {Component,computed,signal,OnDestroy} from '@angular/core';
 import {offlineSignals,localAiProviders,offlineCommand,profileCommand,providerChoice,decodeProfileStatus,MAX_AI_STATUS_BYTES,profileReportCommand,decodeProfileCheck,MAX_AI_CHECK_BYTES,profileBackupCommand,profileRestoreCommand} from './local-ai';
 import {decodeAiUsage,MAX_AI_USAGE_BYTES} from './ai-usage';
 import type {AiUsageSnapshot} from './ai-usage';
-import {decodeEvaluationComparison,MAX_AI_EVALUATION_BYTES,outcomeLabels} from './ai-evaluation';
+import {decodeEvaluationComparison,decodePastedEvaluationComparison,evaluationCommands,evaluationProviders,MAX_AI_EVALUATION_BYTES,outcomeLabels} from './ai-evaluation';
 import type {EvaluationComparison} from './ai-evaluation';
 import type {OfflineSignal,CheckSource} from './local-ai';
 import {decodePastedTriageReport,decodeTriageReport,MAX_TRIAGE_REPORT_BYTES,triageGuidance,signalLabel,selectedReview} from './local-ai';
@@ -83,8 +83,25 @@ import type {AiTriageReport} from './local-ai';
  <h3>Compare declared local AI evaluations</h3>
  <p>Use the terminal to generate a template and compare two independently retained evaluation files. Review only the resulting comparison JSON here, not the template, individual receipts, model files or private settings.</p>
  <div class="command-preview" role="region" aria-label="Evaluation comparison commands"><code>openveyra manage ai evaluation-template --json</code><br><code>openveyra manage ai compare-evaluations LEFT_ABSOLUTE_PATH RIGHT_ABSOLUTE_PATH --json</code></div>
+ <label for="evaluation-provider">Local evaluation CLI provider</label>
+ <select id="evaluation-provider" [value]="evaluationProvider()" (change)="chooseEvaluationProvider($any($event.target).value)">
+ <option value="">Choose a loopback provider</option>
+ @for(id of evaluationProviders;track id){<option [value]="id">{{id}}</option>}
+ </select>
+ @if(evaluationHandoff().length){
+ <h4>Fixed synthetic evaluation runs</h4>
+ <p>Run each command twice, separately, in your authorized local terminal. Preserve each observation order (including repeated signals) and the original redacted JSON line in the corresponding template run slot. The local CLI may prompt for credentials; enter those only in the terminal. If a run cannot return a receipt, record it as unavailable, not fallback. Keep an unexecuted run untested. No model or provider is contacted by Studio.</p>
+ <ol aria-label="Local evaluation commands">
+ @for(command of evaluationHandoff();track $index){<li><code>{{command}}</code></li>}
+ </ol>
+ }
  <label for="ai-evaluation-file">Evaluation comparison JSON (up to 4 KiB)</label>
  <input id="ai-evaluation-file" type="file" accept=".json,application/json" (change)="loadEvaluation($any($event.target))">
+ <label for="ai-evaluation-paste">Paste a redacted evaluation comparison JSON line</label>
+ <textarea id="ai-evaluation-paste" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+  aria-describedby="ai-evaluation-paste-help" (paste)="pasteEvaluationClipboard($any($event))"
+  (beforeinput)="beforeEvaluationInput($any($event))" (input)="evaluationInput($any($event))"></textarea>
+ <p class="muted" id="ai-evaluation-paste-help">Paste only the single comparison JSON line. This input clears immediately; no raw file, profile, model configuration or terminal log should be pasted.</p>
  @if(evaluationMessage()){<p role="status">{{evaluationMessage()}}</p>}
  @if(evaluation();as evaluation){
  <div class="section-head"><h4>Declared evaluation comparison</h4><button type="button" class="secondary" (click)="clearEvaluation()">Clear evaluation comparison</button></div>
@@ -289,12 +306,34 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.request)this.usageMessage.set('Usage report refused. Choose the redacted JSON from the CLI usage command.');
   }
  }
+ readonly evaluationProviders=evaluationProviders;
+ readonly evaluationProvider=signal('');
+ readonly evaluationHandoff=computed(()=>evaluationCommands(this.evaluationProvider()));
+ chooseEvaluationProvider(id:string){this.evaluationProvider.set(evaluationCommands(id).length?id:'');}
  readonly evaluation=signal<EvaluationComparison|null>(null);
  readonly evaluationMessage=signal('');
  readonly evaluationSides=['left','right'] as const;
  readonly evaluationLabels=outcomeLabels;
  private evaluationRequest=0;
  clearEvaluation(){this.evaluationRequest++;this.evaluation.set(null);this.evaluationMessage.set('');}
+ private reviewEvaluationLine(text:string){
+  this.clearEvaluation();
+  try{
+   this.evaluation.set(decodePastedEvaluationComparison(text));
+   this.evaluationMessage.set('Local evaluation comparison loaded.');
+  }catch{this.evaluationMessage.set('Evaluation comparison refused. Paste only the redacted compare-evaluations JSON line.');}
+ }
+ pasteEvaluationClipboard(event:ClipboardEvent){
+  // Consume the clipboard before inserting any text when supported.
+  if(event.clipboardData){event.preventDefault();this.reviewEvaluationLine(event.clipboardData.getData('text/plain'));}
+ }
+ beforeEvaluationInput(event:InputEvent){
+  if(event.data!==null && event.cancelable){event.preventDefault();this.reviewEvaluationLine(event.data);}
+ }
+ evaluationInput(event:InputEvent){
+  const input=event.target as HTMLTextAreaElement,text=input.value;input.value='';
+  this.reviewEvaluationLine(event.data!==null&&/[\r\n]/.test(event.data)?event.data:text);
+ }
  async loadEvaluation(input:HTMLInputElement){
   const file=input.files?.[0];input.value='';if(!file)return;
   this.clearEvaluation();const id=this.evaluationRequest;this.evaluationMessage.set('Reading evaluation comparison…');
@@ -309,6 +348,6 @@ export class LocalAiReview implements OnDestroy{
    if(id===this.evaluationRequest)this.evaluationMessage.set('Evaluation comparison refused. Choose only the redacted compare-evaluations JSON.');
   }
  }
- clear(){this.clearEvaluation();this.request++;this.usage.set(null);this.usageMessage.set('');this.clearTriage();this.selection.set([]);this.choose('');}
+ clear(){this.clearEvaluation();this.evaluationProvider.set('');this.request++;this.usage.set(null);this.usageMessage.set('');this.clearTriage();this.selection.set([]);this.choose('');}
  ngOnDestroy(){this.clear();}
 }

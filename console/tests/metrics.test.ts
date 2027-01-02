@@ -835,3 +835,21 @@ test('evaluation review rejects impossible summaries, unknown data and ambiguous
   text+' '.repeat(4096),text+'{}',text.replace('EXACT','\\u0045XACT')
  ]) assert.throws(()=>decodeEvaluationComparison(bad),bad.slice(0,150));
 });
+
+import {evaluationCommands,decodePastedEvaluationComparison} from '../src/ai-evaluation.ts';
+test('evaluation commands use only the fixed loopback provider and preserves synthetic multiplicity',()=>{
+ for(const provider of ['ollama','llama-cpp','lm-studio']){
+  const commands=evaluationCommands(provider);
+  assert.deepEqual(commands,[
+   'openveyra manage ai triage '+provider+' high_gc,heap_pressure,deadlock,heap_pressure --json',
+   'openveyra manage ai triage '+provider+' thread_pressure,latency_regression,pool_pressure --json',
+   'openveyra manage ai triage '+provider+' allocation_pressure,cpu_saturation,vulnerability_review --json'
+  ]);
+ }
+ for(const bad of ['openai','azure-openai','ollama --allow-external','llama-cpp; echo private','',null,{},['ollama']])assert.deepEqual(evaluationCommands(bad),[]);
+});
+test('evaluation terminal paste accepts one receipt line only',()=>{
+ const body=JSON.stringify(evaluationComparisonFixture());
+ for(const suffix of ['','\n','\r\n'])assert.deepEqual(decodePastedEvaluationComparison(body+suffix),decodeEvaluationComparison(body));
+ for(const bad of ['terminal log\n'+body,body+'\nterminal log',body+'\n\n',body.replace(',"kind"',',\n"kind"'),JSON.stringify({kind:'openveyra-ai-evaluation',provider:'ollama'}),body+' '.repeat(4096)])assert.throws(()=>decodePastedEvaluationComparison(bad));
+});
