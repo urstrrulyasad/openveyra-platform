@@ -80,6 +80,12 @@ signed prior MSI only when both product registration and the installation
 directory are absent. At the newer sequence recovery checks the committed
 installation only. A different, damaged or uncommitted newer installation
 requires manual intervention: there is no forced uninstall or downgrade.
+Both original manifests, the trusted key and journal are still required.
+Only for explicit recovery, a positively absent package.msi in the unneeded
+stage may be tolerated: the candidate at the prior floor, or the prior
+package at the committed floor. The required payload must authenticate;
+a present unsafe path (including a dangling link) or uncertain absence
+is refused. Activation and read-only inspection still require both files.
 Neither operation restores customer data. File and registration checks are
 not a service health test. Native lifecycle and power-loss qualification
 remain separate from the Java adapter tests.
