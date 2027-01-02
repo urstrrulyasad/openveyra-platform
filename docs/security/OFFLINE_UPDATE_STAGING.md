@@ -202,6 +202,18 @@ the package. The command does not lock dpkg or systemd, inspect customer
 data or establish schema downgrade safety. Keep the independent backup
 and recovery plan; native lifecycle and power-loss checks remain separate.
 
+The Studio **Update recovery → Separate direct MSI or DEB inspection** panel
+can review the bounded (1 KiB) UTF-8 JSON offline. Select **Linux DEB** before
+importing the exact `inspect-deb --json` stdout. Studio distinguishes the
+reported previous installation from a committed candidate, displays only
+fixed fields, and never invokes package commands or reads protected state.
+The same three fields are used by direct MSI inspection, so the selected
+installation type is operator-supplied context, not proof of origin. Neither
+report proves authenticity, current state, or recovery eligibility; keep the
+original trusted inputs and independently recheck them locally. No files are
+uploaded or retained; switching type, invalid replacement, leaving the tab,
+or disconnecting clears the report.
+
 #### Collector identity and embedded database history
 
 Use packages built with the X-OpenVeyra-Collector-SHA256 DEB control field.

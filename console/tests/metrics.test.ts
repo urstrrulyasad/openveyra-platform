@@ -376,6 +376,32 @@ test('EXE inspection accepts only three redacted read-only CLI outcomes',()=>{
   assert.throws(()=>decodeBundleInspection(invalid));
 });
 
+import {decodeNativeInspection,MAX_NATIVE_INSPECTION_BYTES,nativeGuidance} from '../src/native-inspection.ts';
+test('native package inspection accepts the exact platform-specific redacted CLI shape',()=>{
+ for(const kind of ['MSI','DEB'] as const)for(const jdkMajor of [8,11,17,21,25]){
+  for(const nextAction of ['REINSTALL_PREVIOUS','CONFIRM_COMMITTED']){
+   const report={jdkMajor,nextAction,activationPerformed:false};
+   assert.deepEqual(decodeNativeInspection(JSON.stringify(report),kind),report);
+  }
+ }
+ const previous={jdkMajor:21,nextAction:'CONFIRM_PREVIOUS',activationPerformed:false};
+ assert.deepEqual(decodeNativeInspection(JSON.stringify(previous),'MSI'),previous);
+ assert.throws(()=>decodeNativeInspection(JSON.stringify(previous),'DEB'));
+ assert.match(nativeGuidance.MSI.REINSTALL_PREVIOUS!.description,/reported absent/);
+ assert.match(nativeGuidance.DEB.REINSTALL_PREVIOUS!.description,/verified present/);
+ assert.match(nativeGuidance.DEB.CONFIRM_COMMITTED!.description,/Never downgrade/);
+});
+test('native inspection rejects non-CLI fields, duplicate keys, noncanonical numbers, actions and unsafe content',()=>{
+ const valid={jdkMajor:21,nextAction:'REINSTALL_PREVIOUS',activationPerformed:false},text=JSON.stringify(valid);
+ for(const invalid of [{...valid,jdkMajor:99},{...valid,jdkMajor:'21'},{...valid,activationPerformed:true},
+  {...valid,nextAction:'MANUAL_REVIEW'},{...valid,nextAction:'ACTIVATE'},{...valid,nextAction:['REINSTALL_PREVIOUS']},
+  {...valid,keyId:'private-secret'},{...valid,activationPerformed:'false'},{jdkMajor:21,nextAction:'CONFIRM_COMMITTED'},
+  null,[],{nextAction:'confirm-bundle',activated:false,journalChanged:false}])assert.throws(()=>decodeNativeInspection(JSON.stringify(invalid),'MSI'));
+ for(const invalid of [text.replace('{','{\"jdkMajor\":17,'),text.replace('21','21.0'),text.replace('21','2.1e1'),
+  text.replace('REINSTALL_PREVIOUS','REINSTALL_\\u0050REVIOUS'),text+' '.repeat(MAX_NATIVE_INSPECTION_BYTES)])
+  assert.throws(()=>decodeNativeInspection(invalid,'DEB'));
+});
+
 test('offline EXE recovery phases offer only operator-confirmation guidance, never an installer action',()=>{
  for(const phase of ['BUNDLE_PENDING','BUNDLE_COMMITTED'] as const){
   assert.deepEqual(decodeUpdateRecovery(JSON.stringify({installedSequence:1,phase,activationPerformed:false})),
